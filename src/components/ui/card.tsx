@@ -24,9 +24,9 @@ export function Card({
   return (
     <div
       className={cn(
-        'bg-white rounded-xl border border-neutral-200',
-        'shadow-xs',
-        hover && 'transition-all duration-200 hover:shadow-md hover:border-neutral-300 cursor-pointer',
+        'bg-white dark:bg-[#202020] rounded-xl border border-neutral-200 dark:border-[#2e2e2e]',
+        'shadow-xs text-neutral-900 dark:text-[#eff1f6]',
+        hover && 'transition-all duration-200 hover:shadow-md hover:border-neutral-300 dark:hover:border-[#3e3e3e] cursor-pointer',
         paddingStyles[padding],
         className
       )}
@@ -59,7 +59,7 @@ export function CardTitle({
 }: React.HTMLAttributes<HTMLHeadingElement>) {
   return (
     <h3
-      className={cn('text-sm font-semibold text-neutral-900', className)}
+      className={cn('text-sm font-semibold text-neutral-900 dark:text-[#eff1f6]', className)}
       {...props}
     >
       {children}

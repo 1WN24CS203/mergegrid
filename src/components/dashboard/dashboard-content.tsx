@@ -23,6 +23,7 @@ import Link from 'next/link';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { createClient } from '@/lib/supabase/client';
 
 interface DashboardContentProps {
   displayName: string;
@@ -39,6 +40,7 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
       hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
     );
 
+    // Initial cache read
     try {
       const savedSolved = localStorage.getItem('mergegrid_solved_problems');
       if (savedSolved) {
@@ -53,6 +55,44 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
     } catch {
       // Ignore
     }
+
+    // Sync live from Supabase independent of device
+    async function syncSupabaseActivity() {
+      try {
+        const supabase = createClient();
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          // Solved problems
+          const { data: solvedRows } = await supabase
+            .from('user_solved_problems')
+            .select('problem_id')
+            .eq('user_id', user.id);
+
+          if (solvedRows && Array.isArray(solvedRows)) {
+            setSolvedCount(solvedRows.length);
+            localStorage.setItem(
+              'mergegrid_solved_problems',
+              JSON.stringify(solvedRows.map((r: any) => r.problem_id))
+            );
+          }
+
+          // Fetch profile streak and stats
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('problems_solved, streak_days')
+            .eq('id', user.id)
+            .single();
+
+          if (profile?.problems_solved && profile.problems_solved > (solvedRows?.length || 0)) {
+            setSolvedCount(profile.problems_solved);
+          }
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    syncSupabaseActivity();
   }, []);
 
   const quickLinks = [
@@ -69,10 +109,10 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
       {/* Greeting section */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-neutral-900">
+          <h1 className="text-xl sm:text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
             {greeting}, {displayName} 👋
           </h1>
-          <p className="text-sm text-neutral-500 mt-0.5">
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-0.5">
             Your developer workspace is ready.
           </p>
         </div>
@@ -151,7 +191,7 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
                 <Link
                   key={i}
                   href="/problems"
-                  className="flex items-center justify-between p-2.5 rounded-lg hover:bg-neutral-50 transition-colors group"
+                  className="flex items-center justify-between p-2.5 rounded-lg hover:bg-neutral-50 dark:hover:bg-[#282828] transition-colors group"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
@@ -160,17 +200,17 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
                       }`}
                     />
                     <div>
-                      <span className="text-sm font-medium text-neutral-800 group-hover:text-brand-600 truncate transition-colors">
+                      <span className="text-sm font-medium text-neutral-800 dark:text-[#eff1f6] group-hover:text-brand-600 dark:group-hover:text-brand-400 truncate transition-colors">
                         {problem.title}
                       </span>
-                      <span className="text-xs text-neutral-400 block">{problem.category}</span>
+                      <span className="text-xs text-neutral-500 dark:text-neutral-400 block">{problem.category}</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-3">
                     <Badge variant={problem.difficulty === 'Easy' ? 'success' : 'warning'}>
                       {problem.difficulty}
                     </Badge>
-                    <ArrowRight className="w-3.5 h-3.5 text-neutral-300 group-hover:text-neutral-500 transition-colors" />
+                    <ArrowRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-neutral-600 dark:group-hover:text-neutral-200 transition-colors" />
                   </div>
                 </Link>
               ))}
@@ -193,12 +233,12 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
                 Go to Forum <ArrowRight className="w-3 h-3" />
               </Link>
             </CardHeader>
-            <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-100 flex items-center justify-between">
+            <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#1a1a1a] border border-neutral-100 dark:border-[#2e2e2e] flex items-center justify-between">
               <div>
-                <p className="text-sm font-semibold text-neutral-900">
+                <p className="text-sm font-semibold text-neutral-900 dark:text-[#eff1f6]">
                   Join collegiate developer discussions
                 </p>
-                <p className="text-xs text-neutral-500 mt-0.5">
+                <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5">
                   Share interview debriefs, ask architecture questions, or discuss algorithm solutions.
                 </p>
               </div>
@@ -223,7 +263,7 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
                 <Link
                   key={i}
                   href={link.href}
-                  className="flex items-center gap-2.5 p-2.5 rounded-lg text-sm text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900 transition-colors"
+                  className="flex items-center gap-2.5 p-2.5 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#282828] hover:text-neutral-900 dark:hover:text-white transition-colors"
                 >
                   <link.icon className="w-4 h-4 text-neutral-400" />
                   {link.label}
@@ -242,13 +282,13 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
                 </div>
               </CardTitle>
             </CardHeader>
-            <div className="p-3 bg-gradient-to-br from-neutral-50 to-white rounded-xl border border-neutral-200/80">
+            <div className="p-3 bg-neutral-50 dark:bg-[#1a1a1a] rounded-xl border border-neutral-200/80 dark:border-[#2e2e2e]">
               <div className="flex items-center gap-2 mb-1">
                 <span className="w-2 h-2 rounded-full bg-neutral-400" />
-                <span className="text-xs font-semibold text-neutral-500 uppercase">Season 1 Preparation</span>
+                <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase">Season 1 Preparation</span>
               </div>
-              <h4 className="text-sm font-bold text-neutral-900">Next Clash Calendar</h4>
-              <p className="text-xs text-neutral-500 mt-1">
+              <h4 className="text-sm font-bold text-neutral-900 dark:text-[#eff1f6]">Next Clash Calendar</h4>
+              <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
                 Solve practice problems in the arena to prepare for upcoming rated clashes.
               </p>
               <div className="mt-3">
@@ -282,11 +322,11 @@ function StatCard({
   return (
     <Card className="p-3.5">
       <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-medium text-neutral-500">{label}</span>
+        <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{label}</span>
         {icon}
       </div>
-      <div className="text-2xl font-bold text-neutral-900">{value}</div>
-      <p className="text-xs text-neutral-400 mt-0.5">{sublabel}</p>
+      <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">{value}</div>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{sublabel}</p>
     </Card>
   );
 }

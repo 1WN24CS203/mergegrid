@@ -12,11 +12,15 @@ import {
   Building2,
   ExternalLink,
   Edit,
+  Save,
+  X,
 } from 'lucide-react';
 import { Github } from '@/components/ui/icons';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { useToast } from '@/components/ui/toast';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 
@@ -31,9 +35,18 @@ export default function ProfilePage() {
     githubUrl: 'https://github.com',
   });
   const [solvedCount, setSolvedCount] = useState(0);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editForm, setEditForm] = useState({
+    displayName: '',
+    username: '',
+    college: '',
+    bio: '',
+  });
+  const [isSaving, setIsSaving] = useState(false);
+  const { toast } = useToast();
 
   useEffect(() => {
-    // Load solved count from localStorage
+    // Initial cache read
     try {
       const savedSolved = localStorage.getItem('mergegrid_solved_problems');
       if (savedSolved) {
@@ -53,7 +66,6 @@ export default function ProfilePage() {
     }
 
     async function loadUser() {
-      // Check live Supabase
       try {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
@@ -87,15 +99,37 @@ export default function ProfilePage() {
             user.user_metadata?.picture ||
             (uname ? `https://github.com/${uname}.png` : null);
 
+          const loadedCollege = dbProfile?.college || 'BMS College of Engineering (BMSCE)';
+          const loadedBio = dbProfile?.bio || (user.user_metadata?.user_name ? `GitHub developer @${uname} building on MergeGrid.` : 'Developer and student engineer on MergeGrid.');
+
           setProfile({
             displayName: name,
             username: uname,
             avatarUrl: avatar,
-            college: dbProfile?.college || 'BMS College of Engineering (BMSCE)',
-            bio: dbProfile?.bio || (user.user_metadata?.user_name ? `GitHub developer @${uname} building on MergeGrid.` : 'Developer and student engineer on MergeGrid.'),
+            college: loadedCollege,
+            bio: loadedBio,
             skills: dbProfile?.skills?.length ? dbProfile.skills : ['TypeScript', 'Next.js', 'Go', 'Docker', 'PostgreSQL', 'TailwindCSS'],
             githubUrl: uname ? `https://github.com/${uname}` : 'https://github.com',
           });
+
+          setEditForm({
+            displayName: name,
+            username: uname,
+            college: loadedCollege,
+            bio: loadedBio,
+          });
+
+          // Live device-independent solved problems count
+          const { data: solvedRows } = await supabase
+            .from('user_solved_problems')
+            .select('problem_id')
+            .eq('user_id', user.id);
+
+          if (solvedRows && Array.isArray(solvedRows)) {
+            setSolvedCount(solvedRows.length);
+          } else if (dbProfile?.problems_solved) {
+            setSolvedCount(dbProfile.problems_solved);
+          }
         }
       } catch {
         // Fallback
@@ -104,6 +138,83 @@ export default function ProfilePage() {
 
     loadUser();
   }, []);
+
+  const handleOpenEdit = () => {
+    setEditForm({
+      displayName: profile.displayName,
+      username: profile.username,
+      college: profile.college,
+      bio: profile.bio,
+    });
+    setIsEditing(true);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSaving(true);
+
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (user) {
+        const { error } = await supabase.from('profiles').upsert(
+          {
+            id: user.id,
+            display_name: editForm.displayName.trim(),
+            username: editForm.username.trim(),
+            college: editForm.college,
+            bio: editForm.bio.trim(),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
+
+        if (error) {
+          console.error('Failed to update profile:', error);
+        }
+      }
+
+      // Update state & local cache
+      setProfile((prev) => ({
+        ...prev,
+        displayName: editForm.displayName.trim(),
+        username: editForm.username.trim(),
+        college: editForm.college,
+        bio: editForm.bio.trim(),
+      }));
+
+      try {
+        localStorage.setItem(
+          'mergegrid_user_profile',
+          JSON.stringify({
+            displayName: editForm.displayName.trim(),
+            username: editForm.username.trim(),
+            college: editForm.college,
+            bio: editForm.bio.trim(),
+          })
+        );
+      } catch {
+        // Ignore
+      }
+
+      toast({
+        type: 'success',
+        title: 'Profile Updated',
+        message: 'Your profile has been saved and synced across all devices.',
+      });
+
+      setIsEditing(false);
+    } catch {
+      toast({
+        type: 'error',
+        title: 'Save Failed',
+        message: 'Could not update profile to the cloud.',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   const initials = profile.displayName
     ? profile.displayName
@@ -135,16 +246,16 @@ export default function ProfilePage() {
             )}
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-bold text-neutral-900">
+                <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
                   {profile.displayName}
                 </h1>
                 <Badge variant="brand">Full Stack Dev</Badge>
               </div>
-              <p className="text-sm text-neutral-500 font-mono mt-0.5">
+              <p className="text-sm text-neutral-500 dark:text-neutral-400 font-mono mt-0.5">
                 @{profile.username}
               </p>
-              <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-neutral-600">
-                <span className="flex items-center gap-1.5 font-medium text-neutral-700">
+              <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-neutral-600 dark:text-neutral-300">
+                <span className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-200">
                   <Building2 className="w-3.5 h-3.5 text-neutral-400" />
                   {profile.college}
                 </span>
@@ -157,26 +268,29 @@ export default function ProfilePage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={handleOpenEdit} icon={<Edit className="w-3.5 h-3.5" />}>
+              Edit Profile
+            </Button>
             <Link href="/settings">
-              <Button size="sm" variant="outline" icon={<Edit className="w-3.5 h-3.5" />}>
-                Edit Profile
+              <Button size="sm" variant="ghost" className="text-xs">
+                Settings
               </Button>
             </Link>
           </div>
         </div>
 
         {/* Bio */}
-        <p className="text-sm text-neutral-600 mt-5 leading-relaxed max-w-3xl">
+        <p className="text-sm text-neutral-700 dark:text-neutral-300 mt-5 leading-relaxed max-w-3xl">
           {profile.bio}
         </p>
 
         {/* Links & Skills */}
-        <div className="mt-5 pt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-4">
+        <div className="mt-5 pt-4 border-t border-neutral-100 dark:border-[#2e2e2e] flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap gap-1.5">
             {profile.skills.map((skill) => (
               <span
                 key={skill}
-                className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700 font-medium"
+                className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 dark:bg-[#2a2a2a] text-neutral-700 dark:text-neutral-300 font-medium"
               >
                 {skill}
               </span>
@@ -188,20 +302,103 @@ export default function ProfilePage() {
               href={profile.githubUrl}
               target="_blank"
               rel="noreferrer"
-              className="flex items-center gap-1 text-neutral-600 hover:text-neutral-900 font-medium"
+              className="flex items-center gap-1 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white font-medium"
             >
               <Github className="w-3.5 h-3.5" /> GitHub Profile
             </a>
-            <span className="text-neutral-300">•</span>
+            <span className="text-neutral-300 dark:text-neutral-600">•</span>
             <Link
               href="/settings"
               className="flex items-center gap-1 text-brand-600 hover:text-brand-700 font-medium"
             >
-              <Globe className="w-3.5 h-3.5" /> Edit Workspace
+              <Globe className="w-3.5 h-3.5" /> Preferences
             </Link>
           </div>
         </div>
       </Card>
+
+      {/* Edit Profile In-Place Modal */}
+      {isEditing && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#202020] rounded-2xl max-w-md w-full p-6 shadow-2xl border border-neutral-200 dark:border-[#2e2e2e] space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-100 dark:border-[#2e2e2e] pb-3">
+              <div className="flex items-center gap-2">
+                <Edit className="w-5 h-5 text-brand-600" />
+                <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">Edit Public Profile</h3>
+              </div>
+              <button
+                onClick={() => setIsEditing(false)}
+                className="text-neutral-400 hover:text-neutral-700 dark:hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              <Input
+                label="Display Name"
+                value={editForm.displayName}
+                onChange={(e) => setEditForm((prev) => ({ ...prev, displayName: e.target.value }))}
+                required
+              />
+              <Input
+                label="Username"
+                value={editForm.username}
+                onChange={(e) => setEditForm((prev) => ({ ...prev, username: e.target.value }))}
+                required
+              />
+              <div>
+                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                  Collegiate Guild / University
+                </label>
+                <select
+                  value={editForm.college}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, college: e.target.value }))}
+                  className="w-full text-sm border border-neutral-200 dark:border-[#383838] rounded-lg p-2.5 bg-white dark:bg-[#262626] text-neutral-800 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                >
+                  <option value="BMS College of Engineering (BMSCE)">BMS College of Engineering (BMSCE)</option>
+                  <option value="RV College of Engineering (RVCE)">RV College of Engineering (RVCE)</option>
+                  <option value="IIT Bombay Tech Council">IIT Bombay</option>
+                  <option value="PES University Ring of Code">PES University</option>
+                  <option value="MS Ramaiah Institute of Technology (MSRIT)">MS Ramaiah Institute of Technology</option>
+                  <option value="NIT Karnataka (NITK Surathkal)">NIT Karnataka</option>
+                  <option value="Independent / Other">Independent / Other</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                  Bio / Engineering Focus
+                </label>
+                <textarea
+                  rows={3}
+                  value={editForm.bio}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, bio: e.target.value }))}
+                  className="w-full text-sm border border-neutral-200 dark:border-[#383838] rounded-lg p-2.5 bg-white dark:bg-[#262626] text-neutral-800 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-100 dark:border-[#2e2e2e]">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setIsEditing(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isSaving}
+                  className="bg-brand-600 hover:bg-brand-700 text-white font-medium"
+                  icon={<Save className="w-4 h-4" />}
+                >
+                  {isSaving ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Stats Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">

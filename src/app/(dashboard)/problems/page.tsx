@@ -169,10 +169,40 @@ export default function ProblemsPage() {
         setProblems((prev) =>
           prev.map((p) => ({
             ...p,
-            solved: solvedIds.includes(p.id),
+            solved: solvedIds.includes(p.id) || solvedIds.includes(p.slug),
           }))
         );
       }
+
+      // Sync cloud solved problems from Supabase independent of device
+      async function syncInitialCloudSolved() {
+        try {
+          const supabase = createClient();
+          const { data: { user } } = await supabase.auth.getUser();
+          if (user) {
+            const { data: dbSolved } = await supabase
+              .from('user_solved_problems')
+              .select('problem_id')
+              .eq('user_id', user.id);
+            if (dbSolved && Array.isArray(dbSolved)) {
+              const cloudIds = dbSolved.map((r: any) => r.problem_id);
+              const saved = localStorage.getItem('mergegrid_solved_problems');
+              const localIds: string[] = saved ? JSON.parse(saved) : [];
+              const merged = Array.from(new Set([...cloudIds, ...localIds]));
+              localStorage.setItem('mergegrid_solved_problems', JSON.stringify(merged));
+              setProblems((prev) =>
+                prev.map((p) => ({
+                  ...p,
+                  solved: merged.includes(p.id) || merged.includes(p.slug),
+                }))
+              );
+            }
+          }
+        } catch {
+          // Fallback
+        }
+      }
+      syncInitialCloudSolved();
 
       const savedCommits = localStorage.getItem('mergegrid_github_commits');
       if (savedCommits) {
@@ -273,12 +303,30 @@ export default function ProblemsPage() {
           const json = await res.json();
           if (json.success && Array.isArray(json.problems) && json.problems.length > 0) {
             if (!isCancelled) {
+              // Retrieve solved IDs from local storage & Supabase cloud sync independent of device
               const savedSolved = localStorage.getItem('mergegrid_solved_problems');
-              const solvedIds: string[] = savedSolved ? JSON.parse(savedSolved) : [];
+              const solvedSet = new Set<string>(savedSolved ? JSON.parse(savedSolved) : []);
+
+              try {
+                const supabase = createClient();
+                const { data: { user } } = await supabase.auth.getUser();
+                if (user) {
+                  const { data: dbSolved } = await supabase
+                    .from('user_solved_problems')
+                    .select('problem_id')
+                    .eq('user_id', user.id);
+                  if (dbSolved && Array.isArray(dbSolved)) {
+                    dbSolved.forEach((r: any) => solvedSet.add(r.problem_id));
+                    localStorage.setItem('mergegrid_solved_problems', JSON.stringify(Array.from(solvedSet)));
+                  }
+                }
+              } catch {
+                // Fallback to local
+              }
 
               const liveList: Problem[] = json.problems.map((p: Problem) => ({
                 ...p,
-                solved: solvedIds.includes(p.id) || solvedIds.includes(p.slug),
+                solved: solvedSet.has(p.id) || solvedSet.has(p.slug),
               }));
 
               if (json.stats) {
@@ -304,7 +352,7 @@ export default function ProblemsPage() {
                     difficulty: item.difficulty,
                     category: item.category,
                     acceptance: item.acceptance || '54%',
-                    solved: solvedIds.includes(item.id),
+                    solved: solvedSet.has(item.id),
                     companies: item.companies || ['Community'],
                     description: item.description,
                     examples: item.examples || [],

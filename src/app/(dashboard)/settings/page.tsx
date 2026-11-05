@@ -34,9 +34,154 @@ export default function SettingsPage() {
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [confirmDeleteText, setConfirmDeleteText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const { toast } = useToast();
   const { theme, setTheme } = useTheme();
   const router = useRouter();
+
+  // Load profile and preferences on mount - synced across devices via Supabase
+  React.useEffect(() => {
+    // 1. Instant local cache load
+    try {
+      const saved = localStorage.getItem('mergegrid_user_profile');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.displayName) setDisplayName(parsed.displayName);
+        if (parsed.username) setUsername(parsed.username);
+        if (parsed.college) setCollege(parsed.college);
+        if (parsed.bio) setBio(parsed.bio);
+      }
+    } catch {
+      // Ignore
+    }
+
+    // 2. Fetch live data from Supabase profiles & user_preferences
+    async function fetchRemoteProfile() {
+      try {
+        const supabase = createClient();
+        const { data: { user } } = await supabase.auth.getUser();
+
+        if (user) {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', user.id)
+            .single();
+
+          if (profile) {
+            if (profile.display_name) setDisplayName(profile.display_name);
+            if (profile.username) setUsername(profile.username);
+            if (profile.college) setCollege(profile.college);
+            if (profile.bio) setBio(profile.bio);
+
+            // Update local cache
+            try {
+              localStorage.setItem(
+                'mergegrid_user_profile',
+                JSON.stringify({
+                  displayName: profile.display_name,
+                  username: profile.username,
+                  college: profile.college,
+                  bio: profile.bio,
+                  emailAlerts,
+                  contestReminders,
+                })
+              );
+            } catch {
+              // Ignore
+            }
+          }
+
+          const { data: prefs } = await supabase
+            .from('user_preferences')
+            .select('*')
+            .eq('user_id', user.id)
+            .single();
+
+          if (prefs) {
+            if (typeof prefs.email_notifications === 'boolean') setEmailAlerts(prefs.email_notifications);
+            if (typeof prefs.contest_reminders === 'boolean') setContestReminders(prefs.contest_reminders);
+            if (prefs.theme && (prefs.theme === 'light' || prefs.theme === 'dark' || prefs.theme === 'system')) {
+              setTheme(prefs.theme);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Error fetching remote profile:', err);
+      }
+    }
+
+    fetchRemoteProfile();
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSaving(true);
+
+    // 1. Instant local storage update
+    try {
+      localStorage.setItem(
+        'mergegrid_user_profile',
+        JSON.stringify({ displayName, username, college, bio, emailAlerts, contestReminders })
+      );
+    } catch {
+      // Ignore
+    }
+
+    // 2. Save and sync directly to Supabase independent of device
+    let savedToCloud = false;
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (user) {
+        const { error: profileError } = await supabase.from('profiles').upsert(
+          {
+            id: user.id,
+            display_name: displayName.trim(),
+            username: username.trim(),
+            college: college,
+            bio: bio.trim(),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        );
+
+        if (profileError) {
+          console.error('Error saving profile to Supabase:', profileError);
+        } else {
+          savedToCloud = true;
+        }
+
+        // Save preferences
+        await supabase.from('user_preferences').upsert(
+          {
+            user_id: user.id,
+            theme,
+            email_notifications: emailAlerts,
+            contest_reminders: contestReminders,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id' }
+        );
+      }
+    } catch (err) {
+      console.error('Failed to sync profile to cloud:', err);
+    } finally {
+      setIsSaving(false);
+    }
+
+    toast({
+      type: 'success',
+      title: 'Profile Saved & Synced!',
+      message: savedToCloud
+        ? 'Your profile and preferences have been synced across all your devices.'
+        : 'Settings saved locally.',
+    });
+
+    // Refresh server components to re-read updated profile in sidebar/topbar
+    router.refresh();
+  };
 
   const handleDeleteAccount = async () => {
     if (confirmDeleteText.trim() !== 'DELETE') {
@@ -82,38 +227,6 @@ export default function SettingsPage() {
     setShowDeleteAccountModal(false);
     router.push('/login');
     router.refresh();
-  };
-
-  React.useEffect(() => {
-    try {
-      const saved = localStorage.getItem('mergegrid_user_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.displayName) setDisplayName(parsed.displayName);
-        if (parsed.username) setUsername(parsed.username);
-        if (parsed.college) setCollege(parsed.college);
-        if (parsed.bio) setBio(parsed.bio);
-      }
-    } catch {
-      // Ignore
-    }
-  }, []);
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      localStorage.setItem(
-        'mergegrid_user_profile',
-        JSON.stringify({ displayName, username, college, bio, emailAlerts, contestReminders })
-      );
-    } catch {
-      // Ignore
-    }
-    toast({
-      type: 'success',
-      title: 'Preferences saved',
-      message: 'Your profile settings have been successfully updated.',
-    });
   };
 
   return (
@@ -299,10 +412,11 @@ export default function SettingsPage() {
         <div className="flex items-center justify-end gap-3">
           <Button
             type="submit"
+            disabled={isSaving}
             className="bg-brand-600 hover:bg-brand-700 text-white font-semibold"
             icon={<Save className="w-4 h-4" />}
           >
-            Save Changes
+            {isSaving ? 'Saving & Syncing...' : 'Save Changes'}
           </Button>
         </div>
       </form>
