@@ -44,9 +44,11 @@ import {
   getAssessmentTestCases,
   evaluateProblemInAssessment,
   computeAssessmentScorecard,
+  detectTapTapOrAutoTyper,
   AssessmentScorecard,
   TestCaseResult,
 } from '@/lib/assessment-engine';
+import { UserAssessmentRecord, ProctorIncident } from '@/lib/types';
 
 export interface GroupMember {
   id: string;
@@ -173,8 +175,12 @@ export default function ContestsPage() {
   // Anti-Cheat Violations & Scoring States (-10 pts per activity detected)
   const [tabViolations, setTabViolations] = useState<number>(0);
   const [aiViolations, setAiViolations] = useState<number>(0);
+  const [tapTapViolations, setTapTapViolations] = useState<number>(0);
+  const [wasStoppedFromTest, setWasStoppedFromTest] = useState<boolean>(false);
+  const [stoppedReason, setStoppedReason] = useState<string>('');
+  const keystrokeHistoryRef = useRef<{ timestamp: number; length: number }[]>([]);
   const [violationNotice, setViolationNotice] = useState<{
-    type: 'tab_switch' | 'ai_paste';
+    type: 'tab_switch' | 'ai_paste' | 'tap_tap';
     message: string;
   } | null>(null);
   const [showViolationModal, setShowViolationModal] = useState<boolean>(false);
@@ -396,6 +402,10 @@ export default function ContestsPage() {
     setRemainingSeconds(contest.durationMinutes * 60);
     setTabViolations(0);
     setAiViolations(0);
+    setTapTapViolations(0);
+    setWasStoppedFromTest(false);
+    setStoppedReason('');
+    keystrokeHistoryRef.current = [];
     setViolationNotice(null);
     setShowViolationModal(false);
     setAssessmentFinished(false);
@@ -511,34 +521,203 @@ export default function ContestsPage() {
     }, 400);
   };
 
-  // Submit Final Assessment (Evaluates 2 Visible + 10 Hidden test cases across all questions)
-  const handleSubmitAssessment = (isAuto: boolean = false, wasTerminatedForCheating: boolean = false) => {
+  // Helper to record proctoring incident & mark profile when stopped
+  const recordProctorIncidentAndFlagProfile = (reason: string, record: UserAssessmentRecord) => {
+    const incident: ProctorIncident = {
+      id: `incident-${Date.now()}`,
+      contestId: activeOAContest?.id || 'contest-oa',
+      contestTitle: activeOAContest?.title || 'Online Assessment',
+      candidateId: currentUserId,
+      candidateName: currentUserName,
+      timestamp: new Date().toISOString(),
+      violationsSummary: [
+        tapTapViolations > 0 ? `${tapTapViolations}x Tap Tap Auto-Typing Extension detections` : '',
+        aiViolations > 0 ? `${aiViolations}x External AI / Clipboard Paste detections` : '',
+        tabViolations > 0 ? `${tabViolations}x Window blur / Tab switch detections` : '',
+      ].filter(Boolean),
+      tabViolations,
+      aiViolations,
+      tapTapViolations,
+      wasStoppedFromTest: true,
+      requiredApprovalPercent: 60, // At least 60% of test organizers must approve dismissal
+      organizers: [
+        {
+          id: 'org-1',
+          name: activeOAContest?.createdByName || 'Prof. R. Sharma (Contest Lead)',
+          role: 'Contest Organizer & Guild Chair',
+          avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop',
+          hasApprovedDismissal: false,
+        },
+        {
+          id: 'org-2',
+          name: 'Dr. A. Varma (Faculty Proctor)',
+          role: 'Technical Proctor & Anti-Cheat Reviewer',
+          avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop',
+          hasApprovedDismissal: false,
+        },
+        {
+          id: 'org-3',
+          name: 'Campus Academic Integrity Council',
+          role: 'Supervisory Board Member',
+          avatarUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&h=100&fit=crop',
+          hasApprovedDismissal: false,
+        },
+      ],
+      isDismissed: false,
+    };
+
+    // Save incident to local storage
+    try {
+      const savedIncidents = localStorage.getItem('mergegrid_proctor_incidents');
+      const parsed = savedIncidents ? JSON.parse(savedIncidents) : [];
+      localStorage.setItem('mergegrid_proctor_incidents', JSON.stringify([incident, ...parsed]));
+    } catch {
+      // Ignore
+    }
+
+    // Mark user profile as flagged for AI usage
+    try {
+      const savedProfile = localStorage.getItem('mergegrid_user_profile');
+      const p = savedProfile ? JSON.parse(savedProfile) : {};
+      const updatedProfile = {
+        ...p,
+        is_flagged_for_ai: true,
+        ai_flags_count: (p.ai_flags_count || 0) + 1,
+      };
+      localStorage.setItem('mergegrid_user_profile', JSON.stringify(updatedProfile));
+
+      // Attempt Supabase sync
+      const supabase = createClient();
+      supabase.auth.getUser().then(({ data: { user } }) => {
+        if (user) {
+          supabase.from('profiles').update({
+            is_flagged_for_ai: true,
+            ai_flags_count: updatedProfile.ai_flags_count,
+            updated_at: new Date().toISOString(),
+          }).eq('id', user.id);
+        }
+      });
+    } catch {
+      // Ignore
+    }
+  };
+
+  // Immediate termination when candidate uses AI / Tap Tap repeatedly
+  const handleTerminateCandidateForAI = (reason: string) => {
+    setWasStoppedFromTest(true);
+    setStoppedReason(reason);
+    handleSubmitAssessment(true, true, reason);
+  };
+
+  // Submit Final Assessment (Evaluates 2 Visible + 10 Hidden test cases across all questions; 100 pts per question)
+  const handleSubmitAssessment = (
+    isAuto: boolean = false,
+    wasTerminatedForCheating: boolean = false,
+    terminationReason: string = ''
+  ) => {
     const questionEvaluations = assessmentQuestions.map((q, idx) => {
       const code = assessmentCode[idx] || '';
       return evaluateProblemInAssessment(q, code, assessmentLanguage);
     });
 
-    const scorecard = computeAssessmentScorecard(questionEvaluations, tabViolations, aiViolations);
+    const scorecard = computeAssessmentScorecard(
+      questionEvaluations,
+      tabViolations,
+      aiViolations,
+      tapTapViolations,
+      wasTerminatedForCheating
+    );
     setFinalScorecard(scorecard);
     setAssessmentFinished(true);
 
+    // Persist assessment result record so it reflects on Profile
+    const assessmentRecord: UserAssessmentRecord = {
+      id: `assessment-${Date.now()}`,
+      contestId: activeOAContest?.id || 'contest-oa',
+      contestTitle: activeOAContest?.title || 'Online Assessment',
+      date: new Date().toISOString(),
+      durationMinutes: activeOAContest?.durationMinutes || 60,
+      questionsCount: assessmentQuestions.length,
+      maxScore: scorecard.maxPossibleScore, // Each question is 100 points
+      baseScore: scorecard.baseScore,
+      penaltyPoints: scorecard.penaltyPoints,
+      finalScore: scorecard.finalScore,
+      scorePercentage: scorecard.scorePercentage,
+      passedCases: scorecard.passedCases,
+      totalCases: scorecard.totalCases,
+      tabViolations,
+      aiViolations,
+      tapTapViolations,
+      status: wasTerminatedForCheating
+        ? 'terminated_for_ai'
+        : scorecard.totalViolations > 0
+        ? 'flagged'
+        : 'completed',
+      wasStoppedFromTest: wasTerminatedForCheating,
+      questionScores: scorecard.questionResults.map((q) => {
+        const found = assessmentQuestions.find((aq) => aq.id === q.problemId);
+        return {
+          problemId: q.problemId,
+          title: q.problemTitle,
+          difficulty: found?.difficulty || 'Medium',
+          score: q.score, // 0 to 100 points for this question
+          maxScore: 100,
+          passedCases: q.passedCount,
+          totalCases: q.totalCount,
+        };
+      }),
+    };
+
+    try {
+      const savedHistory = localStorage.getItem('mergegrid_assessment_history');
+      const parsed = savedHistory ? JSON.parse(savedHistory) : [];
+      localStorage.setItem('mergegrid_assessment_history', JSON.stringify([assessmentRecord, ...parsed]));
+
+      // Save to Supabase if configured
+      const supabase = createClient();
+      supabase.auth.getUser().then(({ data: { user } }) => {
+        if (user) {
+          supabase.from('user_assessment_results').insert({
+            user_id: user.id,
+            contest_id: assessmentRecord.contestId,
+            contest_title: assessmentRecord.contestTitle,
+            score: assessmentRecord.finalScore,
+            max_score: assessmentRecord.maxScore,
+            base_score: assessmentRecord.baseScore,
+            penalty_points: assessmentRecord.penaltyPoints,
+            passed_cases: assessmentRecord.passedCases,
+            total_cases: assessmentRecord.totalCases,
+            tab_violations: assessmentRecord.tabViolations,
+            ai_violations: assessmentRecord.aiViolations,
+            status: assessmentRecord.status,
+            question_scores: assessmentRecord.questionScores,
+          });
+        }
+      });
+    } catch {
+      // Ignore
+    }
+
     if (wasTerminatedForCheating) {
+      setWasStoppedFromTest(true);
+      recordProctorIncidentAndFlagProfile(terminationReason, assessmentRecord);
+
       toast({
         type: 'error',
-        title: 'Assessment Auto-Submitted ⚠️',
-        message: `Maximum violations reached. Integrity penalties: -${scorecard.penaltyPoints} pts. Final Score: ${scorecard.finalScore}/100.`,
+        title: 'Assessment Terminated: Candidate Stopped 🛑',
+        message: `Candidate was stopped from continuing the test due to AI / Tap Tap bot detection. Score locked at ${scorecard.finalScore}/${scorecard.maxPossibleScore}.`,
       });
     } else if (isAuto) {
       toast({
         type: 'info',
         title: 'Time Expired ⏱️',
-        message: `Your assessment was locked. Final Score: ${scorecard.finalScore}/100.`,
+        message: `Your assessment was locked. Final Score: ${scorecard.finalScore}/${scorecard.maxPossibleScore} (${assessmentQuestions.length * 100} pts total).`,
       });
     } else {
       toast({
-        type: scorecard.finalScore >= 70 ? 'success' : 'info',
+        type: scorecard.finalScore >= scorecard.maxPossibleScore * 0.7 ? 'success' : 'info',
         title: 'Assessment Evaluated! 🎯',
-        message: `Final Score: ${scorecard.finalScore}/100 (${scorecard.passedCases}/${scorecard.totalCases} test cases passed, -${scorecard.penaltyPoints} penalty).`,
+        message: `Final Score: ${scorecard.finalScore}/${scorecard.maxPossibleScore} points (${scorecard.passedCases}/${scorecard.totalCases} test cases passed).`,
       });
     }
   };
@@ -549,10 +728,11 @@ export default function ContestsPage() {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Live Score Calculation during Assessment
-  const totalViolationsCount = tabViolations + aiViolations;
+  // Live Score Calculation during Assessment (100 Points for EACH question)
+  const totalViolationsCount = tabViolations + aiViolations + tapTapViolations;
   const currentPenaltyPoints = totalViolationsCount * 10;
-  const projectedMaxScore = Math.max(0, 100 - currentPenaltyPoints);
+  const maxPossibleContestScore = assessmentQuestions.length * 100;
+  const projectedMaxScore = Math.max(0, maxPossibleContestScore - currentPenaltyPoints);
 
   const liveContests = contests.filter((c) => c.status === 'live');
   const upcomingContests = contests.filter((c) => c.status === 'upcoming');
@@ -1005,10 +1185,11 @@ export default function ContestsPage() {
 
             {/* Live Scoring HUD, Timer & Submit */}
             <div className="flex items-center gap-3">
-              {/* Scoring HUD */}
+              {/* Scoring HUD: 100 points per question */}
               <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-lg bg-[#21262d] border border-neutral-700 text-xs font-mono">
                 <span className="text-neutral-400">Score:</span>
-                <span className="text-white font-bold">{projectedMaxScore}/100</span>
+                <span className="text-white font-bold">{projectedMaxScore} / {maxPossibleContestScore}</span>
+                <span className="text-[10px] text-brand-400 font-semibold">(100 pts/Q)</span>
                 {currentPenaltyPoints > 0 && (
                   <span className="text-rose-400 font-bold">
                     (-{currentPenaltyPoints} pts penalty)
@@ -1341,27 +1522,81 @@ export default function ContestsPage() {
                   </div>
                 </div>
 
-                {/* Code Textarea with Anti-Cheat Paste Interception */}
+                {/* Code Textarea with Anti-Cheat Paste & Tap Tap Bot Interception */}
                 <div className="flex-1 relative font-mono text-xs">
                   <textarea
                     value={assessmentCode[currentQuestionIndex] || ''}
-                    onChange={(e) =>
+                    disabled={wasStoppedFromTest}
+                    onChange={(e) => {
+                      if (wasStoppedFromTest) return;
+                      const newVal = e.target.value;
+                      const oldVal = assessmentCode[currentQuestionIndex] || '';
+
+                      // 1. Record keystroke sample for cadence analysis
+                      const now = performance.now();
+                      keystrokeHistoryRef.current.push({ timestamp: now, length: newVal.length });
+                      if (keystrokeHistoryRef.current.length > 40) {
+                        keystrokeHistoryRef.current.shift();
+                      }
+
+                      // 2. Real-time Tap Tap Human-Typing Simulator Detection
+                      const tapTapCheck = detectTapTapOrAutoTyper(newVal, oldVal, keystrokeHistoryRef.current);
+                      if (tapTapCheck.isDetected) {
+                        // Immediately intercept, block and revert the text
+                        setTapTapViolations((prev) => prev + 1);
+                        setAiViolations((prev) => {
+                          const nextAi = prev + 1;
+                          setViolationNotice({
+                            type: 'tap_tap',
+                            message: `${tapTapCheck.reason || 'Tap Tap human-typing bot extension detected'}. Automated AI injections are strictly blocked. -10 points deducted.`,
+                          });
+                          setShowViolationModal(true);
+
+                          // If AI is repeatedly used (>= 2 AI / Tap Tap violations) -> Candidate is stopped from continuing the test immediately!
+                          if (nextAi >= 2) {
+                            setTimeout(() => {
+                              handleTerminateCandidateForAI(tapTapCheck.reason || 'Multiple AI / Tap Tap bot injections detected.');
+                            }, 800);
+                          }
+                          return nextAi;
+                        });
+
+                        toast({
+                          type: 'error',
+                          title: 'Tap Tap Extension Blocked 🛑',
+                          message: 'Simulated human-typing bot detected. Code injection reverted and -10 pts deducted.',
+                        });
+                        return; // Block text change!
+                      }
+
+                      // Valid human code input
                       setAssessmentCode((prev) => ({
                         ...prev,
-                        [currentQuestionIndex]: e.target.value,
-                      }))
-                    }
+                        [currentQuestionIndex]: newVal,
+                      }));
+                    }}
                     onPaste={(e) => {
                       e.preventDefault();
-                      setAiViolations((prev) => prev + 1);
-                      setViolationNotice({
-                        type: 'ai_paste',
-                        message: 'External clipboard pasting / AI code injection detected. A deduction of -10 points has been applied.',
+                      if (wasStoppedFromTest) return;
+                      setAiViolations((prev) => {
+                        const nextAi = prev + 1;
+                        setViolationNotice({
+                          type: 'ai_paste',
+                          message: 'External clipboard pasting / AI code injection intercepted. Paste is strictly disabled in proctored mode (-10 pts penalty).',
+                        });
+                        setShowViolationModal(true);
+
+                        if (nextAi >= 2) {
+                          setTimeout(() => {
+                            handleTerminateCandidateForAI('Repeated clipboard pasting / AI code injection detected.');
+                          }, 800);
+                        }
+                        return nextAi;
                       });
-                      setShowViolationModal(true);
+
                       toast({
                         type: 'error',
-                        title: 'External Paste / AI Detected ⚠️',
+                        title: 'Paste Restricted / AI Flagged ⚠️',
                         message: 'Copy-pasting is prohibited in proctored assessment mode (-10 pts penalty).',
                       });
                     }}
@@ -1484,23 +1719,35 @@ export default function ContestsPage() {
                   </p>
                 </div>
 
-                {/* BIG 100-POINT SCORE DISPLAY */}
+                {/* CHEATING STOPPED WARNING BANNER */}
+                {finalScorecard.wasStoppedFromTest && (
+                  <div className="p-3.5 rounded-xl bg-rose-600/20 border border-rose-500/60 text-rose-300 text-xs text-left space-y-1">
+                    <div className="font-bold text-rose-400 flex items-center gap-1.5 text-sm">
+                      <ShieldAlert className="w-4 h-4 text-rose-400" /> Assessment Terminated: Candidate Stopped for AI Usage
+                    </div>
+                    <p className="text-[11px] text-neutral-300 leading-relaxed">
+                      Anti-cheat proctoring detected automated AI code injection (Tap Tap extension / clipboard bypass). In accordance with strict integrity rules, the candidate was stopped from continuing the test. Your profile has been flagged and can only be dismissed by vote of the contest organizers.
+                    </p>
+                  </div>
+                )}
+
+                {/* BIG 100-POINT PER QUESTION SCORE DISPLAY */}
                 <div className="p-4 rounded-2xl bg-[#0d1117] border border-neutral-800 text-center space-y-1">
                   <span className="text-xs uppercase tracking-wider font-mono text-neutral-400 block">
-                    Final Assessment Score
+                    Final Assessment Score (100 Pts Per Question)
                   </span>
                   <div className="text-4xl font-extrabold text-white font-mono">
-                    <span className={finalScorecard.finalScore >= 70 ? 'text-emerald-400' : 'text-amber-400'}>
+                    <span className={finalScorecard.finalScore >= finalScorecard.maxPossibleScore * 0.7 ? 'text-emerald-400' : 'text-amber-400'}>
                       {finalScorecard.finalScore}
                     </span>{' '}
-                    <span className="text-lg text-neutral-500">/ 100</span>
+                    <span className="text-lg text-neutral-500">/ {finalScorecard.maxPossibleScore}</span>
                   </div>
                   <p className="text-[11px] text-neutral-400">
-                    {finalScorecard.finalScore === 100
-                      ? '🌟 Perfect score: All test cases passed with zero integrity infractions.'
-                      : finalScorecard.isPerfect
-                      ? 'All test cases passed cleanly!'
-                      : 'Points computed from test cases passed minus proctoring deductions.'}
+                    {finalScorecard.finalScore === finalScorecard.maxPossibleScore
+                      ? '🌟 Perfect score: 100/100 on every question with zero proctoring infractions.'
+                      : finalScorecard.wasStoppedFromTest
+                      ? '⚠️ Assessment stopped early for academic dishonesty.'
+                      : 'Points computed at 100 points per question based on test cases passed minus proctoring deductions.'}
                   </p>
                 </div>
 
@@ -1509,7 +1756,7 @@ export default function ContestsPage() {
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
                     <span className="text-[10px] text-neutral-400 block">Base Points</span>
                     <span className="text-base font-bold text-brand-400">
-                      {finalScorecard.baseScore} / 100
+                      {finalScorecard.baseScore} / {finalScorecard.maxPossibleScore}
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
@@ -1535,7 +1782,7 @@ export default function ContestsPage() {
                 {/* DETAILED PER-QUESTION TEST CASE BREAKDOWN */}
                 <div className="space-y-3 text-left">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-                    Test Case Breakdown (2 Visible + 10 Hidden)
+                    Question Scorecards (100 Pts Each • 2 Visible + 10 Hidden)
                   </h4>
                   <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                     {finalScorecard.questionResults.map((qRes, qIdx) => (
@@ -1547,8 +1794,8 @@ export default function ContestsPage() {
                           <span className="text-white">
                             Question {qIdx + 1}: {qRes.problemTitle}
                           </span>
-                          <span className={qRes.isAllPassed ? 'text-emerald-400' : 'text-amber-400'}>
-                            {qRes.passedCount} / {qRes.totalCount} Passed
+                          <span className={qRes.score === 100 ? 'text-emerald-400' : 'text-amber-400'}>
+                            {qRes.score} / 100 Pts ({qRes.passedCount}/{qRes.totalCount} cases)
                           </span>
                         </div>
 

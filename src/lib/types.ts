@@ -19,8 +19,68 @@ export interface Profile {
   problems_solved: number;
   current_streak: number;
   longest_streak: number;
+  is_flagged_for_ai?: boolean;
+  ai_flags_count?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface TestOrganizer {
+  id: string;
+  name: string;
+  role: string;
+  avatarUrl?: string;
+  hasApprovedDismissal: boolean;
+  votedAt?: string;
+}
+
+export interface ProctorIncident {
+  id: string;
+  contestId: string;
+  contestTitle: string;
+  candidateId: string;
+  candidateName: string;
+  timestamp: string;
+  violationsSummary: string[];
+  tabViolations: number;
+  aiViolations: number;
+  tapTapViolations: number;
+  wasStoppedFromTest: boolean;
+  requiredApprovalPercent: number; // default: 60%
+  organizers: TestOrganizer[];
+  isDismissed: boolean;
+  dismissedAt?: string;
+}
+
+export interface UserAssessmentRecord {
+  id: string;
+  contestId: string;
+  contestTitle: string;
+  date: string;
+  durationMinutes: number;
+  questionsCount: number;
+  maxScore: number; // questionsCount * 100
+  baseScore: number;
+  penaltyPoints: number;
+  finalScore: number;
+  scorePercentage: number;
+  passedCases: number;
+  totalCases: number;
+  tabViolations: number;
+  aiViolations: number;
+  tapTapViolations: number;
+  status: 'completed' | 'flagged' | 'terminated_for_ai';
+  wasStoppedFromTest: boolean;
+  questionScores: Array<{
+    problemId: string;
+    title: string;
+    difficulty: string;
+    score: number;
+    maxScore: number;
+    passedCases: number;
+    totalCases: number;
+  }>;
+  incidentId?: string;
 }
 
 export interface UserPreferences {

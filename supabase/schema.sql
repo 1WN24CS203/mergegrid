@@ -40,6 +40,41 @@ ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS headline TEXT DEFAULT 'Full
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS identity_key TEXT UNIQUE;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS identity_key_changed_at TIMESTAMPTZ;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS linkedin_url TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_flagged_for_ai BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS ai_flags_count INTEGER DEFAULT 0;
+
+-- USER_ASSESSMENT_RESULTS Table (Tracks per-question 100-pt assessments)
+CREATE TABLE IF NOT EXISTS public.user_assessment_results (
+  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  contest_id TEXT NOT NULL,
+  contest_title TEXT NOT NULL,
+  score INTEGER NOT NULL,
+  max_score INTEGER NOT NULL,
+  base_score INTEGER NOT NULL,
+  penalty_points INTEGER DEFAULT 0,
+  passed_cases INTEGER NOT NULL,
+  total_cases INTEGER NOT NULL,
+  tab_violations INTEGER DEFAULT 0,
+  ai_violations INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'completed',
+  question_scores JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- PROCTOR_INCIDENTS Table (Holds flagged incidents & organizer dismissal votes)
+CREATE TABLE IF NOT EXISTS public.proctor_incidents (
+  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  contest_id TEXT NOT NULL,
+  contest_title TEXT NOT NULL,
+  violations JSONB DEFAULT '[]'::jsonb,
+  organizers JSONB DEFAULT '[]'::jsonb,
+  required_approval_percent INTEGER DEFAULT 60,
+  is_dismissed BOOLEAN DEFAULT FALSE,
+  dismissed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
 
 -- 3. CUSTOM_PROBLEMS Table (Community & AI-Reviewed problems saved to DB)
 CREATE TABLE IF NOT EXISTS public.custom_problems (

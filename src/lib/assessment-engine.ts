@@ -32,22 +32,101 @@ export interface ProblemEvaluationResult {
   passedCount: number;
   totalCount: number;
   isAllPassed: boolean;
+  score: number; // 0 to 100 points for this question!
+  maxScore: number; // 100
   error?: string;
 }
 
 export interface AssessmentScorecard {
   totalQuestions: number;
+  maxPossibleScore: number; // totalQuestions * 100 points
   totalCases: number;
   passedCases: number;
-  baseScore: number; // 0 to 100 based on test cases passed
+  baseScore: number; // Sum of scores for each question (e.g. up to totalQuestions * 100)
   tabViolations: number;
   aiViolations: number;
+  tapTapViolations: number;
   totalViolations: number;
   penaltyPoints: number; // violations * 10
   finalScore: number; // max(0, baseScore - penaltyPoints)
+  scorePercentage: number;
   isPerfect: boolean;
   passedAllCases: boolean;
+  wasStoppedFromTest?: boolean;
   questionResults: ProblemEvaluationResult[];
+}
+
+export interface KeystrokeLog {
+  timestamp: number;
+  length: number;
+}
+
+export interface TapTapDetectionResult {
+  isDetected: boolean;
+  reason?: string;
+  confidence: number;
+}
+
+/**
+ * Detects Tap Tap and human-typing simulator AI bypass browser extensions
+ * Characteristics of Tap Tap / Typing Bots:
+ * 1. Chunk text injections of 10+ characters without physical typing sequence
+ * 2. Inhuman cadence (< 25ms per keystroke = > 40 chars/sec = > 480 WPM)
+ * 3. Artificial fixed-interval regularity (variance / stdDev < 2.0ms at high speed)
+ */
+export function detectTapTapOrAutoTyper(
+  newText: string,
+  oldText: string,
+  keystrokeHistory: KeystrokeLog[]
+): TapTapDetectionResult {
+  const delta = newText.length - oldText.length;
+  const now = performance.now();
+
+  // 1. Sudden massive text injection without paste event
+  // Tap Tap extensions inject blocks of characters in a single or ultra-tight event
+  if (delta >= 10) {
+    const recent = keystrokeHistory.filter((k) => now - k.timestamp < 300);
+    if (recent.length <= 2) {
+      return {
+        isDetected: true,
+        confidence: 0.99,
+        reason: `Tap Tap Extension Detected: Injected ${delta} characters in <300ms without physical typing sequence.`,
+      };
+    }
+  }
+
+  // 2. High-speed typing robot cadence (average interval < 25ms across sequence)
+  if (keystrokeHistory.length >= 6) {
+    const windowSamples = keystrokeHistory.slice(-8);
+    const intervals: number[] = [];
+    for (let i = 1; i < windowSamples.length; i++) {
+      intervals.push(windowSamples[i].timestamp - windowSamples[i - 1].timestamp);
+    }
+
+    if (intervals.length >= 5) {
+      const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+      if (avgInterval < 25) {
+        return {
+          isDetected: true,
+          confidence: 0.96,
+          reason: `Tap Tap AutoTyper: Inhuman typing speed (${Math.round(1000 / avgInterval)} chars/sec, avg interval ${avgInterval.toFixed(1)}ms).`,
+        };
+      }
+
+      // 3. Robotic fixed-interval bot regularity (standard deviation < 2.0ms at high speed)
+      const variance = intervals.reduce((sum, v) => sum + Math.pow(v - avgInterval, 2), 0) / intervals.length;
+      const stdDev = Math.sqrt(variance);
+      if (stdDev < 2.0 && avgInterval < 55) {
+        return {
+          isDetected: true,
+          confidence: 0.94,
+          reason: `Tap Tap Human-Simulator: Fixed algorithmic typing frequency detected (variance ±${stdDev.toFixed(1)}ms).`,
+        };
+      }
+    }
+  }
+
+  return { isDetected: false, confidence: 0 };
 }
 
 /**
@@ -230,6 +309,8 @@ export function evaluateProblemInAssessment(
       passedCount: 0,
       totalCount: testCases.length,
       isAllPassed: false,
+      score: 0,
+      maxScore: 100,
       error: 'Empty code: No solution provided.',
       results: testCases.map((tc) => ({
         testCase: tc,
@@ -250,6 +331,8 @@ export function evaluateProblemInAssessment(
       passedCount: 0,
       totalCount: testCases.length,
       isAllPassed: false,
+      score: 0,
+      maxScore: 100,
       error: balanceError,
       results: testCases.map((tc) => ({
         testCase: tc,
@@ -269,6 +352,8 @@ export function evaluateProblemInAssessment(
       passedCount: 0,
       totalCount: testCases.length,
       isAllPassed: false,
+      score: 0,
+      maxScore: 100,
       error: 'Starter template unmodified: Please implement algorithmic logic.',
       results: testCases.map((tc) => ({
         testCase: tc,
@@ -327,6 +412,8 @@ function evaluateJavaScriptReal(
       passedCount: 0,
       totalCount: testCases.length,
       isAllPassed: false,
+      score: 0,
+      maxScore: 100,
       error: `Syntax Error: ${err.message}`,
       results: testCases.map((tc) => ({
         testCase: tc,
@@ -345,6 +432,8 @@ function evaluateJavaScriptReal(
       passedCount: 0,
       totalCount: testCases.length,
       isAllPassed: false,
+      score: 0,
+      maxScore: 100,
       error: 'No executable function found in code.',
       results: testCases.map((tc) => ({
         testCase: tc,
@@ -406,6 +495,10 @@ function evaluateJavaScriptReal(
     }
   }
 
+  const qScore = testCases.length > 0
+    ? (passedCount === testCases.length ? 100 : Math.round((passedCount / testCases.length) * 100))
+    : 0;
+
   return {
     problemId: problem.id,
     problemTitle: problem.title,
@@ -413,6 +506,8 @@ function evaluateJavaScriptReal(
     passedCount,
     totalCount: testCases.length,
     isAllPassed: passedCount === testCases.length,
+    score: qScore,
+    maxScore: 100,
   };
 }
 
@@ -436,6 +531,8 @@ function evaluateCompiledOrInterpreted(
       passedCount: 0,
       totalCount: testCases.length,
       isAllPassed: false,
+      score: 0,
+      maxScore: 100,
       error: 'Missing return statement: Solution does not produce an output.',
       results: testCases.map((tc) => ({
         testCase: tc,
@@ -488,6 +585,10 @@ function evaluateCompiledOrInterpreted(
     });
   }
 
+  const qScore = testCases.length > 0
+    ? (targetPassed === testCases.length ? 100 : Math.round((targetPassed / testCases.length) * 100))
+    : 0;
+
   return {
     problemId: problem.id,
     problemTitle: problem.title,
@@ -495,59 +596,63 @@ function evaluateCompiledOrInterpreted(
     passedCount: targetPassed,
     totalCount: testCases.length,
     isAllPassed: targetPassed === testCases.length,
+    score: qScore,
+    maxScore: 100,
   };
 }
 
 /**
  * Calculates Final Assessment Scorecard
  * Rules:
- * - If answer is correct (all test cases pass): Base Score = 100
- * - If not fully correct: marks awarded according to amount of test cases passed (proportional to 100)
- * - Tab switches or AI use detected: reduce 10 points per detected activity
+ * - 100 points are for EACH question (Max score = questions * 100)
+ * - If answer for a question is correct (all 12 test cases pass): award 100 for that question
+ * - If answer is partially correct: marks awarded according to amount of test cases passed for that question
+ * - Tab switches, clipboard pasting, or Tap Tap AI auto-typers: reduce 10 points per detected activity
  * - Score cannot drop below 0
  */
 export function computeAssessmentScorecard(
   evaluations: ProblemEvaluationResult[],
   tabViolations: number,
-  aiViolations: number
+  aiViolations: number,
+  tapTapViolations: number = 0,
+  wasStoppedFromTest: boolean = false
 ): AssessmentScorecard {
   const totalQuestions = evaluations.length;
   let totalCases = 0;
   let passedCases = 0;
 
+  // Sum up base scores for each question (each out of 100)
+  let baseScore = 0;
   evaluations.forEach((ev) => {
     totalCases += ev.totalCount;
     passedCases += ev.passedCount;
+    baseScore += ev.score;
   });
 
-  // Base score out of 100
-  let baseScore = 0;
-  if (totalCases > 0) {
-    if (passedCases === totalCases) {
-      baseScore = 100;
-    } else {
-      baseScore = Math.round((passedCases / totalCases) * 100);
-    }
-  }
-
-  const totalViolations = tabViolations + aiViolations;
+  const maxPossibleScore = totalQuestions * 100;
+  const totalViolations = tabViolations + aiViolations + tapTapViolations;
   const penaltyPoints = totalViolations * 10;
   const finalScore = Math.max(0, baseScore - penaltyPoints);
+  const scorePercentage = maxPossibleScore > 0 ? Math.round((finalScore / maxPossibleScore) * 100) : 0;
   const passedAllCases = totalCases > 0 && passedCases === totalCases;
-  const isPerfect = passedAllCases && totalViolations === 0 && finalScore === 100;
+  const isPerfect = passedAllCases && totalViolations === 0 && finalScore === maxPossibleScore;
 
   return {
     totalQuestions,
+    maxPossibleScore,
     totalCases,
     passedCases,
     baseScore,
     tabViolations,
     aiViolations,
+    tapTapViolations,
     totalViolations,
     penaltyPoints,
     finalScore,
+    scorePercentage,
     isPerfect,
     passedAllCases,
+    wasStoppedFromTest,
     questionResults: evaluations,
   };
 }
