@@ -17,10 +17,14 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID REFERENCES auth.users(id) ON DELETE CASCADE PRIMARY KEY,
   username TEXT UNIQUE,
   display_name TEXT,
+  headline TEXT DEFAULT 'Full-Stack Developer',
   avatar_url TEXT,
   bio TEXT DEFAULT 'Student engineer practicing algorithms and system design on MergeGrid.',
   college TEXT DEFAULT 'Engineering Guild',
+  identity_key TEXT UNIQUE,
+  identity_key_changed_at TIMESTAMPTZ,
   github_url TEXT,
+  linkedin_url TEXT,
   portfolio_url TEXT,
   skills TEXT[] DEFAULT ARRAY['TypeScript', 'Python', 'C++', 'PostgreSQL', 'TailwindCSS'],
   role TEXT DEFAULT 'member' CHECK (role IN ('member', 'moderator', 'admin')),
@@ -30,6 +34,12 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Profiles Column Migrations (safe to run on existing tables)
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS headline TEXT DEFAULT 'Full-Stack Developer';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS identity_key TEXT UNIQUE;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS identity_key_changed_at TIMESTAMPTZ;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS linkedin_url TEXT;
 
 -- 3. CUSTOM_PROBLEMS Table (Community & AI-Reviewed problems saved to DB)
 CREATE TABLE IF NOT EXISTS public.custom_problems (

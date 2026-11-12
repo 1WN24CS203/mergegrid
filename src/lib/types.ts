@@ -5,9 +5,13 @@ export interface Profile {
   username: string;
   display_name: string;
   avatar_url: string | null;
+  headline?: string | null;
   bio: string | null;
   college: string | null;
+  identity_key?: string | null;
+  identity_key_changed_at?: string | null;
   github_url: string | null;
+  linkedin_url?: string | null;
   portfolio_url: string | null;
   skills: string[];
   role: UserRole;

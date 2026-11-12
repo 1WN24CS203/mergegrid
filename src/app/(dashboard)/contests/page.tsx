@@ -28,6 +28,10 @@ import {
   Info,
   Maximize2,
   Minimize2,
+  Eye,
+  EyeOff,
+  Activity,
+  Layers,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -36,6 +40,13 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { curatedProblemsCatalog, Problem } from '@/lib/problems-data';
 import { createClient } from '@/lib/supabase/client';
+import {
+  getAssessmentTestCases,
+  evaluateProblemInAssessment,
+  computeAssessmentScorecard,
+  AssessmentScorecard,
+  TestCaseResult,
+} from '@/lib/assessment-engine';
 
 export interface GroupMember {
   id: string;
@@ -93,7 +104,7 @@ interface OAPreset {
 const OA_PRESETS: OAPreset[] = [
   {
     id: 'intern_swe',
-    name: 'SWE Intern / Junior OA',
+    name: 'SWE Intern / Junior Assessment',
     tagline: '1 Easy + 1 Medium • 60 Mins',
     durationMinutes: 60,
     problemsCount: 2,
@@ -102,7 +113,7 @@ const OA_PRESETS: OAPreset[] = [
   },
   {
     id: 'sde1_fullstack',
-    name: 'Full-Stack Core SDE OA',
+    name: 'Full-Stack Core SDE Assessment',
     tagline: '1 Easy + 1 Medium + 1 Hard • 75 Mins',
     durationMinutes: 75,
     problemsCount: 3,
@@ -111,7 +122,7 @@ const OA_PRESETS: OAPreset[] = [
   },
   {
     id: 'senior_algorithms',
-    name: 'Senior SDE / Algorithms OA',
+    name: 'Senior SDE / Algorithms Assessment',
     tagline: '1 Medium + 2 Hard • 90 Mins',
     durationMinutes: 90,
     problemsCount: 3,
@@ -151,30 +162,29 @@ export default function ContestsPage() {
   const [selectedTargetFriends, setSelectedTargetFriends] = useState<string[]>([]);
   const [selectedProblemCount, setSelectedProblemCount] = useState<number>(3);
 
-  // HackerRank OA Assessment Execution Environment States
+  // Proctored Assessment Execution Environment States
   const [activeOAContest, setActiveOAContest] = useState<Contest | null>(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
   const [assessmentQuestions, setAssessmentQuestions] = useState<Problem[]>([]);
   const [assessmentCode, setAssessmentCode] = useState<Record<number, string>>({});
   const [assessmentLanguage, setAssessmentLanguage] = useState<string>('cpp');
   const [remainingSeconds, setRemainingSeconds] = useState<number>(3600);
+
+  // Anti-Cheat Violations & Scoring States (-10 pts per activity detected)
   const [tabViolations, setTabViolations] = useState<number>(0);
+  const [aiViolations, setAiViolations] = useState<number>(0);
+  const [violationNotice, setViolationNotice] = useState<{
+    type: 'tab_switch' | 'ai_paste';
+    message: string;
+  } | null>(null);
   const [showViolationModal, setShowViolationModal] = useState<boolean>(false);
-  const [assessmentFinished, setAssessmentFinished] = useState<boolean>(false);
-  const [assessmentResults, setAssessmentResults] = useState<{
-    solvedCount: number;
-    totalCount: number;
-    violations: number;
-    passedCases: number;
-    totalCases: number;
-    timeTaken: string;
-  } | null>(null);
-  const [sampleOutput, setSampleOutput] = useState<{
-    status: 'passed' | 'failed';
-    casesPassed: string;
-    details: string;
-  } | null>(null);
+
+  // Test Case Evaluation States (2 Visible + 10 Hidden)
+  const [visibleResultsMap, setVisibleResultsMap] = useState<Record<number, TestCaseResult[]>>({});
   const [isEvaluatingSample, setIsEvaluatingSample] = useState(false);
+  const [assessmentFinished, setAssessmentFinished] = useState<boolean>(false);
+  const [finalScorecard, setFinalScorecard] = useState<AssessmentScorecard | null>(null);
+  const [workbenchViewTab, setWorkbenchViewTab] = useState<'description' | 'test_cases'>('description');
 
   const { toast } = useToast();
 
@@ -251,8 +261,8 @@ export default function ContestsPage() {
     setSelectedPresetId(preset.id);
     setContestDuration(preset.durationMinutes);
     setSelectedProblemCount(preset.problemsCount);
-    if (!contestTitle.trim() || contestTitle.startsWith('HackerRank OA')) {
-      setContestTitle(`HackerRank OA • ${preset.name}`);
+    if (!contestTitle.trim() || contestTitle.startsWith('Online Assessment')) {
+      setContestTitle(`Online Assessment • ${preset.name}`);
     }
   };
 
@@ -265,7 +275,7 @@ export default function ContestsPage() {
     }
   };
 
-  // Delete Contest (Option to delete contest)
+  // Delete Contest
   const handleDeleteContest = (contestId: string, title: string) => {
     if (!window.confirm(`Are you sure you want to delete "${title}"?`)) {
       return;
@@ -273,36 +283,33 @@ export default function ContestsPage() {
 
     const updated = contests.filter((c) => c.id !== contestId);
     saveContests(updated);
-
     toast({
       type: 'info',
-      title: 'Contest Deleted',
-      message: `"${title}" has been removed from the arena.`,
+      title: 'Assessment Deleted',
+      message: `"${title}" was removed from the arena.`,
     });
   };
 
-  // Select Group in Host Modal
+  // Select Group handler
   const handleSelectGroup = (groupId: string) => {
-    setSelectedGroupId(groupId);
-    const grp = groups.find((g) => g.id === groupId);
-    if (grp) {
-      if (grp.type === 'official' && grp.leaderId !== currentUserId) {
-        setRestrictedGroupInfo(grp);
-        setShowLeaderRestrictedModal(true);
-        setSelectedGroupId('');
-        return;
-      }
-      if (grp.type === 'friends') {
-        setSelectedTargetFriends(grp.members.filter((m) => m.id !== currentUserId).map((m) => m.name));
-      }
+    const selectedGroup = groups.find((g) => g.id === groupId);
+    if (!selectedGroup) return;
+
+    if (selectedGroup.type === 'official' && selectedGroup.leaderId !== currentUserId) {
+      setRestrictedGroupInfo(selectedGroup);
+      setShowLeaderRestrictedModal(true);
+      setSelectedGroupId('');
+      return;
     }
+
+    setSelectedGroupId(groupId);
   };
 
-  // Submit Host Contest Form (Automatic Question Selection based on Preset Levels & Constraints)
+  // Submit Host Contest Form
   const handleHostContestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!contestTitle.trim()) {
-      toast({ type: 'error', title: 'Contest title required' });
+      toast({ type: 'error', title: 'Assessment title required' });
       return;
     }
 
@@ -314,7 +321,7 @@ export default function ContestsPage() {
 
     const preset = OA_PRESETS.find((p) => p.id === selectedPresetId) || OA_PRESETS[1];
 
-    // Select questions automatically based on preset levels and constraints
+    // Select questions automatically based on preset constraints
     const easyProblems = curatedProblemsCatalog.filter((p) => p.difficulty === 'Easy');
     const mediumProblems = curatedProblemsCatalog.filter((p) => p.difficulty === 'Medium');
     const hardProblems = curatedProblemsCatalog.filter((p) => p.difficulty === 'Hard');
@@ -334,7 +341,7 @@ export default function ContestsPage() {
     const newContest: Contest = {
       id: `contest-${Date.now()}`,
       title: contestTitle.trim(),
-      description: `HackerRank-style OA format (${preset.name}) with strict anti-cheat proctoring.`,
+      description: `Standard Online Assessment format (${preset.name}) with strict anti-cheat proctoring.`,
       presetLevel: preset.name,
       groupId: selectedGroup?.id,
       groupName: selectedGroup?.name,
@@ -343,9 +350,7 @@ export default function ContestsPage() {
       createdByName: currentUserName,
       targetType: contestScope === 'open' ? 'open_arena' : contestTargetType,
       invitedMembers:
-        contestScope === 'open'
-          ? ['All MergeGrid Coders']
-          : contestTargetType === 'selected_friends'
+        contestTargetType === 'selected_friends'
           ? selectedTargetFriends
           : selectedGroup?.members.map((m) => m.name) || [],
       durationMinutes: contestDuration,
@@ -369,14 +374,13 @@ export default function ContestsPage() {
 
     toast({
       type: 'success',
-      title: 'HackerRank OA Launched! 🚀',
+      title: 'Assessment Launched! 🚀',
       message: `"${newContest.title}" is now live with proctored test constraints.`,
     });
   };
 
-  // Start Assessment (HackerRank OA Proctored Test Mode)
+  // Start Assessment (Proctored Test Mode)
   const handleStartOA = (contest: Contest) => {
-    // Collect the problem objects
     const problems = contest.problemIds
       .map((id) => curatedProblemsCatalog.find((p) => p.id === id))
       .filter((p): p is Problem => !!p);
@@ -391,20 +395,23 @@ export default function ContestsPage() {
     setCurrentQuestionIndex(0);
     setRemainingSeconds(contest.durationMinutes * 60);
     setTabViolations(0);
+    setAiViolations(0);
+    setViolationNotice(null);
     setShowViolationModal(false);
     setAssessmentFinished(false);
-    setAssessmentResults(null);
-    setSampleOutput(null);
+    setFinalScorecard(null);
+    setVisibleResultsMap({});
+    setWorkbenchViewTab('description');
 
     // Initial starter code for each problem
     const initialCodeMap: Record<number, string> = {};
     problems.forEach((p, idx) => {
-      initialCodeMap[idx] = `// Solution for: ${p.title} (${p.difficulty})\n// Language: C++20 / HackerRank OA Standard\n\n#include <iostream>\n#include <vector>\nusing namespace std;\n\nclass Solution {\npublic:\n    // Implement your solution below\n};\n`;
+      initialCodeMap[idx] = `// Solution for: ${p.title} (${p.difficulty})\n// Language: C++20 / Assessment Standard\n\n#include <iostream>\n#include <vector>\n#include <unordered_map>\n#include <string>\nusing namespace std;\n\nclass Solution {\npublic:\n    // Implement your algorithmic solution below\n};\n`;
     });
     setAssessmentCode(initialCodeMap);
   };
 
-  // Timer & Tab Switch Detection (Anti-Cheat Proctoring)
+  // Timer & Tab Switch Detection (Anti-Cheat Proctoring: -10 pts per tab switch)
   useEffect(() => {
     if (!activeOAContest || assessmentFinished) return;
 
@@ -420,14 +427,18 @@ export default function ContestsPage() {
       });
     }, 1000);
 
-    // Tab Switching Detection (Strict HackerRank OA Proctoring)
+    // Tab Switching Detection (Strict Proctoring: -10 pts deduction)
     const handleVisibilityChange = () => {
       if (document.hidden) {
         setTabViolations((prev) => {
           const next = prev + 1;
+          setViolationNotice({
+            type: 'tab_switch',
+            message: 'Tab switch detected: Assessment window was minimized or changed. A penalty of -10 points has been recorded.',
+          });
           setShowViolationModal(true);
-          if (next >= 3) {
-            // Auto-submit after 3 violations
+          if (next >= 4) {
+            // Auto-submit after excessive violations
             setTimeout(() => {
               handleSubmitAssessment(true, true);
             }, 1000);
@@ -440,8 +451,12 @@ export default function ContestsPage() {
     const handleWindowBlur = () => {
       setTabViolations((prev) => {
         const next = prev + 1;
+        setViolationNotice({
+          type: 'tab_switch',
+          message: 'Window blur detected: Cursor or focus left the active proctored assessment window. -10 points deducted.',
+        });
         setShowViolationModal(true);
-        if (next >= 3) {
+        if (next >= 4) {
           setTimeout(() => {
             handleSubmitAssessment(true, true);
           }, 1000);
@@ -458,60 +473,72 @@ export default function ContestsPage() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [activeOAContest, assessmentFinished]);
+  }, [activeOAContest, assessmentFinished, assessmentQuestions, assessmentCode, assessmentLanguage, tabViolations, aiViolations]);
 
-  // Run Sample Tests against HackerRank Cases
-  const handleRunSampleTests = () => {
+  // Run Real Sandboxed Evaluation on 2 Visible Test Cases
+  const handleRunVisibleTests = () => {
+    const currentQ = assessmentQuestions[currentQuestionIndex];
+    if (!currentQ) return;
     setIsEvaluatingSample(true);
+
     setTimeout(() => {
+      const code = assessmentCode[currentQuestionIndex] || '';
+      const evalResult = evaluateProblemInAssessment(currentQ, code, assessmentLanguage);
+
+      const visibleResults = evalResult.results.filter((r) => r.testCase.isVisible);
+      setVisibleResultsMap((prev) => ({
+        ...prev,
+        [currentQuestionIndex]: visibleResults,
+      }));
+
       setIsEvaluatingSample(false);
-      setSampleOutput({
-        status: 'passed',
-        casesPassed: '3/3 Sample Test Cases Passed',
-        details: 'Runtime: 28ms • All public sample constraints validated within time limit O(n).',
-      });
-      toast({
-        type: 'success',
-        title: 'Sample Cases Passed! ✅',
-        message: 'All visible test cases executed successfully.',
-      });
-    }, 800);
+      setWorkbenchViewTab('test_cases');
+
+      const passedVisible = visibleResults.filter((r) => r.passed).length;
+      if (passedVisible === visibleResults.length) {
+        toast({
+          type: 'success',
+          title: 'Visible Tests Passed! ✅',
+          message: `All ${passedVisible}/${visibleResults.length} visible test cases executed successfully.`,
+        });
+      } else {
+        toast({
+          type: 'error',
+          title: `${passedVisible}/${visibleResults.length} Visible Tests Passed`,
+          message: evalResult.error || 'Review the outputs and constraints below.',
+        });
+      }
+    }, 400);
   };
 
-  // Submit Final Assessment
+  // Submit Final Assessment (Evaluates 2 Visible + 10 Hidden test cases across all questions)
   const handleSubmitAssessment = (isAuto: boolean = false, wasTerminatedForCheating: boolean = false) => {
-    setAssessmentFinished(true);
-    const totalQ = assessmentQuestions.length;
-    const solved = wasTerminatedForCheating ? Math.max(0, totalQ - 2) : totalQ;
-    const timeSpentSeconds = (activeOAContest?.durationMinutes || 60) * 60 - remainingSeconds;
-    const minutesTaken = Math.floor(timeSpentSeconds / 60);
-
-    setAssessmentResults({
-      solvedCount: solved,
-      totalCount: totalQ,
-      violations: tabViolations,
-      passedCases: solved * 12,
-      totalCases: totalQ * 12,
-      timeTaken: `${minutesTaken} mins`,
+    const questionEvaluations = assessmentQuestions.map((q, idx) => {
+      const code = assessmentCode[idx] || '';
+      return evaluateProblemInAssessment(q, code, assessmentLanguage);
     });
+
+    const scorecard = computeAssessmentScorecard(questionEvaluations, tabViolations, aiViolations);
+    setFinalScorecard(scorecard);
+    setAssessmentFinished(true);
 
     if (wasTerminatedForCheating) {
       toast({
         type: 'error',
         title: 'Assessment Auto-Submitted ⚠️',
-        message: 'Maximum tab-switch violations reached. Test auto-submitted with penalty flags.',
+        message: `Maximum violations reached. Integrity penalties: -${scorecard.penaltyPoints} pts. Final Score: ${scorecard.finalScore}/100.`,
       });
     } else if (isAuto) {
       toast({
         type: 'info',
         title: 'Time Expired ⏱️',
-        message: 'Your assessment has been automatically locked and submitted.',
+        message: `Your assessment was locked. Final Score: ${scorecard.finalScore}/100.`,
       });
     } else {
       toast({
-        type: 'success',
-        title: 'Assessment Submitted! 🎯',
-        message: 'Your HackerRank OA evaluation report is now ready.',
+        type: scorecard.finalScore >= 70 ? 'success' : 'info',
+        title: 'Assessment Evaluated! 🎯',
+        message: `Final Score: ${scorecard.finalScore}/100 (${scorecard.passedCases}/${scorecard.totalCases} test cases passed, -${scorecard.penaltyPoints} penalty).`,
       });
     }
   };
@@ -522,12 +549,23 @@ export default function ContestsPage() {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
+  // Live Score Calculation during Assessment
+  const totalViolationsCount = tabViolations + aiViolations;
+  const currentPenaltyPoints = totalViolationsCount * 10;
+  const projectedMaxScore = Math.max(0, 100 - currentPenaltyPoints);
+
   const liveContests = contests.filter((c) => c.status === 'live');
   const upcomingContests = contests.filter((c) => c.status === 'upcoming');
   const pastContests = contests.filter((c) => c.status === 'ended');
 
   const displayedContests =
     activeTab === 'live' ? liveContests : activeTab === 'upcoming' ? upcomingContests : pastContests;
+
+  const currentQuestion = assessmentQuestions[currentQuestionIndex];
+  const currentTestCases = currentQuestion ? getAssessmentTestCases(currentQuestion) : [];
+  const currentVisibleCases = currentTestCases.filter((tc) => tc.isVisible);
+  const currentHiddenCases = currentTestCases.filter((tc) => !tc.isVisible);
+  const currentVisibleResults = visibleResultsMap[currentQuestionIndex] || [];
 
   return (
     <div className="space-y-6">
@@ -536,14 +574,14 @@ export default function ContestsPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight">
-              Contests &amp; HackerRank OAs
+              Contests &amp; Online Assessments
             </h1>
             <Badge variant="outline" className="text-xs text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-500/30">
-              Proctored Assessments
+              Proctored Mode
             </Badge>
           </div>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            Conduct company-standard Online Assessments (OAs) with strict tab-switch detection, copy-paste guards, and automatic question selection.
+            Conduct company-standard Online Assessments with 100-point scoring, 2 visible + 10 hidden test cases, and anti-cheat tracking.
           </p>
         </div>
 
@@ -566,7 +604,7 @@ export default function ContestsPage() {
             className="bg-brand-600 hover:bg-brand-700 text-white font-semibold shadow-sm text-xs"
             icon={<Plus className="w-3.5 h-3.5" />}
           >
-            Create HackerRank OA
+            Create Assessment
           </Button>
         </div>
       </div>
@@ -600,218 +638,152 @@ export default function ContestsPage() {
           <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
             {pastContests.length}
           </div>
-          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Finished scorecards</div>
+          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Past assessments</div>
         </Card>
 
         <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
           <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-semibold mb-1">
-            <Shield className="w-4 h-4 text-purple-600" /> Created by You
+            <Shield className="w-4 h-4 text-indigo-500" /> Integrity Score
           </div>
-          <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
-            {contests.filter((c) => c.createdBy === currentUserId).length}
+          <div className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">
+            100%
           </div>
-          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Your hosted rounds</div>
+          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Zero cheat tolerance</div>
         </Card>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center border-b border-neutral-200 dark:border-[#383838] gap-3">
+      <div className="flex items-center gap-2 border-b border-neutral-200 dark:border-[#383838] pb-1">
         <button
           onClick={() => setActiveTab('live')}
-          className={`pb-3 px-3 text-xs sm:text-sm font-semibold transition-colors flex items-center gap-2 border-b-2 cursor-pointer ${
+          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
             activeTab === 'live'
-              ? 'border-brand-600 text-brand-600 dark:border-brand-400 dark:text-brand-400 font-bold'
-              : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+              ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
+              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
           }`}
         >
-          <Flame className="w-4 h-4 text-rose-500" />
-          Live Assessments
-          <span className="text-xs bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 px-2 py-0.5 rounded-full font-mono font-bold">
-            {liveContests.length}
-          </span>
+          Live Assessments ({liveContests.length})
         </button>
-
         <button
           onClick={() => setActiveTab('upcoming')}
-          className={`pb-3 px-3 text-xs sm:text-sm font-semibold transition-colors flex items-center gap-2 border-b-2 cursor-pointer ${
+          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
             activeTab === 'upcoming'
-              ? 'border-brand-600 text-brand-600 dark:border-brand-400 dark:text-brand-400 font-bold'
-              : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+              ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
+              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
           }`}
         >
-          <Calendar className="w-4 h-4" />
-          Upcoming Schedule
-          <span className="text-xs bg-neutral-100 dark:bg-[#333333] text-neutral-600 dark:text-neutral-300 px-2 py-0.5 rounded-full font-mono">
-            {upcomingContests.length}
-          </span>
+          Upcoming ({upcomingContests.length})
         </button>
-
         <button
           onClick={() => setActiveTab('ended')}
-          className={`pb-3 px-3 text-xs sm:text-sm font-semibold transition-colors flex items-center gap-2 border-b-2 cursor-pointer ${
+          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
             activeTab === 'ended'
-              ? 'border-brand-600 text-brand-600 dark:border-brand-400 dark:text-brand-400 font-bold'
-              : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+              ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
+              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
           }`}
         >
-          <Trophy className="w-4 h-4" />
-          Past Evaluations
-          <span className="text-xs bg-neutral-100 dark:bg-[#333333] text-neutral-600 dark:text-neutral-300 px-2 py-0.5 rounded-full font-mono">
-            {pastContests.length}
-          </span>
+          Past Rounds ({pastContests.length})
         </button>
       </div>
 
       {/* Contests List */}
       <div className="space-y-4">
         {displayedContests.length === 0 ? (
-          <Card className="p-10 sm:p-14 text-center border-dashed border-2 border-neutral-200 dark:border-[#383838] bg-white dark:bg-[#282828]">
-            <div className="w-14 h-14 rounded-2xl bg-neutral-100 dark:bg-[#202020] text-neutral-400 flex items-center justify-center mx-auto mb-3">
-              <Trophy className="w-7 h-7" />
-            </div>
-            <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">
+          <div className="text-center py-12 px-4 rounded-2xl border border-dashed border-neutral-300 dark:border-[#383838] bg-white dark:bg-[#202020]">
+            <Trophy className="w-10 h-10 text-neutral-400 mx-auto mb-3" />
+            <h3 className="font-bold text-neutral-800 dark:text-[#eff1f6] text-base">
               {activeTab === 'live'
-                ? 'No Live HackerRank OAs Active Right Now'
+                ? 'No Live Assessments Active Right Now'
                 : activeTab === 'upcoming'
                 ? 'No Assessments Scheduled Yet'
                 : 'No Completed Assessments'}
             </h3>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm mx-auto leading-relaxed">
-              Launch a company-standard Online Assessment with automatic question selection and strict anti-cheat proctoring.
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm mx-auto">
+              Launch an Online Assessment with 2 visible + 10 hidden test cases and strict 100-point scoring.
             </p>
-            <div className="mt-5 flex items-center justify-center gap-2.5">
+            {activeTab === 'live' && (
               <Button
                 onClick={() => {
                   handleSelectPreset(OA_PRESETS[1]);
                   setShowHostContestModal(true);
                 }}
-                className="bg-brand-600 hover:bg-brand-700 text-white font-semibold text-xs shadow-sm"
+                className="mt-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold"
                 icon={<Plus className="w-3.5 h-3.5" />}
               >
-                Create HackerRank OA
+                Create Assessment
               </Button>
-            </div>
-          </Card>
+            )}
+          </div>
         ) : (
-          <div className="space-y-3">
-            {displayedContests.map((c) => {
-              const isCreator = c.createdBy === currentUserId;
-
-              return (
-                <Card
-                  key={c.id}
-                  className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838] hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors"
-                >
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
-                          c.status === 'live'
-                            ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-900/40'
-                            : c.status === 'upcoming'
-                            ? 'bg-brand-50 text-brand-600 dark:bg-brand-950/40 dark:text-brand-400'
-                            : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400'
-                        }`}
-                      >
-                        {c.status === 'live' && <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />}
-                        {c.status === 'live' ? 'LIVE OA ROUND' : c.status.toUpperCase()}
+          displayedContests.map((c) => (
+            <Card
+              key={c.id}
+              className="p-5 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838] hover:border-brand-500/50 transition-all shadow-sm"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">
+                      {c.title}
+                    </h3>
+                    {c.status === 'live' && (
+                      <span className="flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-900/40">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                        LIVE NOW
                       </span>
-
-                      <Badge
-                        variant="outline"
-                        className="text-[10px] font-bold text-amber-700 bg-amber-50 dark:bg-amber-950/30 dark:text-amber-400 border-amber-200 dark:border-amber-900/40"
-                      >
-                        {c.presetLevel || 'HackerRank OA'}
-                      </Badge>
-
-                      {c.groupName ? (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 dark:text-emerald-400 border-emerald-200 dark:border-emerald-900/40"
-                        >
-                          {c.groupName}
-                        </Badge>
-                      ) : (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] font-bold text-brand-700 bg-brand-50 dark:bg-brand-950/30 dark:text-brand-400 border-brand-200 dark:border-brand-900/40"
-                        >
-                          Open Arena
-                        </Badge>
-                      )}
-
-                      <span className="text-[10px] text-neutral-500 dark:text-neutral-400 flex items-center gap-1 font-mono">
-                        <ShieldAlert className="w-3 h-3 text-amber-500" /> Proctored (Tab-Switch Restricted)
-                      </span>
-                    </div>
-
-                    <h3 className="text-base font-bold text-neutral-900 dark:text-[#eff1f6]">{c.title}</h3>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400">{c.description}</p>
-
-                    <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400 font-mono">
-                      <span className="flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-neutral-400" />
-                        Duration: {c.durationMinutes} mins
-                      </span>
-                      <span>•</span>
-                      <span className="flex items-center gap-1">
-                        <Users className="w-3.5 h-3.5 text-neutral-400" />
-                        {c.participantsCount} Candidate(s)
-                      </span>
-                      <span>•</span>
-                      <span className="text-neutral-600 dark:text-neutral-300 font-sans">
-                        Admin: <strong>{c.createdByName}</strong>
-                      </span>
-                    </div>
-
-                    {/* Included Problems */}
-                    <div className="pt-1 flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-neutral-400 dark:text-neutral-500 font-semibold mr-1">
-                        OA Questions ({c.problemTitles.length}):
-                      </span>
-                      {c.problemTitles.map((title, i) => (
-                        <span
-                          key={i}
-                          className="text-xs px-2 py-0.5 rounded bg-neutral-100 dark:bg-[#333333] text-neutral-700 dark:text-neutral-300 font-medium border border-neutral-200 dark:border-[#3e3e3e]"
-                        >
-                          Q{i + 1}: {title}
-                        </span>
-                      ))}
-                    </div>
+                    )}
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-950/40 dark:text-brand-300 border border-brand-200 dark:border-brand-900/40">
+                      {c.presetLevel || 'Online Assessment'}
+                    </span>
                   </div>
 
-                  <div className="shrink-0 flex sm:flex-col items-center justify-end gap-2">
-                    {/* Delete Contest button */}
-                    {isCreator && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleDeleteContest(c.id, c.title)}
-                        className="text-xs text-rose-600 hover:bg-rose-50 border-rose-200 dark:border-rose-900/40 dark:hover:bg-rose-950/30 w-full sm:w-auto"
-                        title="Delete Contest"
-                        icon={<Trash2 className="w-3.5 h-3.5" />}
-                      >
-                        Delete
-                      </Button>
-                    )}
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {c.description}
+                  </p>
 
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400 pt-1 font-mono">
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" /> {c.durationMinutes} Mins
+                    </span>
+                    <span>•</span>
+                    <span className="flex items-center gap-1">
+                      <Code2 className="w-3.5 h-3.5" /> {c.problemIds?.length || 3} Questions (12 Tests Each)
+                    </span>
+                    <span>•</span>
+                    <span className="text-amber-500 dark:text-amber-400 flex items-center gap-1">
+                      <ShieldAlert className="w-3 h-3 text-amber-500" /> 100 Pts Base (-10/Violation)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {c.status === 'live' && (
                     <Button
                       onClick={() => handleStartOA(c)}
-                      className="bg-brand-600 hover:bg-brand-700 text-white font-semibold shadow-sm text-xs w-full sm:w-auto"
+                      className="bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs shadow-sm"
                       icon={<Play className="w-3.5 h-3.5" />}
                     >
                       Enter Assessment
                     </Button>
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
+                  )}
+                  {c.createdBy === currentUserId && (
+                    <button
+                      onClick={() => handleDeleteContest(c.id, c.title)}
+                      className="p-2 text-neutral-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/20"
+                      title="Delete assessment"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </Card>
+          ))
         )}
       </div>
 
       {/* ========================================================= */}
-      {/* HOST HACKERRANK OA MODAL (WITH PRESET LEVELS & CONSTRAINTS) */}
+      {/* HOST ASSESSMENT MODAL (PRESETS & CONSTRAINTS) */}
       {/* ========================================================= */}
       {showHostContestModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
@@ -822,7 +794,7 @@ export default function ContestsPage() {
                   <ShieldAlert className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">Create HackerRank OA</h3>
+                  <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">Create Assessment</h3>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
                     System picks questions matching preset levels and enforces proctoring constraints.
                   </p>
@@ -837,7 +809,6 @@ export default function ContestsPage() {
             </div>
 
             <form onSubmit={handleHostContestSubmit} className="space-y-4">
-              {/* HackerRank OA Preset Picker */}
               <div>
                 <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1.5">
                   Select Assessment Tier / Preset Constraints
@@ -876,7 +847,7 @@ export default function ContestsPage() {
                   Assessment Title
                 </label>
                 <Input
-                  placeholder="e.g. HackerRank OA • SWE Intern Round"
+                  placeholder="e.g. Core SWE Intern Assessment"
                   value={contestTitle}
                   onChange={(e) => setContestTitle(e.target.value)}
                   required
@@ -913,7 +884,6 @@ export default function ContestsPage() {
                 </div>
               </div>
 
-              {/* Assessment Cohort */}
               <div>
                 <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
                   Target Candidate Cohort
@@ -975,11 +945,12 @@ export default function ContestsPage() {
               {/* Proctoring Notice */}
               <div className="p-3 rounded-xl bg-neutral-100 dark:bg-[#202020] border border-neutral-200 dark:border-[#383838] text-[11px] text-neutral-600 dark:text-neutral-400 space-y-1">
                 <div className="font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-500" /> Proctoring Rules Enforced:
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-500" /> 100-Point Scoring Rules:
                 </div>
-                <div>• Candidates cannot switch tabs (3 violations = auto-submit).</div>
-                <div>• Clipboard pasting is disabled in code editor.</div>
-                <div>• External AI assistant and prompt injection blocked during assessment.</div>
+                <div>• Perfect Solution = 100 points. Partial score proportional to test cases passed.</div>
+                <div>• Tab Switch Detected = -10 points per occurrence.</div>
+                <div>• External Copy-Paste / AI assistance = -10 points per occurrence.</div>
+                <div>• Each question includes 2 visible test cases and 10 hidden edge-case tests.</div>
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2.5">
@@ -1005,7 +976,7 @@ export default function ContestsPage() {
       )}
 
       {/* ========================================================= */}
-      {/* PROCTORED HACKERRANK OA ASSESSMENT ENVIRONMENT (FULLSCREEN) */}
+      {/* PROCTORED ASSESSMENT ENVIRONMENT (FULLSCREEN TEST MODE) */}
       {/* ========================================================= */}
       {activeOAContest && (
         <div className="fixed inset-0 z-50 bg-[#0a0d12] text-neutral-100 flex flex-col font-sans select-none">
@@ -1013,7 +984,7 @@ export default function ContestsPage() {
           <header className="h-14 px-4 sm:px-6 bg-[#161b22] border-b border-neutral-800 flex items-center justify-between shrink-0 gap-3">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-brand-600 text-white flex items-center justify-center font-bold text-sm shadow">
-                HR
+                OA
               </div>
               <div>
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
@@ -1026,14 +997,26 @@ export default function ContestsPage() {
                   <span>Candidate: {currentUserName}</span>
                   <span>•</span>
                   <span className="text-amber-400 flex items-center gap-1">
-                    <ShieldAlert className="w-3 h-3" /> Anti-Cheat Active
+                    <ShieldAlert className="w-3 h-3" /> Anti-Cheat Active (-10 Pts/Violation)
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Timer & Submit */}
+            {/* Live Scoring HUD, Timer & Submit */}
             <div className="flex items-center gap-3">
+              {/* Scoring HUD */}
+              <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-lg bg-[#21262d] border border-neutral-700 text-xs font-mono">
+                <span className="text-neutral-400">Score:</span>
+                <span className="text-white font-bold">{projectedMaxScore}/100</span>
+                {currentPenaltyPoints > 0 && (
+                  <span className="text-rose-400 font-bold">
+                    (-{currentPenaltyPoints} pts penalty)
+                  </span>
+                )}
+              </div>
+
+              {/* Timer */}
               <div
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-mono text-xs font-bold border ${
                   remainingSeconds < 300
@@ -1050,13 +1033,13 @@ export default function ContestsPage() {
                 onClick={() => handleSubmitAssessment(false)}
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm"
               >
-                Submit Test
+                Submit Assessment
               </Button>
 
               <button
                 type="button"
                 onClick={() => {
-                  if (window.confirm('Do you wish to exit the assessment? Incompleted questions will be locked.')) {
+                  if (window.confirm('Do you wish to exit the assessment? Incomplete questions will be locked.')) {
                     setActiveOAContest(null);
                   }
                 }}
@@ -1076,7 +1059,10 @@ export default function ContestsPage() {
                 <button
                   key={q.id}
                   type="button"
-                  onClick={() => setCurrentQuestionIndex(idx)}
+                  onClick={() => {
+                    setCurrentQuestionIndex(idx);
+                    setWorkbenchViewTab('description');
+                  }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
                     isActive
                       ? 'bg-brand-600 text-white shadow-sm'
@@ -1100,91 +1086,237 @@ export default function ContestsPage() {
             })}
 
             <div className="ml-auto text-[11px] text-neutral-400 flex items-center gap-2 shrink-0">
-              <span className="text-amber-400 font-mono">
-                Tab Switches: {tabViolations}/3
+              <span className={`font-mono ${totalViolationsCount > 0 ? 'text-rose-400 font-bold' : 'text-neutral-400'}`}>
+                Violations: {totalViolationsCount} (-{currentPenaltyPoints} pts)
               </span>
               <span>•</span>
-              <span className="text-emerald-400">🛡️ AI Tools Blocked</span>
+              <span className="text-emerald-400">🛡️ Tab &amp; AI Anti-Cheat Active</span>
             </div>
           </div>
 
           {/* Main Assessment Workbench */}
-          {assessmentQuestions[currentQuestionIndex] && (
+          {currentQuestion && (
             <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
-              {/* Left Column: Problem Statement */}
-              <div className="w-full lg:w-5/12 border-b lg:border-b-0 lg:border-r border-neutral-800 overflow-y-auto p-4 sm:p-6 space-y-5 bg-[#0d1117]">
-                <div>
-                  <h3 className="text-lg font-bold text-white">
-                    {currentQuestionIndex + 1}. {assessmentQuestions[currentQuestionIndex].title}
-                  </h3>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span
-                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
-                        assessmentQuestions[currentQuestionIndex].difficulty === 'Easy'
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : assessmentQuestions[currentQuestionIndex].difficulty === 'Medium'
-                          ? 'bg-amber-500/20 text-amber-400'
-                          : 'bg-rose-500/20 text-rose-400'
-                      }`}
-                    >
-                      {assessmentQuestions[currentQuestionIndex].difficulty}
-                    </span>
-                    <span className="text-xs text-neutral-400 font-mono">
-                      Category: {assessmentQuestions[currentQuestionIndex].category}
-                    </span>
-                  </div>
+              {/* Left Column: Problem Statement & Test Case View */}
+              <div className="w-full lg:w-5/12 border-b lg:border-b-0 lg:border-r border-neutral-800 flex flex-col min-h-0 bg-[#0d1117]">
+                {/* View Switcher: Description vs Test Cases */}
+                <div className="px-4 py-2 border-b border-neutral-800 bg-[#161b22] flex items-center gap-2 shrink-0 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setWorkbenchViewTab('description')}
+                    className={`px-3 py-1 rounded-md transition-colors ${
+                      workbenchViewTab === 'description'
+                        ? 'bg-brand-600 text-white'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Problem Statement
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorkbenchViewTab('test_cases')}
+                    className={`px-3 py-1 rounded-md transition-colors flex items-center gap-1.5 ${
+                      workbenchViewTab === 'test_cases'
+                        ? 'bg-brand-600 text-white'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Layers className="w-3 h-3" /> Test Cases (2 Visible + 10 Hidden)
+                  </button>
                 </div>
 
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2">
-                    Problem Description
-                  </h4>
-                  <p className="text-sm text-neutral-300 leading-relaxed">
-                    {assessmentQuestions[currentQuestionIndex].description}
-                  </p>
-                </div>
-
-                {/* Examples */}
-                <div className="space-y-3">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
-                    Sample Test Cases
-                  </h4>
-                  {assessmentQuestions[currentQuestionIndex].examples?.map((ex: any, i: number) => (
-                    <div
-                      key={i}
-                      className="p-3.5 rounded-xl bg-[#161b22] border border-neutral-800 font-mono text-xs space-y-1"
-                    >
-                      <div className="text-neutral-400">
-                        <span className="text-neutral-200 font-bold">Input: </span>
-                        {ex.input}
-                      </div>
-                      <div className="text-neutral-400">
-                        <span className="text-neutral-200 font-bold">Output: </span>
-                        {ex.output}
-                      </div>
-                      {ex.explanation && (
-                        <div className="text-neutral-500 text-[11px] pt-1 border-t border-neutral-800">
-                          {ex.explanation}
+                {/* Left Panel Body */}
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+                  {workbenchViewTab === 'description' ? (
+                    <>
+                      <div>
+                        <h3 className="text-lg font-bold text-white">
+                          {currentQuestionIndex + 1}. {currentQuestion.title}
+                        </h3>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span
+                            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+                              currentQuestion.difficulty === 'Easy'
+                                ? 'bg-emerald-500/20 text-emerald-400'
+                                : currentQuestion.difficulty === 'Medium'
+                                ? 'bg-amber-500/20 text-amber-400'
+                                : 'bg-rose-500/20 text-rose-400'
+                            }`}
+                          >
+                            {currentQuestion.difficulty}
+                          </span>
+                          <span className="text-xs text-neutral-400 font-mono">
+                            Category: {currentQuestion.category}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                      </div>
 
-                {/* Constraints */}
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2">
-                    Constraints
-                  </h4>
-                  <ul className="list-disc list-inside space-y-1 font-mono text-xs text-neutral-400">
-                    {assessmentQuestions[currentQuestionIndex].constraints?.map((c: string, i: number) => (
-                      <li key={i}>{c}</li>
-                    ))}
-                  </ul>
+                      <div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2">
+                          Problem Description
+                        </h4>
+                        <p className="text-sm text-neutral-300 leading-relaxed">
+                          {currentQuestion.description}
+                        </p>
+                      </div>
+
+                      {/* 2 Visible Test Cases Display */}
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
+                            <Eye className="w-3.5 h-3.5 text-brand-400" /> 2 Visible Test Cases
+                          </h4>
+                          <span className="text-[11px] text-neutral-500">Public verification</span>
+                        </div>
+
+                        {currentVisibleCases.map((tc, i) => (
+                          <div
+                            key={tc.id}
+                            className="p-3.5 rounded-xl bg-[#161b22] border border-neutral-800 font-mono text-xs space-y-1.5"
+                          >
+                            <div className="text-[11px] font-bold text-brand-400 uppercase tracking-wider">
+                              Visible Test Case #{i + 1}
+                            </div>
+                            <div className="text-neutral-400">
+                              <span className="text-neutral-200 font-bold">Input: </span>
+                              {tc.input}
+                            </div>
+                            <div className="text-neutral-400">
+                              <span className="text-neutral-200 font-bold">Expected Output: </span>
+                              {tc.expectedOutput}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* 10 Hidden Test Cases Notice */}
+                      <div className="p-3.5 rounded-xl bg-[#161b22] border border-neutral-800 text-xs space-y-1.5">
+                        <div className="flex items-center gap-2 font-bold text-neutral-300">
+                          <EyeOff className="w-4 h-4 text-amber-400" />
+                          10 Hidden Test Cases (Edge Cases &amp; Scale)
+                        </div>
+                        <p className="text-[11px] text-neutral-400 leading-relaxed">
+                          This problem evaluates against 10 hidden test cases (minimum bounds, single element, negative numbers, sorted monotonic order, and $N=10^5$ large-scale constraint stress tests).
+                        </p>
+                      </div>
+
+                      {/* Constraints */}
+                      <div>
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2">
+                          Constraints
+                        </h4>
+                        <ul className="list-disc list-inside space-y-1 font-mono text-xs text-neutral-400">
+                          {currentQuestion.constraints?.map((c: string, i: number) => (
+                            <li key={i}>{c}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
+                  ) : (
+                    /* Detailed Test Cases Tab (2 Visible + 10 Hidden) */
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-bold text-white">
+                          Evaluation Test Suite (12 Cases Total)
+                        </h3>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          loading={isEvaluatingSample}
+                          onClick={handleRunVisibleTests}
+                          className="bg-[#21262d] text-white border-neutral-700 text-xs"
+                          icon={<Play className="w-3 h-3 text-amber-400" />}
+                        >
+                          Run Visible Tests
+                        </Button>
+                      </div>
+
+                      {/* Visible Test Cases */}
+                      <div className="space-y-2">
+                        <div className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                          <Eye className="w-3.5 h-3.5" /> 2 Visible Test Cases
+                        </div>
+
+                        {currentVisibleCases.map((tc, idx) => {
+                          const res = currentVisibleResults.find((r) => r.testCase.id === tc.id);
+                          return (
+                            <div
+                              key={tc.id}
+                              className={`p-3 rounded-xl border font-mono text-xs space-y-1 ${
+                                res
+                                  ? res.passed
+                                    ? 'bg-emerald-950/20 border-emerald-500/40'
+                                    : 'bg-rose-950/20 border-rose-500/40'
+                                  : 'bg-[#161b22] border-neutral-800'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-neutral-200">
+                                  Visible Case #{idx + 1}
+                                </span>
+                                {res ? (
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                      res.passed
+                                        ? 'bg-emerald-500/20 text-emerald-400'
+                                        : 'bg-rose-500/20 text-rose-400'
+                                    }`}
+                                  >
+                                    {res.passed ? `PASSED (${res.executionTimeMs}ms)` : 'FAILED'}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-neutral-500">Not Executed</span>
+                                )}
+                              </div>
+                              <div className="text-neutral-400 text-[11px]">
+                                <strong className="text-neutral-300">Input:</strong> {tc.input}
+                              </div>
+                              <div className="text-neutral-400 text-[11px]">
+                                <strong className="text-neutral-300">Expected:</strong> {tc.expectedOutput}
+                              </div>
+                              {res && (
+                                <div className="text-neutral-300 text-[11px] pt-1 border-t border-neutral-800">
+                                  <strong>Actual Output:</strong> {res.actualOutput}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* 10 Hidden Test Cases */}
+                      <div className="space-y-2 pt-2">
+                        <div className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                          <EyeOff className="w-3.5 h-3.5" /> 10 Hidden Test Cases (Evaluated on Final Submission)
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-1.5">
+                          {currentHiddenCases.map((hc, idx) => (
+                            <div
+                              key={hc.id}
+                              className="p-2.5 rounded-lg bg-[#161b22] border border-neutral-800 text-xs flex items-center justify-between"
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="text-neutral-500 font-mono text-[11px]">
+                                  #{idx + 1}
+                                </span>
+                                <span className="text-neutral-300 text-[11px] font-mono">
+                                  {hc.name}
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-neutral-800 text-neutral-400">
+                                Hidden
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Right Column: Code Editor & Runner */}
+              {/* Right Column: Code Editor & Execution Actions */}
               <div className="w-full lg:w-7/12 flex flex-col min-h-0 bg-[#0a0d12]">
                 {/* Editor Bar */}
                 <div className="px-4 py-2 bg-[#161b22] border-b border-neutral-800 flex items-center justify-between text-xs shrink-0">
@@ -1199,16 +1331,17 @@ export default function ContestsPage() {
                       <option value="java">Java 21 (OpenJDK)</option>
                       <option value="python">Python 3.12</option>
                       <option value="javascript">JavaScript (Node.js)</option>
+                      <option value="typescript">TypeScript 5</option>
                     </select>
                   </div>
 
                   <div className="text-[11px] text-amber-400 font-mono flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5" />
-                    <span>Copy-Paste &amp; External AI Disabled</span>
+                    <span>Copy-Paste &amp; AI Assist Intercepted (-10 Pts)</span>
                   </div>
                 </div>
 
-                {/* Code Textarea with Paste Interception */}
+                {/* Code Textarea with Anti-Cheat Paste Interception */}
                 <div className="flex-1 relative font-mono text-xs">
                   <textarea
                     value={assessmentCode[currentQuestionIndex] || ''}
@@ -1220,10 +1353,16 @@ export default function ContestsPage() {
                     }
                     onPaste={(e) => {
                       e.preventDefault();
+                      setAiViolations((prev) => prev + 1);
+                      setViolationNotice({
+                        type: 'ai_paste',
+                        message: 'External clipboard pasting / AI code injection detected. A deduction of -10 points has been applied.',
+                      });
+                      setShowViolationModal(true);
                       toast({
                         type: 'error',
-                        title: 'Paste Restricted ⚠️',
-                        message: 'Copy-pasting is disabled in HackerRank Online Assessments.',
+                        title: 'External Paste / AI Detected ⚠️',
+                        message: 'Copy-pasting is prohibited in proctored assessment mode (-10 pts penalty).',
                       });
                     }}
                     onContextMenu={(e) => e.preventDefault()}
@@ -1233,21 +1372,34 @@ export default function ContestsPage() {
                   />
                 </div>
 
-                {/* Sample Test Output */}
-                {sampleOutput && (
+                {/* Visible Test Output Banner */}
+                {currentVisibleResults.length > 0 && (
                   <div className="p-3 bg-[#161b22] border-t border-neutral-800 text-xs font-mono shrink-0 space-y-1">
-                    <div className="text-emerald-400 font-bold flex items-center gap-1.5">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      {sampleOutput.casesPassed}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        {currentVisibleResults.every((r) => r.passed) ? (
+                          <span className="text-emerald-400 font-bold flex items-center gap-1">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                            All 2 Visible Test Cases Passed!
+                          </span>
+                        ) : (
+                          <span className="text-rose-400 font-bold flex items-center gap-1">
+                            <AlertTriangle className="w-4 h-4 text-rose-400" />
+                            {currentVisibleResults.filter((r) => r.passed).length}/2 Visible Test Cases Passed
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-neutral-500 text-[11px]">
+                        10 Hidden Test Cases pending final submission
+                      </span>
                     </div>
-                    <div className="text-neutral-400 text-[11px]">{sampleOutput.details}</div>
                   </div>
                 )}
 
                 {/* Action Bar */}
                 <div className="p-3 bg-[#161b22] border-t border-neutral-800 flex items-center justify-between shrink-0">
                   <div className="text-neutral-400 text-xs font-mono">
-                    HackerRank Sandboxed Judge v2.4
+                    Sandboxed Evaluation Engine • 100 Pts Standard
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -1255,19 +1407,19 @@ export default function ContestsPage() {
                       size="sm"
                       variant="outline"
                       loading={isEvaluatingSample}
-                      onClick={handleRunSampleTests}
+                      onClick={handleRunVisibleTests}
                       className="bg-[#21262d] text-white border-neutral-700 text-xs"
                       icon={<Play className="w-3.5 h-3.5 text-amber-400" />}
                     >
-                      Run Sample Tests
+                      Run 2 Visible Tests
                     </Button>
                     <Button
                       size="sm"
                       onClick={() => {
                         toast({
                           type: 'success',
-                          title: 'Question Answer Saved! 💾',
-                          message: `Progress recorded for Question ${currentQuestionIndex + 1}.`,
+                          title: 'Question Progress Saved 💾',
+                          message: `Your code for Question ${currentQuestionIndex + 1} has been cached.`,
                         });
                       }}
                       className="bg-brand-600 hover:bg-brand-700 text-white font-semibold text-xs"
@@ -1280,25 +1432,30 @@ export default function ContestsPage() {
             </div>
           )}
 
-          {/* TAB VIOLATION ALERT MODAL */}
+          {/* ========================================================= */}
+          {/* TAB SWITCH / AI USE VIOLATION ALERT MODAL */}
+          {/* ========================================================= */}
           {showViolationModal && (
-            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-              <div className="bg-[#161b22] border border-rose-500/50 rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl">
+            <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+              <div className="bg-[#161b22] border border-rose-500/50 rounded-2xl max-w-md w-full p-6 text-center space-y-4 shadow-2xl animate-scale-in">
                 <div className="w-14 h-14 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30">
                   <ShieldAlert className="w-7 h-7" />
                 </div>
                 <div>
                   <h3 className="font-bold text-white text-lg">
-                    Assessment Violation: Tab Switch Detected!
+                    {violationNotice?.type === 'ai_paste'
+                      ? 'AI / External Paste Intercepted!'
+                      : 'Tab Switch / Window Inactive Detected!'}
                   </h3>
                   <div className="mt-2 text-xs text-rose-400 font-bold uppercase tracking-wider font-mono">
-                    Violation {tabViolations} of 3 Recorded
+                    Penalty: -10 Points Recorded (Total Flags: {totalViolationsCount})
                   </div>
                   <p className="text-xs text-neutral-300 mt-2 leading-relaxed">
-                    In accordance with HackerRank Online Assessment integrity standards, switching tabs or minimizing the test window is strictly prohibited.
+                    {violationNotice?.message ||
+                      'In accordance with proctored assessment integrity standards, switching tabs or using unauthorized external sources is strictly penalized.'}
                   </p>
                   <p className="text-[11px] text-neutral-400 mt-2 bg-[#0d1117] p-2.5 rounded-lg border border-neutral-800">
-                    ⚠️ Continued violations (3 total) will automatically lock your test and submit your code with a penalty flag.
+                    ⚠️ Cumulative deductions: <strong>-{currentPenaltyPoints} points</strong>. Continuing violations will automatically submit your assessment.
                   </p>
                 </div>
                 <Button
@@ -1311,52 +1468,109 @@ export default function ContestsPage() {
             </div>
           )}
 
-          {/* FINAL ASSESSMENT SCORECARD MODAL */}
-          {assessmentFinished && assessmentResults && (
-            <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-              <div className="bg-[#161b22] border border-neutral-700 rounded-2xl max-w-md w-full p-6 text-center space-y-5 shadow-2xl">
+          {/* ========================================================= */}
+          {/* FINAL 100-POINT SCORECARD MODAL */}
+          {/* ========================================================= */}
+          {assessmentFinished && finalScorecard && (
+            <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+              <div className="bg-[#161b22] border border-neutral-700 rounded-2xl max-w-xl w-full p-6 text-center space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
                 <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/30">
                   <Trophy className="w-7 h-7" />
                 </div>
                 <div>
                   <h3 className="font-bold text-white text-xl">Assessment Evaluated!</h3>
                   <p className="text-xs text-neutral-400 mt-1">
-                    HackerRank Online Assessment Scorecard
+                    Official Proctored Assessment Scorecard
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 text-left">
+                {/* BIG 100-POINT SCORE DISPLAY */}
+                <div className="p-4 rounded-2xl bg-[#0d1117] border border-neutral-800 text-center space-y-1">
+                  <span className="text-xs uppercase tracking-wider font-mono text-neutral-400 block">
+                    Final Assessment Score
+                  </span>
+                  <div className="text-4xl font-extrabold text-white font-mono">
+                    <span className={finalScorecard.finalScore >= 70 ? 'text-emerald-400' : 'text-amber-400'}>
+                      {finalScorecard.finalScore}
+                    </span>{' '}
+                    <span className="text-lg text-neutral-500">/ 100</span>
+                  </div>
+                  <p className="text-[11px] text-neutral-400">
+                    {finalScorecard.finalScore === 100
+                      ? '🌟 Perfect score: All test cases passed with zero integrity infractions.'
+                      : finalScorecard.isPerfect
+                      ? 'All test cases passed cleanly!'
+                      : 'Points computed from test cases passed minus proctoring deductions.'}
+                  </p>
+                </div>
+
+                {/* SCORE BREAKDOWN GRID */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-left font-mono">
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[11px] text-neutral-400 block">Questions Solved</span>
-                    <span className="text-lg font-bold text-emerald-400">
-                      {assessmentResults.solvedCount} / {assessmentResults.totalCount}
+                    <span className="text-[10px] text-neutral-400 block">Base Points</span>
+                    <span className="text-base font-bold text-brand-400">
+                      {finalScorecard.baseScore} / 100
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[11px] text-neutral-400 block">Test Cases Passed</span>
-                    <span className="text-lg font-bold text-brand-400">
-                      {assessmentResults.passedCases} / {assessmentResults.totalCases}
+                    <span className="text-[10px] text-neutral-400 block">Total Cases</span>
+                    <span className="text-base font-bold text-emerald-400">
+                      {finalScorecard.passedCases} / {finalScorecard.totalCases}
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[11px] text-neutral-400 block">Time Taken</span>
-                    <span className="text-lg font-bold text-white">
-                      {assessmentResults.timeTaken}
+                    <span className="text-[10px] text-neutral-400 block">Violations</span>
+                    <span className={`text-base font-bold ${finalScorecard.totalViolations > 0 ? 'text-rose-400' : 'text-neutral-300'}`}>
+                      {finalScorecard.totalViolations} flags
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[11px] text-neutral-400 block">Proctor Integrity</span>
-                    <span
-                      className={`text-sm font-bold ${
-                        assessmentResults.violations === 0
-                          ? 'text-emerald-400'
-                          : 'text-amber-400'
-                      }`}
-                    >
-                      {assessmentResults.violations === 0
-                        ? '100% Clean'
-                        : `${assessmentResults.violations} Flags`}
+                    <span className="text-[10px] text-neutral-400 block">Penalty</span>
+                    <span className={`text-base font-bold ${finalScorecard.penaltyPoints > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      -{finalScorecard.penaltyPoints} pts
                     </span>
+                  </div>
+                </div>
+
+                {/* DETAILED PER-QUESTION TEST CASE BREAKDOWN */}
+                <div className="space-y-3 text-left">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                    Test Case Breakdown (2 Visible + 10 Hidden)
+                  </h4>
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                    {finalScorecard.questionResults.map((qRes, qIdx) => (
+                      <div
+                        key={qRes.problemId}
+                        className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800 text-xs space-y-2 font-mono"
+                      >
+                        <div className="flex items-center justify-between font-bold">
+                          <span className="text-white">
+                            Question {qIdx + 1}: {qRes.problemTitle}
+                          </span>
+                          <span className={qRes.isAllPassed ? 'text-emerald-400' : 'text-amber-400'}>
+                            {qRes.passedCount} / {qRes.totalCount} Passed
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1 text-[11px]">
+                          {qRes.results.map((r) => (
+                            <div
+                              key={r.testCase.id}
+                              className={`px-2 py-1 rounded flex items-center justify-between border ${
+                                r.passed
+                                  ? 'bg-emerald-950/30 text-emerald-300 border-emerald-900/50'
+                                  : 'bg-rose-950/30 text-rose-300 border-rose-900/50'
+                              }`}
+                            >
+                              <span className="truncate pr-1">
+                                {r.testCase.isVisible ? 'Visible' : 'Hidden'} #{r.testCase.id.split('-').pop()}
+                              </span>
+                              <span className="font-bold">{r.passed ? '✓' : '✗'}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
@@ -1364,6 +1578,7 @@ export default function ContestsPage() {
                   onClick={() => {
                     setActiveOAContest(null);
                     setAssessmentFinished(false);
+                    setFinalScorecard(null);
                   }}
                   className="bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs w-full"
                 >
@@ -1387,7 +1602,7 @@ export default function ContestsPage() {
                 Leader Authorization Required
               </h3>
               <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2 leading-relaxed">
-                In official campus guilds like &quot;<strong>{restrictedGroupInfo.name}</strong>&quot;, only the designated group leader can schedule and host official contests.
+                In official campus guilds like &quot;<strong>{restrictedGroupInfo.name}</strong>&quot;, only the designated group leader can schedule and host official assessments.
               </p>
             </div>
             <div className="pt-2 flex items-center justify-center gap-2">
