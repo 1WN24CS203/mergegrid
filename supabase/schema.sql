@@ -392,6 +392,11 @@ CREATE POLICY "Contest creation RLS"
   ON public.contests FOR INSERT
   WITH CHECK (auth.uid() IS NOT NULL);
 
+DROP POLICY IF EXISTS "Creators can update their contests" ON public.contests;
+CREATE POLICY "Creators can update their contests"
+  ON public.contests FOR UPDATE
+  USING (auth.uid() = created_by);
+
 DROP POLICY IF EXISTS "Creators can delete their contests" ON public.contests;
 CREATE POLICY "Creators can delete their contests"
   ON public.contests FOR DELETE
@@ -409,6 +414,29 @@ DROP POLICY IF EXISTS "Users can record their own assessment results" ON public.
 CREATE POLICY "Users can record their own assessment results"
   ON public.user_assessment_results FOR INSERT
   WITH CHECK (auth.uid() = user_id);
+
+-- Proctor Incidents Policies (Flagged by proctoring; ONLY that contest's organizer can dismiss)
+ALTER TABLE public.proctor_incidents ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Proctor incidents are viewable by involved users" ON public.proctor_incidents;
+CREATE POLICY "Proctor incidents are viewable by involved users"
+  ON public.proctor_incidents FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Candidates record their own proctor incidents" ON public.proctor_incidents;
+CREATE POLICY "Candidates record their own proctor incidents"
+  ON public.proctor_incidents FOR INSERT
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Only contest organizer can dismiss incidents" ON public.proctor_incidents;
+CREATE POLICY "Only contest organizer can dismiss incidents"
+  ON public.proctor_incidents FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.contests c
+      WHERE c.id::text = contest_id AND c.created_by = auth.uid()
+    )
+  );
 
 -- ====================================================================
 -- CONTEST CREATION PERMISSION ENFORCEMENT TRIGGER

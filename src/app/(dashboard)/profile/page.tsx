@@ -253,6 +253,74 @@ export default function ProfilePage() {
             // Ignore
           }
 
+          // Fetch real proctor incidents from Supabase for this candidate
+          let mergedIncidents: ProctorIncident[] = [];
+          try {
+            const { data: dbIncidents } = await supabase
+              .from('proctor_incidents')
+              .select('*')
+              .eq('user_id', user.id)
+              .order('created_at', { ascending: false });
+
+            if (Array.isArray(dbIncidents)) {
+              mergedIncidents = dbIncidents.map((row: any) => {
+                const rawOrgs = Array.isArray(row.organizers) ? row.organizers : [];
+                const realOrgs = rawOrgs.filter((o: any) => o.id !== 'org-2' && o.id !== 'org-3');
+                return {
+                  id: row.id,
+                  contestId: row.contest_id,
+                  contestTitle: row.contest_title,
+                  candidateId: row.user_id,
+                  candidateName: name,
+                  timestamp: row.created_at,
+                  violationsSummary: Array.isArray(row.violations) ? row.violations : [],
+                  tabViolations: 0,
+                  aiViolations: 0,
+                  tapTapViolations: 0,
+                  wasStoppedFromTest: true,
+                  requiredApprovalPercent: 100,
+                  organizers: realOrgs,
+                  isDismissed: Boolean(row.is_dismissed),
+                  dismissedAt: row.dismissed_at || undefined,
+                };
+              });
+            }
+          } catch {
+            // Fall back to local cache
+          }
+
+          // Merge any offline local incidents belonging strictly to this user
+          try {
+            const rawLocal = localStorage.getItem('mergegrid_proctor_incidents');
+            const localList: ProctorIncident[] = rawLocal ? JSON.parse(rawLocal) : [];
+            const dbIds = new Set(mergedIncidents.map((i) => i.id));
+            const dbContestIds = new Set(mergedIncidents.map((i) => `${i.contestId}::${i.candidateId}`));
+            localList.forEach((loc) => {
+              if (loc.candidateId && loc.candidateId !== user.id) return;
+              const cleanedOrgs = (loc.organizers || []).filter((o) => o.id !== 'org-2' && o.id !== 'org-3');
+              if (!dbIds.has(loc.id) && !dbContestIds.has(`${loc.contestId}::${user.id}`)) {
+                mergedIncidents.push({ ...loc, organizers: cleanedOrgs });
+              }
+            });
+          } catch {
+            // Ignore
+          }
+
+          setProctorIncidents(mergedIncidents);
+
+          // If DB/local had stale is_flagged_for_ai when the organizer already dismissed all incidents, sync clean state
+          const hasUndismissed = mergedIncidents.some((inc) => !inc.isDismissed);
+          if (mergedIncidents.length > 0 && !hasUndismissed && loadedProfile.is_flagged_for_ai) {
+            const syncedClean = { ...loadedProfile, is_flagged_for_ai: false };
+            setProfile(syncedClean);
+            try {
+              localStorage.setItem('mergegrid_user_profile', JSON.stringify(syncedClean));
+              await supabase.from('profiles').update({ is_flagged_for_ai: false }).eq('id', user.id);
+            } catch {
+              // Ignore
+            }
+          }
+
           // Fetch solved problems count
           const { data: solvedRows } = await supabase
             .from('user_solved_problems')
@@ -288,66 +356,12 @@ export default function ProfilePage() {
       })
     : 'Now';
 
-  // Check if profile is currently flagged for AI infractions
-  const activeUnDismissedIncidents = proctorIncidents.filter((inc) => !inc.isDismissed);
-  const isProfileAiFlagged = profile.is_flagged_for_ai || activeUnDismissedIncidents.length > 0;
-
-  // Handler for Organizer Appeal Voting
-  const handleVoteOrganizerDismissal = (incidentId: string, organizerId: string) => {
-    const updatedIncidents = proctorIncidents.map((inc) => {
-      if (inc.id !== incidentId) return inc;
-      const updatedOrganizers = inc.organizers.map((org) => {
-        if (org.id !== organizerId) return org;
-        return {
-          ...org,
-          hasApprovedDismissal: !org.hasApprovedDismissal,
-          votedAt: new Date().toISOString(),
-        };
-      });
-
-      const approvedCount = updatedOrganizers.filter((o) => o.hasApprovedDismissal).length;
-      const approvalPercent = Math.round((approvedCount / updatedOrganizers.length) * 100);
-      const isDismissed = approvalPercent >= (inc.requiredApprovalPercent || 60);
-
-      return {
-        ...inc,
-        organizers: updatedOrganizers,
-        isDismissed,
-        dismissedAt: isDismissed ? new Date().toISOString() : undefined,
-      };
-    });
-
-    setProctorIncidents(updatedIncidents);
-    try {
-      localStorage.setItem('mergegrid_proctor_incidents', JSON.stringify(updatedIncidents));
-    } catch {
-      // Ignore
-    }
-
-    // Check if any un-dismissed incident remains
-    const stillHasActive = updatedIncidents.some((i) => !i.isDismissed);
-    if (!stillHasActive) {
-      const updatedProfile = { ...profile, is_flagged_for_ai: false };
-      setProfile(updatedProfile);
-      try {
-        localStorage.setItem('mergegrid_user_profile', JSON.stringify(updatedProfile));
-      } catch {
-        // Ignore
-      }
-
-      toast({
-        type: 'success',
-        title: 'Sanction Dismissed! ✅',
-        message: 'At least 60% of contest organizers approved your appeal. Clean standing has been restored.',
-      });
-    } else {
-      toast({
-        type: 'info',
-        title: 'Organizer Vote Recorded 🗳️',
-        message: 'Review vote tallied. 60% organizer approval required for complete dismissal.',
-      });
-    }
-  };
+  // Check if profile is currently flagged for AI infractions (based on real organizer-reviewed incidents)
+  const activeUnDismissedIncidents = proctorIncidents.filter(
+    (inc) => !inc.isDismissed && (!profile.id || !inc.candidateId || inc.candidateId === profile.id)
+  );
+  const isProfileAiFlagged =
+    activeUnDismissedIncidents.length > 0 || (Boolean(profile.is_flagged_for_ai) && proctorIncidents.length === 0);
 
   // Open edit modal
   const handleOpenEdit = () => {
@@ -576,17 +590,14 @@ export default function ProfilePage() {
                 Anti-cheat proctoring intercepted repeated unauthorized AI code injections (e.g. Tap Tap typing bot extension or clipboard injections). The candidate was <strong>stopped from continuing the test</strong>. Proctored contest privileges are restricted.
               </p>
               <p className="text-[11px] text-rose-800 dark:text-rose-400 font-semibold">
-                ⚖️ <strong>Institutional Rule:</strong> This flag can <em>only</em> be dismissed with the approval of at least <strong>60% of the contest organizers</strong> where the incident occurred.
+                ⚖️ <strong>Review Policy:</strong> Only the <strong>particular test organizer</strong> who hosted the flagged assessment can review and approve dismissal from their Contests Results panel.
               </p>
             </div>
           </div>
 
-          {/* ACTIVE FLAGGED INCIDENTS & ORGANIZER DISMISSAL VOTING */}
+          {/* ACTIVE FLAGGED INCIDENTS (READ-ONLY FOR CANDIDATE — APPROVED ONLY BY TEST ORGANIZER) */}
           {activeUnDismissedIncidents.map((inc) => {
-            const approvedVotes = inc.organizers.filter((o) => o.hasApprovedDismissal).length;
-            const approvalPercent = Math.round((approvedVotes / inc.organizers.length) * 100);
-            const isThresholdMet = approvalPercent >= (inc.requiredApprovalPercent || 60);
-
+            const organizer = inc.organizers[0];
             return (
               <div
                 key={inc.id}
@@ -599,78 +610,37 @@ export default function ProfilePage() {
                       Flagged Incident: {inc.contestTitle}
                     </h4>
                     <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono">
-                      {new Date(inc.timestamp).toLocaleDateString()} • Candidate stopped by Sandboxed Judge
+                      {new Date(inc.timestamp).toLocaleDateString()} • Terminated when Integrity dropped below 40%
                     </span>
                   </div>
                   <div className="text-right">
-                    <span className="text-xs font-bold font-mono text-neutral-800 dark:text-neutral-200">
-                      Approval: {approvedVotes} / {inc.organizers.length} ({approvalPercent}%)
-                    </span>
-                    <span className="text-[10px] block text-neutral-500">
-                      Required Threshold: {inc.requiredApprovalPercent || 60}%
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+                      <Clock className="w-3 h-3" /> Pending Organizer Review
                     </span>
                   </div>
                 </div>
 
                 <div className="text-xs text-neutral-600 dark:text-neutral-300 font-mono bg-neutral-50 dark:bg-[#161616] p-2.5 rounded-lg border border-neutral-200 dark:border-[#2e2e2e]">
                   <strong className="text-neutral-800 dark:text-neutral-200">Violations:</strong>{' '}
-                  {inc.violationsSummary.join(' • ') || 'AI / Tap Tap typing bot & tab-switch infractions'}
+                  {inc.violationsSummary.join(' • ') || 'Integrity dropped below 40% threshold'}
                 </div>
 
-                {/* Organizer Review & Voting Committee */}
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 block mb-2">
-                    Contest Organizers Dismissal Review Committee:
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {inc.organizers.map((org) => (
-                      <div
-                        key={org.id}
-                        className={`p-3 rounded-xl border flex flex-col justify-between gap-2 transition-all ${
-                          org.hasApprovedDismissal
-                            ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800'
-                            : 'bg-neutral-50 dark:bg-[#202020] border-neutral-200 dark:border-[#2e2e2e]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <img
-                            src={org.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=60&h=60&fit=crop'}
-                            alt={org.name}
-                            className="w-7 h-7 rounded-full object-cover border border-neutral-300 dark:border-neutral-600"
-                          />
-                          <div className="min-w-0">
-                            <span className="text-xs font-bold text-neutral-900 dark:text-white block truncate">
-                              {org.name}
-                            </span>
-                            <span className="text-[10px] text-neutral-500 truncate block">
-                              {org.role}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-1 border-t border-neutral-100 dark:border-[#2e2e2e]">
-                          <span
-                            className={`text-[10px] font-bold ${
-                              org.hasApprovedDismissal ? 'text-emerald-600 dark:text-emerald-400' : 'text-neutral-400'
-                            }`}
-                          >
-                            {org.hasApprovedDismissal ? '✓ Dismissal Approved' : 'Pending Vote'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleVoteOrganizerDismissal(inc.id, org.id)}
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded transition-all cursor-pointer ${
-                              org.hasApprovedDismissal
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-neutral-200 hover:bg-neutral-300 dark:bg-[#333] dark:hover:bg-[#444] text-neutral-800 dark:text-neutral-200'
-                            }`}
-                          >
-                            {org.hasApprovedDismissal ? 'Voted' : 'Vote Approve'}
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-neutral-50 dark:bg-[#202020] border border-neutral-200 dark:border-[#2e2e2e]">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block">
+                      Authorized Reviewer (Particular Test Organizer)
+                    </span>
+                    <span className="text-xs font-bold text-neutral-900 dark:text-white">
+                      {organizer?.name || 'Assessment Organizer'}
+                    </span>
+                    <span className="text-[11px] text-neutral-500 block">
+                      {organizer?.role || 'Contest Creator'} • Dismissal cannot be self-approved
+                    </span>
                   </div>
+                  <span className="text-[11px] font-mono font-semibold text-neutral-500 dark:text-neutral-400 flex items-center gap-1">
+                    <Lock className="w-3.5 h-3.5 text-rose-500" />
+                    Awaiting Organizer Approval on /contests
+                  </span>
                 </div>
               </div>
             );

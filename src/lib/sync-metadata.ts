@@ -1,3 +1,14 @@
+export interface RecordedAttendeeScore {
+  userId: string;
+  candidateName: string;
+  recordedScore: number;
+  maxScore: number;
+  integrityPercent: number;
+  status: string;
+  remarks?: string;
+  recordedAt: string;
+}
+
 export interface ContestMetaPayload {
   presetLevel?: string;
   mode?: 'preset' | 'manual';
@@ -10,6 +21,11 @@ export interface ContestMetaPayload {
   createdByName?: string;
   groupName?: string;
   groupType?: 'friends' | 'official' | 'open';
+  startTime?: string;
+  endTime?: string;
+  bufferMinutes?: number;
+  maxAttempts?: number;
+  recordedScores?: RecordedAttendeeScore[];
 }
 
 export interface GroupMetaPayload {

@@ -38,6 +38,8 @@ import {
   Award,
   Globe,
   UserCheck,
+  Download,
+  Save,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -63,6 +65,7 @@ import { UserAssessmentRecord, ProctorIncident } from '@/lib/types';
 import {
   ContestMetaPayload,
   GroupMetaPayload,
+  RecordedAttendeeScore,
   packMetaDescription,
   unpackMetaDescription,
 } from '@/lib/sync-metadata';
@@ -110,11 +113,50 @@ export interface Contest {
   invitedMembers: string[];
   durationMinutes: number;
   startTime: string;
+  endTime?: string;
+  bufferMinutes?: number;
+  maxAttempts?: number;
+  recordedScores?: RecordedAttendeeScore[];
   status: 'upcoming' | 'live' | 'ended';
   problemIds: string[];
   problemTitles: string[];
   participantsCount: number;
 }
+
+const toLocalDateTimeInput = (date: Date): string => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+const formatWindowDateTime = (iso?: string): string => {
+  if (!iso) return 'Not set';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Not set';
+  return d.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const getContestWindowStatus = (
+  contest: Pick<Contest, 'startTime' | 'endTime' | 'durationMinutes' | 'bufferMinutes' | 'status'>,
+  nowMs: number = Date.now()
+): 'upcoming' | 'live' | 'ended' => {
+  const startMs = contest.startTime ? Date.parse(contest.startTime) : NaN;
+  if (Number.isNaN(startMs)) return contest.status || 'live';
+  const baseEndMs = contest.endTime
+    ? Date.parse(contest.endTime)
+    : startMs + Math.max(10, contest.durationMinutes || 60) * 60 * 1000;
+  const hardEndMs =
+    (Number.isNaN(baseEndMs) ? startMs + Math.max(10, contest.durationMinutes || 60) * 60 * 1000 : baseEndMs) +
+    Math.max(0, contest.bufferMinutes ?? 0) * 60 * 1000;
+
+  if (nowMs < startMs) return 'upcoming';
+  if (nowMs <= hardEndMs) return 'live';
+  return 'ended';
+};
 
 interface OAPreset {
   id: string;
@@ -194,18 +236,34 @@ export default function ContestsPage() {
       totalCases: number;
       tabViolations: number;
       aiViolations: number;
+      tapTapViolations: number;
       integrityPercent: number;
       status: string;
       createdAt: string;
+      recordedScore: number;
+      remarks: string;
+      hasSubmitted: boolean;
+      hasActiveFlag?: boolean;
+      incidentId?: string;
     }>
   >([]);
   const [isLoadingResults, setIsLoadingResults] = useState(false);
+  const [isSavingScores, setIsSavingScores] = useState(false);
 
   // Form State (Preset Mode + Manual Mode)
   const [creationMode, setCreationMode] = useState<'preset' | 'manual'>('preset');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('sde1_fullstack');
   const [contestTitle, setContestTitle] = useState('');
   const [contestDuration, setContestDuration] = useState<number>(75);
+  const [contestStartInput, setContestStartInput] = useState<string>(() => toLocalDateTimeInput(new Date()));
+  const [contestEndInput, setContestEndInput] = useState<string>(() =>
+    toLocalDateTimeInput(new Date(Date.now() + 120 * 60 * 1000))
+  );
+  const [bufferMinutes, setBufferMinutes] = useState<number>(10);
+  const [attemptedContestMap, setAttemptedContestMap] = useState<
+    Record<string, { score: number; maxScore: number; status: string; date: string }>
+  >({});
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [contestScope, setContestScope] = useState<'open' | 'group'>('open');
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [contestTargetType, setContestTargetType] = useState<'all' | 'selected_friends'>('all');
@@ -236,8 +294,8 @@ export default function ContestsPage() {
   const [stoppedReason, setStoppedReason] = useState<string>('');
   const keystrokeHistoryRef = useRef<{ timestamp: number; length: number }[]>([]);
   const exitGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isAwayRef = useRef<boolean>(false);
-  const lastExitRecordedAtRef = useRef<number>(0);
+  const returnSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const awayPhaseRef = useRef<'focused' | 'pending_exit' | 'away' | 'returning'>('focused');
   const violationsCountRef = useRef<{ tab: number; ai: number; tap: number }>({ tab: 0, ai: 0, tap: 0 });
   const submitLatestRef = useRef<(isAuto?: boolean, terminated?: boolean, reason?: string) => void>(() => {});
   const [violationNotice, setViolationNotice] = useState<{
@@ -254,6 +312,73 @@ export default function ContestsPage() {
   const [workbenchViewTab, setWorkbenchViewTab] = useState<'description' | 'test_cases'>('description');
 
   const { toast } = useToast();
+
+  // Strict Creator Check: only the authentic creator sees/can execute Delete or Score Recording
+  const isContestCreator = (contest: Contest | null | undefined): boolean => {
+    if (!contest || !contest.createdBy || !currentUserId) return false;
+    return contest.createdBy === currentUserId;
+  };
+
+  // Load current user's attempted contests (enforces strict 1 attempt per time window)
+  const refreshAttemptedContests = async (uid: string) => {
+    const nextMap: Record<string, { score: number; maxScore: number; status: string; date: string }> = {};
+    try {
+      const localHistRaw = localStorage.getItem('mergegrid_assessment_history');
+      const localHist: UserAssessmentRecord[] = localHistRaw ? JSON.parse(localHistRaw) : [];
+      localHist.forEach((item) => {
+        const belongsToUser = !item.userId || item.userId === uid;
+        if (belongsToUser && item.contestId) {
+          nextMap[item.contestId] = {
+            score: item.finalScore,
+            maxScore: item.maxScore,
+            status: item.status,
+            date: item.date,
+          };
+        }
+      });
+    } catch {
+      // Ignore
+    }
+
+    try {
+      const attemptsRaw = localStorage.getItem('mergegrid_contest_attempts');
+      const parsedAttempts: Record<string, { score: number; maxScore: number; status: string; date: string }> =
+        attemptsRaw ? JSON.parse(attemptsRaw) : {};
+      Object.entries(parsedAttempts).forEach(([key, val]) => {
+        if (key.startsWith(`${uid}::`)) {
+          const cid = key.slice(uid.length + 2);
+          if (!nextMap[cid]) nextMap[cid] = val;
+        }
+      });
+    } catch {
+      // Ignore
+    }
+
+    try {
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (uuidPattern.test(uid)) {
+        const supabase = createClient();
+        const { data: myRows } = await supabase
+          .from('user_assessment_results')
+          .select('contest_id, score, max_score, status, created_at')
+          .eq('user_id', uid);
+        (myRows || []).forEach((r: any) => {
+          if (r.contest_id) {
+            nextMap[r.contest_id] = {
+              score: r.score,
+              maxScore: r.max_score,
+              status: r.status || 'completed',
+              date: r.created_at,
+            };
+          }
+        });
+      }
+    } catch {
+      // Ignore
+    }
+
+    setAttemptedContestMap(nextMap);
+  };
 
   // Sync real profile, groups, memberships, and contests from Supabase + local cache
   const syncArenaData = async (showFeedback = false) => {
@@ -371,6 +496,18 @@ export default function ContestsPage() {
             .map((id) => curatedProblemsCatalog.find((p) => p.id === id)?.title)
             .filter((t): t is string => Boolean(t));
 
+          const mappedEnd = c.end_time || meta.endTime;
+          const mappedBuffer = meta.bufferMinutes ?? 0;
+          const mappedStart = c.start_time || meta.startTime || c.created_at;
+          const mappedDuration = c.duration_minutes || 60;
+          const computedStatus = getContestWindowStatus({
+            startTime: mappedStart,
+            endTime: mappedEnd,
+            durationMinutes: mappedDuration,
+            bufferMinutes: mappedBuffer,
+            status: (c.status as 'upcoming' | 'live' | 'ended') || 'live',
+          });
+
           return {
             id: c.id,
             title: c.title,
@@ -389,9 +526,13 @@ export default function ContestsPage() {
             targetType: !c.group_id && c.target_type === 'all' ? 'open_arena' : (c.target_type || 'all'),
             invitedUserIds: Array.isArray(c.invited_user_ids) ? c.invited_user_ids : [],
             invitedMembers: meta.invitedMemberNames || [],
-            durationMinutes: c.duration_minutes || 60,
-            startTime: c.start_time || c.created_at,
-            status: (c.status as 'upcoming' | 'live' | 'ended') || 'live',
+            durationMinutes: mappedDuration,
+            startTime: mappedStart,
+            endTime: mappedEnd,
+            bufferMinutes: mappedBuffer,
+            maxAttempts: meta.maxAttempts ?? 1,
+            recordedScores: meta.recordedScores || [],
+            status: computedStatus,
             problemIds: pIds,
             problemTitles: pTitles,
             participantsCount:
@@ -426,6 +567,8 @@ export default function ContestsPage() {
           // Ignore
         }
       }
+
+      await refreshAttemptedContests(uid);
 
       if (showFeedback) {
         toast({ type: 'success', title: 'Tests Synced', message: 'Latest assessments and group memberships loaded.' });
@@ -476,7 +619,12 @@ export default function ContestsPage() {
       )
       .subscribe();
 
+    const tickTimer = setInterval(() => {
+      setNowTick(Date.now());
+    }, 15000);
+
     return () => {
+      clearInterval(tickTimer);
       supabase.removeChannel(channel);
     };
   }, []);
@@ -572,18 +720,34 @@ export default function ContestsPage() {
     }
   };
 
-  // Delete Contest
-  const handleDeleteContest = async (contestId: string, title: string) => {
-    if (!window.confirm(`Are you sure you want to delete "${title}"?`)) {
+  // Delete Contest (Creator ONLY)
+  const handleDeleteContest = async (contest: Contest) => {
+    if (!isContestCreator(contest)) {
+      toast({
+        type: 'error',
+        title: 'Permission Denied',
+        message: 'Only the assessment creator can delete this assessment.',
+      });
       return;
     }
 
-    const updated = contests.filter((c) => c.id !== contestId);
+    if (!window.confirm(`Are you sure you want to delete "${contest.title}"?`)) {
+      return;
+    }
+
+    const updated = contests.filter((c) => c.id !== contest.id);
     saveContests(updated);
 
     try {
       const supabase = createClient();
-      await supabase.from('contests').delete().eq('id', contestId);
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (uuidPattern.test(contest.id) && uuidPattern.test(currentUserId)) {
+        await supabase
+          .from('contests')
+          .delete()
+          .eq('id', contest.id)
+          .eq('created_by', currentUserId);
+      }
     } catch {
       // Ignore
     }
@@ -591,7 +755,7 @@ export default function ContestsPage() {
     toast({
       type: 'info',
       title: 'Assessment Deleted',
-      message: `"${title}" was removed from the arena.`,
+      message: `"${contest.title}" was removed from the arena.`,
     });
   };
 
@@ -678,6 +842,48 @@ export default function ContestsPage() {
         ? `Manual Assessment (${effectiveLevels.join(' • ')}) • ${marksPerQuestion} pts/Q • Random questions per candidate.`
         : `Standard Online Assessment (${preset.name}) • Random questions matching ${effectiveLevels.join(', ')}.`;
 
+    const parsedStart = contestStartInput ? new Date(contestStartInput) : new Date();
+    const parsedEnd = contestEndInput
+      ? new Date(contestEndInput)
+      : new Date(parsedStart.getTime() + contestDuration * 60 * 1000);
+
+    if (Number.isNaN(parsedStart.getTime()) || Number.isNaN(parsedEnd.getTime())) {
+      toast({ type: 'error', title: 'Invalid Schedule Date/Time', message: 'Please set valid start and end dates.' });
+      return;
+    }
+
+    if (parsedEnd.getTime() <= parsedStart.getTime()) {
+      toast({
+        type: 'error',
+        title: 'Invalid Time Window',
+        message: 'End date/time must be after start date/time.',
+      });
+      return;
+    }
+
+    const safeBuffer = Math.max(0, Math.min(180, Number(bufferMinutes) || 0));
+    const startIso = parsedStart.toISOString();
+    const endIso = parsedEnd.toISOString();
+
+    // Ensure authentic creator ID even if initial sync was still settling
+    let creatorId = currentUserId;
+    let creatorDisplayName = currentUserName;
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user?.id) {
+        creatorId = user.id;
+        setCurrentUserId(user.id);
+        creatorDisplayName =
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          user.user_metadata?.display_name ||
+          creatorDisplayName;
+      }
+    } catch {
+      // Ignore
+    }
+
     const metaPayload: ContestMetaPayload = {
       presetLevel: creationMode === 'manual' ? 'Manual Custom' : preset.name,
       mode: creationMode,
@@ -687,13 +893,23 @@ export default function ContestsPage() {
       penaltyPerViolation,
       randomizePerCandidate,
       invitedMemberNames: invitedNames,
-      createdByName: currentUserName,
+      createdByName: creatorDisplayName,
       groupName: selectedGroup?.name,
       groupType: selectedGroup ? selectedGroup.type : 'open',
+      startTime: startIso,
+      endTime: endIso,
+      bufferMinutes: safeBuffer,
+      maxAttempts: 1,
     };
 
-    const startIso = new Date().toISOString();
-    const endIso = new Date(Date.now() + contestDuration * 60 * 1000).toISOString();
+    const computedStatus = getContestWindowStatus({
+      startTime: startIso,
+      endTime: endIso,
+      durationMinutes: contestDuration,
+      bufferMinutes: safeBuffer,
+      status: 'live',
+    });
+
     let contestId = `contest-${Date.now()}`;
 
     // Persist to Supabase public.contests so ALL accessible members see it!
@@ -701,7 +917,7 @@ export default function ContestsPage() {
       const supabase = createClient();
       const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const validGroupId = selectedGroup && uuidPattern.test(selectedGroup.id) ? selectedGroup.id : null;
-      const validCreatorId = uuidPattern.test(currentUserId) ? currentUserId : null;
+      const validCreatorId = uuidPattern.test(creatorId) ? creatorId : null;
       const validInvitedUuids = invitedUserIds.filter((id) => uuidPattern.test(id));
 
       const { data: inserted, error } = await supabase
@@ -714,7 +930,7 @@ export default function ContestsPage() {
           start_time: startIso,
           end_time: endIso,
           duration_minutes: contestDuration,
-          status: 'live',
+          status: computedStatus,
           target_type: contestScope === 'open' ? 'all' : contestTargetType,
           invited_user_ids: validInvitedUuids,
           problem_ids: pickedProblems.map((p) => p.id),
@@ -742,14 +958,18 @@ export default function ContestsPage() {
       groupId: selectedGroup?.id,
       groupName: selectedGroup?.name,
       groupType: selectedGroup ? selectedGroup.type : 'open',
-      createdBy: currentUserId,
-      createdByName: currentUserName,
+      createdBy: creatorId,
+      createdByName: creatorDisplayName,
       targetType: contestScope === 'open' ? 'open_arena' : contestTargetType,
       invitedUserIds,
       invitedMembers: invitedNames,
       durationMinutes: contestDuration,
       startTime: startIso,
-      status: 'live',
+      endTime: endIso,
+      bufferMinutes: safeBuffer,
+      maxAttempts: 1,
+      recordedScores: [],
+      status: computedStatus,
       problemIds: pickedProblems.map((p) => p.id),
       problemTitles: pickedProblems.map((p) => p.title),
       participantsCount:
@@ -764,20 +984,22 @@ export default function ContestsPage() {
     saveContests(updated);
     setShowHostContestModal(false);
     setContestTitle('');
-    setActiveTab('live');
+    setActiveTab(computedStatus === 'upcoming' ? 'upcoming' : 'live');
 
     toast({
       type: 'success',
       title: 'Assessment Published & Synced! 🚀',
       message:
-        contestScope === 'open'
+        computedStatus === 'upcoming'
+          ? `"${newContest.title}" scheduled for ${formatWindowDateTime(startIso)} (+${safeBuffer}m buffer).`
+          : contestScope === 'open'
           ? `"${newContest.title}" is now live for ALL users.`
           : `"${newContest.title}" is now synced for ${selectedGroup?.name}.`,
     });
   };
 
-  // Start Assessment (Randomizes questions matching configured levels!)
-  const handleStartOA = (contest: Contest) => {
+  // Start Assessment (Enforces time window + buffer, single attempt per person, random questions)
+  const handleStartOA = async (contest: Contest) => {
     if (!canAccessContest(contest)) {
       toast({
         type: 'error',
@@ -785,6 +1007,86 @@ export default function ContestsPage() {
         message: 'You must be an invited member of the target group to enter this assessment.',
       });
       return;
+    }
+
+    const liveWindowStatus = getContestWindowStatus(contest, Date.now());
+    if (liveWindowStatus === 'upcoming') {
+      toast({
+        type: 'warning',
+        title: 'Assessment Not Started Yet',
+        message: `Scheduled to open at ${formatWindowDateTime(contest.startTime)}.`,
+      });
+      return;
+    }
+    if (liveWindowStatus === 'ended') {
+      toast({
+        type: 'error',
+        title: 'Assessment Window Closed',
+        message: 'The scheduled test window and grace buffer have ended.',
+      });
+      return;
+    }
+
+    // Check if restoring an active unsubmitted session for this exact assessment
+    let hasActiveRecoveryForThis = false;
+    try {
+      const recRaw = localStorage.getItem('mergegrid_active_assessment_recovery');
+      const rec = recRaw ? JSON.parse(recRaw) : null;
+      if (rec && !rec.finished && rec.contest?.id === contest.id) {
+        hasActiveRecoveryForThis = true;
+      }
+    } catch {
+      // Ignore
+    }
+
+    if (!hasActiveRecoveryForThis) {
+      // Single-attempt enforcement across local cache + Supabase
+      if (attemptedContestMap[contest.id]) {
+        toast({
+          type: 'error',
+          title: 'Single Attempt Only',
+          message: `You have already completed "${contest.title}". Multiple attempts are not permitted.`,
+        });
+        return;
+      }
+
+      try {
+        const supabase = createClient();
+        const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        let effectiveUid = currentUserId;
+        if (!uuidPattern.test(effectiveUid)) {
+          const { data: { user } } = await supabase.auth.getUser();
+          if (user?.id) effectiveUid = user.id;
+        }
+        if (uuidPattern.test(effectiveUid)) {
+          const { data: existingRows } = await supabase
+            .from('user_assessment_results')
+            .select('id, score, max_score, status, created_at')
+            .eq('contest_id', contest.id)
+            .eq('user_id', effectiveUid)
+            .limit(1);
+          if (existingRows && existingRows.length > 0) {
+            const existing = existingRows[0];
+            setAttemptedContestMap((prev) => ({
+              ...prev,
+              [contest.id]: {
+                score: existing.score,
+                maxScore: existing.max_score,
+                status: existing.status || 'completed',
+                date: existing.created_at,
+              },
+            }));
+            toast({
+              type: 'error',
+              title: 'Single Attempt Only',
+              message: `Your attempt for "${contest.title}" is already recorded (${existing.score}/${existing.max_score}).`,
+            });
+            return;
+          }
+        }
+      } catch {
+        // Offline fallback already checked via attemptedContestMap
+      }
     }
 
     let problems: Problem[] = [];
@@ -804,13 +1106,28 @@ export default function ContestsPage() {
       return;
     }
 
+    // Cap test timer to remaining hard window (endTime + bufferMinutes) if applicable
+    const startMs = contest.startTime ? Date.parse(contest.startTime) : Date.now();
+    const baseEndMs = contest.endTime
+      ? Date.parse(contest.endTime)
+      : startMs + contest.durationMinutes * 60 * 1000;
+    const hardEndMs =
+      (Number.isNaN(baseEndMs) ? Date.now() + contest.durationMinutes * 60 * 1000 : baseEndMs) +
+      Math.max(0, contest.bufferMinutes ?? 0) * 60 * 1000;
+    const secondsUntilCutoff = Math.max(10, Math.floor((hardEndMs - Date.now()) / 1000));
+    const effectiveDurationSec = contest.endTime
+      ? Math.min(contest.durationMinutes * 60, secondsUntilCutoff)
+      : contest.durationMinutes * 60;
+
+    awayPhaseRef.current = 'focused';
     setActiveOAContest(contest);
     setAssessmentQuestions(problems);
     setCurrentQuestionIndex(0);
-    setRemainingSeconds(contest.durationMinutes * 60);
+    setRemainingSeconds(effectiveDurationSec);
     setTabViolations(0);
     setAiViolations(0);
     setTapTapViolations(0);
+    violationsCountRef.current = { tab: 0, ai: 0, tap: 0 };
     setWasStoppedFromTest(false);
     setStoppedReason('');
     keystrokeHistoryRef.current = [];
@@ -828,83 +1145,520 @@ export default function ContestsPage() {
     setAssessmentCode(initialCodeMap);
   };
 
-  // View Synced Results & Integrity Breakdown for a Contest
+  // View Synced Results, Full Attendee Roster, Creator Score Recording & Export
   const handleViewResults = async (contest: Contest) => {
     setResultsContest(contest);
     setIsLoadingResults(true);
     setContestResultsList([]);
 
+    const qCount = contest.questionLevels?.length || contest.problemIds?.length || 3;
+    const defaultMaxScore = qCount * (contest.marksPerQuestion || 100);
+    const savedOverrides = new Map<string, RecordedAttendeeScore>();
+    (contest.recordedScores || []).forEach((rs) => {
+      if (rs.userId) savedOverrides.set(rs.userId, rs);
+      if (rs.candidateName) savedOverrides.set(rs.candidateName.toLowerCase(), rs);
+    });
+
     try {
       const supabase = createClient();
-      const [{ data: dbResults }, { data: dbProfiles }] = await Promise.all([
+      const [{ data: dbResults }, { data: dbProfiles }, { data: dbIncidents }] = await Promise.all([
         supabase
           .from('user_assessment_results')
           .select('*')
           .eq('contest_id', contest.id)
           .order('score', { ascending: false }),
         supabase.from('profiles').select('id, display_name, username'),
+        supabase
+          .from('proctor_incidents')
+          .select('id, user_id, is_dismissed')
+          .eq('contest_id', contest.id),
       ]);
+
+      const incidentByUser = new Map<string, { id: string; isDismissed: boolean }>();
+      (dbIncidents || []).forEach((inc: any) => {
+        if (inc.user_id) {
+          incidentByUser.set(inc.user_id, { id: inc.id, isDismissed: Boolean(inc.is_dismissed) });
+        }
+      });
+      try {
+        const localIncRaw = localStorage.getItem('mergegrid_proctor_incidents');
+        const localInc: ProctorIncident[] = localIncRaw ? JSON.parse(localIncRaw) : [];
+        localInc
+          .filter((i) => i.contestId === contest.id)
+          .forEach((i) => {
+            if (!incidentByUser.has(i.candidateId)) {
+              incidentByUser.set(i.candidateId, { id: i.id, isDismissed: Boolean(i.isDismissed) });
+            }
+          });
+      } catch {
+        // Ignore
+      }
 
       const profMap = new Map<string, string>();
       (dbProfiles || []).forEach((p: any) => {
         profMap.set(p.id, p.display_name || p.username || 'Developer');
       });
 
-      const rows = (dbResults || []).map((r: any) => {
-        const integrityPct = computeIntegrityPercent(
-          r.tab_violations || 0,
-          r.ai_violations || 0,
-          0
-        );
-        return {
+      const mergedByUserKey = new Map<
+        string,
+        {
+          id: string;
+          userId: string;
+          candidateName: string;
+          score: number;
+          maxScore: number;
+          baseScore: number;
+          penaltyPoints: number;
+          passedCases: number;
+          totalCases: number;
+          tabViolations: number;
+          aiViolations: number;
+          tapTapViolations: number;
+          integrityPercent: number;
+          status: string;
+          createdAt: string;
+          recordedScore: number;
+          remarks: string;
+          hasSubmitted: boolean;
+          hasActiveFlag?: boolean;
+          incidentId?: string;
+        }
+      >();
+
+      // 1. Add Supabase submitted results
+      (dbResults || []).forEach((r: any) => {
+        const candidateName = profMap.get(r.user_id) || (r.user_id === currentUserId ? currentUserName : 'Participant');
+        const tapCount =
+          typeof r.question_scores === 'object' && !Array.isArray(r.question_scores)
+            ? Number(r.question_scores?.tapTapViolations || 0)
+            : 0;
+        const integrityPct = computeIntegrityPercent(r.tab_violations || 0, r.ai_violations || 0, tapCount);
+        const override = savedOverrides.get(r.user_id) || savedOverrides.get(candidateName.toLowerCase());
+        const incInfo = incidentByUser.get(r.user_id);
+        const isTerminated = r.status === 'terminated_for_ai' || integrityPct < 40;
+        const hasActiveFlag = incInfo ? !incInfo.isDismissed : isTerminated && override?.status !== 'flag_cleared';
+        mergedByUserKey.set(r.user_id || r.id, {
           id: r.id,
-          userId: r.user_id,
-          candidateName: profMap.get(r.user_id) || (r.user_id === currentUserId ? currentUserName : 'Participant'),
+          userId: r.user_id || r.id,
+          candidateName,
           score: r.score,
-          maxScore: r.max_score,
+          maxScore: r.max_score || defaultMaxScore,
           baseScore: r.base_score,
           penaltyPoints: r.penalty_points || 0,
           passedCases: r.passed_cases,
           totalCases: r.total_cases,
           tabViolations: r.tab_violations || 0,
           aiViolations: r.ai_violations || 0,
+          tapTapViolations: tapCount,
           integrityPercent: integrityPct,
-          status: r.status || 'completed',
+          status: override?.status === 'flag_cleared' || incInfo?.isDismissed ? 'flag_cleared' : (r.status || 'completed'),
           createdAt: r.created_at,
-        };
+          recordedScore: override?.recordedScore ?? r.score,
+          remarks: override?.remarks || '',
+          hasSubmitted: true,
+          hasActiveFlag,
+          incidentId: incInfo?.id,
+        });
       });
 
-      // Include matching local results if offline/demo
-      if (rows.length === 0) {
-        const localRaw = localStorage.getItem('mergegrid_assessment_history');
-        const localList: UserAssessmentRecord[] = localRaw ? JSON.parse(localRaw) : [];
-        const matching = localList
-          .filter((item) => item.contestId === contest.id)
-          .map((item) => ({
-            id: item.id,
-            userId: currentUserId,
-            candidateName: currentUserName,
-            score: item.finalScore,
-            maxScore: item.maxScore,
-            baseScore: item.baseScore,
-            penaltyPoints: item.penaltyPoints,
-            passedCases: item.passedCases,
-            totalCases: item.totalCases,
-            tabViolations: item.tabViolations,
-            aiViolations: item.aiViolations,
-            integrityPercent: item.integrityScore ?? 100,
-            status: item.status,
-            createdAt: item.date,
-          }));
-        setContestResultsList(matching);
-      } else {
-        setContestResultsList(rows);
+      // 2. Merge local history entries for offline/demo submissions
+      const localRaw = localStorage.getItem('mergegrid_assessment_history');
+      const localList: UserAssessmentRecord[] = localRaw ? JSON.parse(localRaw) : [];
+      localList
+        .filter((item) => item.contestId === contest.id)
+        .forEach((item) => {
+          const uid = item.userId || currentUserId;
+          const cname = item.candidateName || currentUserName;
+          if (!mergedByUserKey.has(uid)) {
+            const override = savedOverrides.get(uid) || savedOverrides.get(cname.toLowerCase());
+            const integrityPct =
+              item.integrityScore ??
+              computeIntegrityPercent(item.tabViolations || 0, item.aiViolations || 0, item.tapTapViolations || 0);
+            const incInfo = incidentByUser.get(uid);
+            const hasActiveFlag = incInfo
+              ? !incInfo.isDismissed
+              : (item.status === 'terminated_for_ai' || integrityPct < 40) && override?.status !== 'flag_cleared';
+            mergedByUserKey.set(uid, {
+              id: item.id,
+              userId: uid,
+              candidateName: cname,
+              score: item.finalScore,
+              maxScore: item.maxScore || defaultMaxScore,
+              baseScore: item.baseScore,
+              penaltyPoints: item.penaltyPoints,
+              passedCases: item.passedCases,
+              totalCases: item.totalCases,
+              tabViolations: item.tabViolations || 0,
+              aiViolations: item.aiViolations || 0,
+              tapTapViolations: item.tapTapViolations || 0,
+              integrityPercent: integrityPct,
+              status: override?.status === 'flag_cleared' || incInfo?.isDismissed ? 'flag_cleared' : item.status,
+              createdAt: item.date,
+              recordedScore: override?.recordedScore ?? item.finalScore,
+              remarks: override?.remarks || '',
+              hasSubmitted: true,
+              hasActiveFlag,
+              incidentId: incInfo?.id,
+            });
+          }
+        });
+
+      // 3. For group-scoped contests or creator view, include all invited/group members who have not submitted yet
+      if (contest.groupId) {
+        const grp = groups.find((g) => g.id === contest.groupId);
+        const rosterMembers = grp
+          ? contest.targetType === 'selected_friends'
+            ? grp.members.filter(
+                (m) =>
+                  contest.invitedUserIds?.includes(m.id) ||
+                  contest.invitedMembers?.some((n) => n.toLowerCase() === m.name.toLowerCase()) ||
+                  m.id === contest.createdBy
+              )
+            : grp.members
+          : [];
+
+        rosterMembers.forEach((m) => {
+          if (m.id === contest.createdBy) return; // Don't mark creator absent if they didn't take their own test
+          if (!mergedByUserKey.has(m.id)) {
+            const override = savedOverrides.get(m.id) || savedOverrides.get(m.name.toLowerCase());
+            mergedByUserKey.set(m.id, {
+              id: `pending-${m.id}`,
+              userId: m.id,
+              candidateName: m.name,
+              score: 0,
+              maxScore: defaultMaxScore,
+              baseScore: 0,
+              penaltyPoints: 0,
+              passedCases: 0,
+              totalCases: qCount * 12,
+              tabViolations: 0,
+              aiViolations: 0,
+              tapTapViolations: 0,
+              integrityPercent: override?.integrityPercent ?? 100,
+              status: override?.status || 'not_attempted',
+              createdAt: override?.recordedAt || '',
+              recordedScore: override?.recordedScore ?? 0,
+              remarks: override?.remarks || '',
+              hasSubmitted: false,
+            });
+          }
+        });
       }
+
+      // 4. Include any additional creator-recorded rows
+      (contest.recordedScores || []).forEach((rs) => {
+        if (!mergedByUserKey.has(rs.userId)) {
+          mergedByUserKey.set(rs.userId, {
+            id: `rec-${rs.userId}`,
+            userId: rs.userId,
+            candidateName: rs.candidateName,
+            score: rs.recordedScore,
+            maxScore: rs.maxScore || defaultMaxScore,
+            baseScore: rs.recordedScore,
+            penaltyPoints: 0,
+            passedCases: 0,
+            totalCases: qCount * 12,
+            tabViolations: 0,
+            aiViolations: 0,
+            tapTapViolations: 0,
+            integrityPercent: rs.integrityPercent ?? 100,
+            status: rs.status || 'recorded',
+            createdAt: rs.recordedAt,
+            recordedScore: rs.recordedScore,
+            remarks: rs.remarks || '',
+            hasSubmitted: true,
+          });
+        }
+      });
+
+      const finalRows = Array.from(mergedByUserKey.values()).sort(
+        (a, b) => Number(b.hasSubmitted) - Number(a.hasSubmitted) || b.recordedScore - a.recordedScore || b.score - a.score
+      );
+      setContestResultsList(finalRows);
     } catch {
       // Ignore
     } finally {
       setIsLoadingResults(false);
     }
+  };
+
+  // Creator: Record & Persist Official Attendee Scores
+  const handleSaveRecordedScores = async () => {
+    if (!resultsContest || !isContestCreator(resultsContest)) {
+      toast({
+        type: 'error',
+        title: 'Creator Only',
+        message: 'Only the assessment creator can record official attendee marks.',
+      });
+      return;
+    }
+
+    setIsSavingScores(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const recordedEntries: RecordedAttendeeScore[] = contestResultsList.map((row) => ({
+        userId: row.userId,
+        candidateName: row.candidateName,
+        recordedScore: Math.max(0, Number(row.recordedScore) || 0),
+        maxScore: row.maxScore,
+        integrityPercent: row.integrityPercent,
+        status: row.hasSubmitted ? row.status : row.remarks ? 'recorded' : 'not_attempted',
+        remarks: row.remarks || '',
+        recordedAt: row.createdAt || nowIso,
+      }));
+
+      const metaPayload: ContestMetaPayload = {
+        presetLevel: resultsContest.presetLevel,
+        mode: resultsContest.mode,
+        questionCount: resultsContest.questionLevels?.length || resultsContest.problemIds.length,
+        questionLevels: resultsContest.questionLevels,
+        marksPerQuestion: resultsContest.marksPerQuestion,
+        penaltyPerViolation: resultsContest.penaltyPerViolation,
+        randomizePerCandidate: resultsContest.randomizePerCandidate,
+        invitedMemberNames: resultsContest.invitedMembers,
+        createdByName: resultsContest.createdByName,
+        groupName: resultsContest.groupName,
+        groupType: resultsContest.groupType,
+        startTime: resultsContest.startTime,
+        endTime: resultsContest.endTime,
+        bufferMinutes: resultsContest.bufferMinutes,
+        maxAttempts: resultsContest.maxAttempts ?? 1,
+        recordedScores: recordedEntries,
+      };
+
+      const packedDesc = packMetaDescription(resultsContest.description, metaPayload);
+
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (uuidPattern.test(resultsContest.id) && uuidPattern.test(currentUserId)) {
+        const supabase = createClient();
+        await supabase
+          .from('contests')
+          .update({ description: packedDesc })
+          .eq('id', resultsContest.id)
+          .eq('created_by', currentUserId);
+      }
+
+      const updatedContest: Contest = {
+        ...resultsContest,
+        recordedScores: recordedEntries,
+      };
+      setResultsContest(updatedContest);
+      saveContests(contests.map((c) => (c.id === updatedContest.id ? updatedContest : c)));
+
+      toast({
+        type: 'success',
+        title: 'Attendee Scores Recorded ✅',
+        message: `Saved official marks for ${recordedEntries.length} attendee(s) in "${resultsContest.title}".`,
+      });
+    } catch {
+      toast({
+        type: 'error',
+        title: 'Save Failed',
+        message: 'Unable to record scores right now.',
+      });
+    } finally {
+      setIsSavingScores(false);
+    }
+  };
+
+  // Particular Test Organizer ONLY: Approve & Clear Candidate Cheating Flag
+  const handleApproveAttendeeFlag = async (attendeeRow: (typeof contestResultsList)[number]) => {
+    if (!resultsContest || !isContestCreator(resultsContest)) {
+      toast({
+        type: 'error',
+        title: 'Organizer Only',
+        message: 'Only the particular organizer who created this assessment can approve and clear flags.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    try {
+      const supabase = createClient();
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (uuidPattern.test(attendeeRow.userId)) {
+        const approvedOrganizers = [
+          {
+            id: resultsContest.createdBy || currentUserId,
+            name: resultsContest.createdByName || currentUserName,
+            role: 'Assessment Organizer',
+            hasApprovedDismissal: true,
+            votedAt: nowIso,
+          },
+        ];
+        await supabase
+          .from('proctor_incidents')
+          .update({
+            is_dismissed: true,
+            dismissed_at: nowIso,
+            organizers: approvedOrganizers,
+          })
+          .eq('contest_id', resultsContest.id)
+          .eq('user_id', attendeeRow.userId);
+      }
+    } catch {
+      // Fall back cleanly to local update
+    }
+
+    // Update local proctor incidents cache
+    try {
+      const rawInc = localStorage.getItem('mergegrid_proctor_incidents');
+      const incList: ProctorIncident[] = rawInc ? JSON.parse(rawInc) : [];
+      const updatedInc = incList.map((inc) =>
+        inc.contestId === resultsContest.id && inc.candidateId === attendeeRow.userId
+          ? {
+              ...inc,
+              isDismissed: true,
+              dismissedAt: nowIso,
+              organizers: inc.organizers.map((o) => ({
+                ...o,
+                hasApprovedDismissal: true,
+                votedAt: nowIso,
+              })),
+            }
+          : inc
+      );
+      localStorage.setItem('mergegrid_proctor_incidents', JSON.stringify(updatedInc));
+
+      if (attendeeRow.userId === currentUserId) {
+        const stillFlagged = updatedInc.some((i) => !i.isDismissed && i.candidateId === currentUserId);
+        const savedProf = localStorage.getItem('mergegrid_user_profile');
+        if (savedProf && !stillFlagged) {
+          const parsedP = JSON.parse(savedProf);
+          localStorage.setItem(
+            'mergegrid_user_profile',
+            JSON.stringify({ ...parsedP, is_flagged_for_ai: false })
+          );
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
+    const updatedRows = contestResultsList.map((r) =>
+      r.userId === attendeeRow.userId
+        ? {
+            ...r,
+            status: 'flag_cleared',
+            hasActiveFlag: false,
+            remarks: r.remarks || `Flag approved & cleared by ${resultsContest.createdByName || 'Organizer'}`,
+          }
+        : r
+    );
+    setContestResultsList(updatedRows);
+
+    toast({
+      type: 'success',
+      title: 'Candidate Flag Approved & Cleared',
+      message: `${attendeeRow.candidateName}'s integrity flag for "${resultsContest.title}" was cleared by the organizer.`,
+    });
+  };
+
+  // Export Contest Results & Integrity Report (CSV / JSON)
+  const handleExportResults = (format: 'csv' | 'json') => {
+    if (!resultsContest || contestResultsList.length === 0) {
+      toast({ type: 'warning', title: 'Nothing to Export', message: 'No attendee rows available to export.' });
+      return;
+    }
+
+    const slugTitle = resultsContest.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    if (format === 'json') {
+      const payload = {
+        contestId: resultsContest.id,
+        title: resultsContest.title,
+        startTime: resultsContest.startTime,
+        endTime: resultsContest.endTime,
+        bufferMinutes: resultsContest.bufferMinutes ?? 0,
+        exportedAt: new Date().toISOString(),
+        attendees: contestResultsList.map((r, i) => ({
+          rank: i + 1,
+          candidateName: r.candidateName,
+          userId: r.userId,
+          status: r.status,
+          passedCases: r.passedCases,
+          totalCases: r.totalCases,
+          baseScore: r.baseScore,
+          integrityPercent: r.integrityPercent,
+          tabViolations: r.tabViolations,
+          aiPasteViolations: r.aiViolations,
+          tapTapViolations: r.tapTapViolations,
+          computedScore: r.score,
+          recordedScore: r.recordedScore,
+          maxScore: r.maxScore,
+          remarks: r.remarks,
+          submittedAt: r.createdAt,
+        })),
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slugTitle || 'assessment'}-results.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } else {
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const headers = [
+        'Rank',
+        'Candidate Name',
+        'Candidate ID',
+        'Status',
+        'Cases Passed',
+        'Total Cases',
+        'Base Marks',
+        'Integrity %',
+        'Tab Exits',
+        'Paste/AI Flags',
+        'Bot Flags',
+        'Auto Final Score',
+        'Recorded Score',
+        'Max Score',
+        'Remarks',
+        'Submitted At',
+      ];
+      const csvRows = [
+        headers.map(esc).join(','),
+        ...contestResultsList.map((r, i) =>
+          [
+            i + 1,
+            r.candidateName,
+            r.userId,
+            r.status,
+            r.passedCases,
+            r.totalCases,
+            r.baseScore,
+            `${r.integrityPercent}%`,
+            r.tabViolations,
+            r.aiViolations,
+            r.tapTapViolations,
+            r.score,
+            r.recordedScore,
+            r.maxScore,
+            r.remarks,
+            r.createdAt || 'Not Attempted',
+          ]
+            .map(esc)
+            .join(',')
+        ),
+      ];
+      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slugTitle || 'assessment'}-results.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    toast({
+      type: 'success',
+      title: `Exported ${format.toUpperCase()}`,
+      message: `Downloaded ${contestResultsList.length} attendee result row(s).`,
+    });
   };
 
   // Keep violations ref in sync for event handlers
@@ -979,14 +1733,109 @@ export default function ContestsPage() {
     tapTapViolations,
   ]);
 
-  // Timer, Navigation Lock, Accidental Exit Protection & Debounced Exit Detection
-  // - Single unified exit handler (fixes 2x-4x double-counting between blur & visibilitychange)
-  // - 1500ms grace period avoids false integrity drops from accidental focus flickers/dropdowns
-  // - Only flags and exits when integrity falls strictly below 40%
+  // Timer, Navigation Lock, Accidental Exit Protection & Exit/Return State Machine
+  // State transitions:
+  //   'focused' -> (hidden 250ms / blur 450ms) -> 'away'  [records EXACTLY ONE violation]
+  //   'away' -> (focus / visible / user click in page) -> 'returning' -> (1200ms steady focus) -> 'focused'
+  // Guarantees:
+  //   1. Exiting AND re-entering NEVER flags twice (re-entry bounces are absorbed by 'returning' settle window).
+  //   2. Quick switches (>250-450ms) or split-screen focus loss are reliably detected (1s heartbeat backup too).
+  //   3. Auto-flags and exits ONLY when integrity falls strictly below 40%.
   useEffect(() => {
     if (!activeOAContest || assessmentFinished) return;
 
+    const recordSingleExitViolation = () => {
+      if (awayPhaseRef.current === 'away' || awayPhaseRef.current === 'returning') return;
+      awayPhaseRef.current = 'away';
+
+      const nextTab = violationsCountRef.current.tab + 1;
+      violationsCountRef.current.tab = nextTab;
+      const { ai, tap } = violationsCountRef.current;
+      const nextIntegrity = computeIntegrityPercent(nextTab, ai, tap);
+
+      setTabViolations(nextTab);
+
+      if (nextIntegrity < 40) {
+        setViolationNotice({
+          type: 'tab_switch',
+          message: `Integrity fell to ${nextIntegrity}% (below 40% threshold) due to repeated site exits. Candidate flagged and assessment submitted.`,
+        });
+        setShowViolationModal(true);
+        setTimeout(() => {
+          submitLatestRef.current(
+            true,
+            true,
+            `Integrity dropped below 40% (${nextIntegrity}%) after ${nextTab} site exits.`
+          );
+        }, 600);
+      } else {
+        setViolationNotice({
+          type: 'tab_switch',
+          message: `Window/tab switch detected (#${nextTab}). Current Integrity: ${nextIntegrity}%. Returning to the test never adds another flag—keep Integrity at or above 40%.`,
+        });
+        setShowViolationModal(true);
+      }
+    };
+
+    const scheduleExitCheck = (delayMs: number) => {
+      if (awayPhaseRef.current !== 'focused') return;
+      awayPhaseRef.current = 'pending_exit';
+
+      if (exitGraceTimerRef.current) {
+        clearTimeout(exitGraceTimerRef.current);
+      }
+
+      exitGraceTimerRef.current = setTimeout(() => {
+        exitGraceTimerRef.current = null;
+        if (awayPhaseRef.current !== 'pending_exit') return;
+
+        // Re-check whether user actually left or lost focus
+        if (!document.hidden && document.hasFocus()) {
+          awayPhaseRef.current = 'focused';
+          return;
+        }
+
+        recordSingleExitViolation();
+      }, delayMs);
+    };
+
+    const handleReturnToTest = () => {
+      if (exitGraceTimerRef.current) {
+        clearTimeout(exitGraceTimerRef.current);
+        exitGraceTimerRef.current = null;
+      }
+
+      if (awayPhaseRef.current === 'pending_exit') {
+        // Returned within the brief flicker threshold (<250-450ms)
+        awayPhaseRef.current = 'focused';
+        return;
+      }
+
+      if (awayPhaseRef.current === 'away') {
+        // Transition through 'returning' settle phase so re-entering / clicking modal NEVER re-triggers exit
+        awayPhaseRef.current = 'returning';
+        if (returnSettleTimerRef.current) {
+          clearTimeout(returnSettleTimerRef.current);
+        }
+        returnSettleTimerRef.current = setTimeout(() => {
+          returnSettleTimerRef.current = null;
+          if (!document.hidden && document.hasFocus()) {
+            awayPhaseRef.current = 'focused';
+          } else {
+            awayPhaseRef.current = 'away';
+          }
+        }, 1200);
+      }
+    };
+
     const timer = setInterval(() => {
+      // Reconcile state every second so switches are NEVER missed and state NEVER gets stuck 'away'
+      if (awayPhaseRef.current === 'focused' && (document.hidden || !document.hasFocus())) {
+        recordSingleExitViolation();
+      } else if (awayPhaseRef.current === 'away' && !document.hidden && document.hasFocus()) {
+        handleReturnToTest();
+      }
+
       setRemainingSeconds((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
@@ -1014,82 +1863,31 @@ export default function ContestsPage() {
       e.returnValue = '';
     };
 
-    const scheduleExitCheck = () => {
-      if (isAwayRef.current) return;
-      isAwayRef.current = true;
-
-      if (exitGraceTimerRef.current) {
-        clearTimeout(exitGraceTimerRef.current);
-      }
-
-      // Grace period (1500ms): ignore accidental clicks, OS notifications, or <select> menus
-      exitGraceTimerRef.current = setTimeout(() => {
-        // Re-check if still hidden or unfocused
-        if (!document.hidden && document.hasFocus()) {
-          isAwayRef.current = false;
-          return;
-        }
-
-        const now = Date.now();
-        // Cooldown (4000ms): guarantee a single exit never increments more than once
-        if (now - lastExitRecordedAtRef.current < 4000) {
-          return;
-        }
-        lastExitRecordedAtRef.current = now;
-
-        setTabViolations((prev) => {
-          const nextTab = prev + 1;
-          const { ai, tap } = violationsCountRef.current;
-          const nextIntegrity = computeIntegrityPercent(nextTab, ai, tap);
-
-          if (nextIntegrity < 40) {
-            setViolationNotice({
-              type: 'tab_switch',
-              message: `Integrity fell to ${nextIntegrity}% (below 40% threshold) due to repeated site exits. Candidate flagged and assessment submitted.`,
-            });
-            setShowViolationModal(true);
-            setTimeout(() => {
-              submitLatestRef.current(true, true, `Integrity dropped below 40% (${nextIntegrity}%) after ${nextTab} site exits.`);
-            }, 600);
-          } else {
-            setViolationNotice({
-              type: 'tab_switch',
-              message: `Site exit detected (${nextTab}x). Current Integrity: ${nextIntegrity}%. Stay on the test page—dropping below 40% will flag and exit your test.`,
-            });
-            setShowViolationModal(true);
-          }
-          return nextTab;
-        });
-      }, 1500);
-    };
-
-    const handleReturnToTest = () => {
-      isAwayRef.current = false;
-      if (exitGraceTimerRef.current) {
-        clearTimeout(exitGraceTimerRef.current);
-        exitGraceTimerRef.current = null;
-      }
-    };
-
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        scheduleExitCheck();
+        scheduleExitCheck(250);
       } else {
         handleReturnToTest();
       }
     };
 
     const handleWindowBlur = () => {
-      // Ignore blur caused by clicking inside our own page/select controls
-      setTimeout(() => {
-        if (!document.hasFocus() || document.hidden) {
-          scheduleExitCheck();
-        }
-      }, 80);
+      // Ignore internal <select> dropdown interaction inside our own focused tab
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'SELECT' && !document.hidden) {
+        return;
+      }
+      scheduleExitCheck(450);
     };
 
     const handleWindowFocus = () => {
       handleReturnToTest();
+    };
+
+    const handlePageInteraction = () => {
+      if (awayPhaseRef.current === 'away' && !document.hidden && document.hasFocus()) {
+        handleReturnToTest();
+      }
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -1097,6 +1895,8 @@ export default function ContestsPage() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('pointerdown', handlePageInteraction, true);
+    window.addEventListener('keydown', handlePageInteraction, true);
 
     return () => {
       clearInterval(timer);
@@ -1104,12 +1904,18 @@ export default function ContestsPage() {
         clearTimeout(exitGraceTimerRef.current);
         exitGraceTimerRef.current = null;
       }
-      isAwayRef.current = false;
+      if (returnSettleTimerRef.current) {
+        clearTimeout(returnSettleTimerRef.current);
+        returnSettleTimerRef.current = null;
+      }
+      awayPhaseRef.current = 'focused';
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('pointerdown', handlePageInteraction, true);
+      window.removeEventListener('keydown', handlePageInteraction, true);
     };
   }, [activeOAContest?.id, assessmentFinished]);
 
@@ -1196,8 +2002,22 @@ export default function ContestsPage() {
     }
   };
 
-  // Helper to record proctoring incident & mark profile when stopped
+  // Helper to record proctoring incident & mark profile when stopped (ONLY real test organizer listed—no virtual accounts)
   const recordProctorIncidentAndFlagProfile = (reason: string, record: UserAssessmentRecord) => {
+    const violationsSummary = [
+      record.tapTapViolations > 0 ? `${record.tapTapViolations}x Auto-Typing Bot detections` : '',
+      record.aiViolations > 0 ? `${record.aiViolations}x External AI / Clipboard Paste detections` : '',
+      record.tabViolations > 0 ? `${record.tabViolations}x Site/Tab Exit detections` : '',
+      reason ? reason : '',
+    ].filter(Boolean);
+
+    const realOrganizer = {
+      id: activeOAContest?.createdBy || '',
+      name: activeOAContest?.createdByName || 'Assessment Organizer',
+      role: 'Assessment Organizer',
+      hasApprovedDismissal: false,
+    };
+
     const incident: ProctorIncident = {
       id: `incident-${Date.now()}`,
       contestId: activeOAContest?.id || 'contest-oa',
@@ -1205,39 +2025,13 @@ export default function ContestsPage() {
       candidateId: currentUserId,
       candidateName: currentUserName,
       timestamp: new Date().toISOString(),
-      violationsSummary: [
-        tapTapViolations > 0 ? `${tapTapViolations}x Tap Tap Auto-Typing Extension detections` : '',
-        aiViolations > 0 ? `${aiViolations}x External AI / Clipboard Paste detections` : '',
-        tabViolations > 0 ? `${tabViolations}x Window blur / Tab switch detections` : '',
-      ].filter(Boolean),
-      tabViolations,
-      aiViolations,
-      tapTapViolations,
+      violationsSummary,
+      tabViolations: record.tabViolations,
+      aiViolations: record.aiViolations,
+      tapTapViolations: record.tapTapViolations,
       wasStoppedFromTest: true,
-      requiredApprovalPercent: 60, // At least 60% of test organizers must approve dismissal
-      organizers: [
-        {
-          id: 'org-1',
-          name: activeOAContest?.createdByName || 'Prof. R. Sharma (Contest Lead)',
-          role: 'Contest Organizer & Guild Chair',
-          avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop',
-          hasApprovedDismissal: false,
-        },
-        {
-          id: 'org-2',
-          name: 'Dr. A. Varma (Faculty Proctor)',
-          role: 'Technical Proctor & Anti-Cheat Reviewer',
-          avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop',
-          hasApprovedDismissal: false,
-        },
-        {
-          id: 'org-3',
-          name: 'Campus Academic Integrity Council',
-          role: 'Supervisory Board Member',
-          avatarUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&h=100&fit=crop',
-          hasApprovedDismissal: false,
-        },
-      ],
+      requiredApprovalPercent: 100, // Only the particular organizer of this test can approve dismissal
+      organizers: [realOrganizer],
       isDismissed: false,
     };
 
@@ -1250,7 +2044,7 @@ export default function ContestsPage() {
       // Ignore
     }
 
-    // Mark user profile as flagged for AI usage
+    // Mark user profile & persist incident to Supabase for the particular test organizer to review
     try {
       const savedProfile = localStorage.getItem('mergegrid_user_profile');
       const p = savedProfile ? JSON.parse(savedProfile) : {};
@@ -1261,10 +2055,18 @@ export default function ContestsPage() {
       };
       localStorage.setItem('mergegrid_user_profile', JSON.stringify(updatedProfile));
 
-      // Attempt Supabase sync
       const supabase = createClient();
       supabase.auth.getUser().then(({ data: { user } }) => {
         if (user) {
+          supabase.from('proctor_incidents').insert({
+            user_id: user.id,
+            contest_id: incident.contestId,
+            contest_title: incident.contestTitle,
+            violations: incident.violationsSummary,
+            organizers: incident.organizers,
+            required_approval_percent: 100,
+            is_dismissed: false,
+          });
           supabase.from('profiles').update({
             is_flagged_for_ai: true,
             ai_flags_count: updatedProfile.ai_flags_count,
@@ -1370,10 +2172,14 @@ export default function ContestsPage() {
       // Ignore
     }
 
-    // Persist assessment result record so it reflects on Profile & Contest Results
+    const activeContestId = activeOAContest?.id || 'contest-oa';
+
+    // Persist assessment result record so it reflects on Profile, Single-Attempt lock & Contest Results
     const assessmentRecord: UserAssessmentRecord = {
       id: `assessment-${Date.now()}`,
-      contestId: activeOAContest?.id || 'contest-oa',
+      userId: currentUserId,
+      candidateName: currentUserName,
+      contestId: activeContestId,
       contestTitle: activeOAContest?.title || 'Online Assessment',
       date: new Date().toISOString(),
       durationMinutes: activeOAContest?.durationMinutes || 60,
@@ -1410,7 +2216,28 @@ export default function ContestsPage() {
       }),
     };
 
+    // Enforce single attempt immediately in state + localStorage attempt registry
+    setAttemptedContestMap((prev) => ({
+      ...prev,
+      [activeContestId]: {
+        score: assessmentRecord.finalScore,
+        maxScore: assessmentRecord.maxScore,
+        status: assessmentRecord.status,
+        date: assessmentRecord.date,
+      },
+    }));
+
     try {
+      const attemptsRaw = localStorage.getItem('mergegrid_contest_attempts');
+      const attemptsObj = attemptsRaw ? JSON.parse(attemptsRaw) : {};
+      attemptsObj[`${currentUserId}::${activeContestId}`] = {
+        score: assessmentRecord.finalScore,
+        maxScore: assessmentRecord.maxScore,
+        status: assessmentRecord.status,
+        date: assessmentRecord.date,
+      };
+      localStorage.setItem('mergegrid_contest_attempts', JSON.stringify(attemptsObj));
+
       const savedHistory = localStorage.getItem('mergegrid_assessment_history');
       const parsed = savedHistory ? JSON.parse(savedHistory) : [];
       localStorage.setItem('mergegrid_assessment_history', JSON.stringify([assessmentRecord, ...parsed]));
@@ -1432,7 +2259,11 @@ export default function ContestsPage() {
             tab_violations: assessmentRecord.tabViolations,
             ai_violations: assessmentRecord.aiViolations,
             status: assessmentRecord.status,
-            question_scores: assessmentRecord.questionScores,
+            question_scores: {
+              tapTapViolations: assessmentRecord.tapTapViolations,
+              integrityScore: assessmentRecord.integrityScore,
+              items: assessmentRecord.questionScores,
+            },
           });
         }
       });
@@ -1483,7 +2314,9 @@ export default function ContestsPage() {
   const maxPossibleContestScore = assessmentQuestions.length * activeQMax;
   const projectedMaxScore = Math.max(0, maxPossibleContestScore - currentPenaltyPoints);
 
-  const accessibleContests = contests.filter(canAccessContest);
+  const accessibleContests = contests
+    .filter(canAccessContest)
+    .map((c) => ({ ...c, status: getContestWindowStatus(c, nowTick) }));
   const liveContests = accessibleContests.filter((c) => c.status === 'live');
   const upcomingContests = accessibleContests.filter((c) => c.status === 'upcoming');
   const pastContests = accessibleContests.filter((c) => c.status === 'ended');
@@ -1539,6 +2372,12 @@ export default function ContestsPage() {
           <Button
             onClick={() => {
               handleSelectPreset(OA_PRESETS[1]);
+              const now = new Date();
+              setContestStartInput(toLocalDateTimeInput(now));
+              setContestEndInput(
+                toLocalDateTimeInput(new Date(now.getTime() + (OA_PRESETS[1].durationMinutes + 30) * 60 * 1000))
+              );
+              setBufferMinutes(10);
               setShowHostContestModal(true);
             }}
             className="bg-brand-600 hover:bg-brand-700 text-white font-semibold shadow-sm text-xs"
@@ -1645,6 +2484,12 @@ export default function ContestsPage() {
               <Button
                 onClick={() => {
                   handleSelectPreset(OA_PRESETS[1]);
+                  const now = new Date();
+                  setContestStartInput(toLocalDateTimeInput(now));
+                  setContestEndInput(
+                    toLocalDateTimeInput(new Date(now.getTime() + (OA_PRESETS[1].durationMinutes + 30) * 60 * 1000))
+                  );
+                  setBufferMinutes(10);
                   setShowHostContestModal(true);
                 }}
                 className="mt-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold"
@@ -1655,7 +2500,10 @@ export default function ContestsPage() {
             )}
           </div>
         ) : (
-          displayedContests.map((c) => (
+          displayedContests.map((c) => {
+            const attempt = attemptedContestMap[c.id];
+            const creatorOwned = isContestCreator(c);
+            return (
             <Card
               key={c.id}
               className="p-5 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838] hover:border-brand-500/50 transition-all shadow-sm"
@@ -1689,6 +2537,11 @@ export default function ContestsPage() {
                         </>
                       )}
                     </span>
+                    {attempt && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/40">
+                        <Check className="w-3 h-3" /> Attempted ({attempt.score}/{attempt.maxScore})
+                      </span>
+                    )}
                   </div>
 
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
@@ -1698,7 +2551,13 @@ export default function ContestsPage() {
 
                   <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400 pt-1 font-mono">
                     <span className="flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5" /> {c.durationMinutes} Mins
+                      <Clock className="w-3.5 h-3.5" /> {c.durationMinutes} Mins (1 Attempt)
+                    </span>
+                    <span>•</span>
+                    <span className="flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5 text-brand-500" />{' '}
+                      {formatWindowDateTime(c.startTime)} → {formatWindowDateTime(c.endTime || c.startTime)}
+                      {(c.bufferMinutes ?? 0) > 0 ? ` (+${c.bufferMinutes}m buffer)` : ''}
                     </span>
                     <span>•</span>
                     <span className="flex items-center gap-1">
@@ -1724,22 +2583,34 @@ export default function ContestsPage() {
                     className="text-xs dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300"
                     icon={<Award className="w-3.5 h-3.5 text-amber-500" />}
                   >
-                    Results
+                    {creatorOwned ? 'Record & Results' : 'Results'}
                   </Button>
                   {c.status === 'live' && (
-                    <Button
-                      onClick={() => handleStartOA(c)}
-                      className="bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs shadow-sm"
-                      icon={<Play className="w-3.5 h-3.5" />}
-                    >
-                      Enter Assessment
-                    </Button>
+                    attempt ? (
+                      <Button
+                        size="sm"
+                        disabled
+                        variant="outline"
+                        className="text-xs opacity-70 cursor-not-allowed dark:bg-[#202020] dark:border-[#383838]"
+                        icon={<CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />}
+                      >
+                        Already Attempted
+                      </Button>
+                    ) : (
+                      <Button
+                        onClick={() => handleStartOA(c)}
+                        className="bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs shadow-sm"
+                        icon={<Play className="w-3.5 h-3.5" />}
+                      >
+                        Enter Assessment
+                      </Button>
+                    )
                   )}
-                  {c.createdBy === currentUserId && (
+                  {creatorOwned && (
                     <button
-                      onClick={() => handleDeleteContest(c.id, c.title)}
+                      onClick={() => handleDeleteContest(c)}
                       className="p-2 text-neutral-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/20 cursor-pointer"
-                      title="Delete assessment"
+                      title="Delete assessment (Creator only)"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -1747,7 +2618,8 @@ export default function ContestsPage() {
                 </div>
               </div>
             </Card>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -1911,6 +2783,59 @@ export default function ContestsPage() {
                     onChange={(e) => setPenaltyPerViolation(Math.max(0, Number(e.target.value)))}
                     required
                   />
+                </div>
+              </div>
+
+              {/* Scheduled Test Window (Start Date/Time, End Date/Time & Late Entry Buffer) */}
+              <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#202020] border border-neutral-200 dark:border-[#383838] space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="text-xs font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-brand-500" />
+                    Test Schedule Window &amp; Buffer (Single Attempt Per Attendee)
+                  </span>
+                  <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
+                    Hard cutoff: End + Buffer
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 block mb-1">
+                      Start Date &amp; Time
+                    </label>
+                    <Input
+                      type="datetime-local"
+                      value={contestStartInput}
+                      onChange={(e) => setContestStartInput(e.target.value)}
+                      required
+                      className="text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 block mb-1">
+                      End Date &amp; Time
+                    </label>
+                    <Input
+                      type="datetime-local"
+                      value={contestEndInput}
+                      onChange={(e) => setContestEndInput(e.target.value)}
+                      required
+                      className="text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 block mb-1">
+                      Buffer Window (Mins)
+                    </label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={180}
+                      value={bufferMinutes}
+                      onChange={(e) => setBufferMinutes(Math.max(0, Number(e.target.value)))}
+                      required
+                      className="text-xs"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2772,17 +3697,19 @@ export default function ContestsPage() {
                   <h3 className="font-bold text-white text-lg">
                     {violationNotice?.type === 'ai_paste'
                       ? 'AI / External Paste Intercepted!'
-                      : 'Tab Switch / Window Inactive Detected!'}
+                      : violationNotice?.type === 'tap_tap'
+                      ? 'Auto-Typer / Tap-Tap Blocked!'
+                      : 'Tab Switch / Window Exit Detected!'}
                   </h3>
                   <div className="mt-2 text-xs text-rose-400 font-bold uppercase tracking-wider font-mono">
-                    Penalty: -10 Points Recorded (Total Flags: {totalViolationsCount})
+                    Integrity: {liveIntegrityPercent}% • Total Flags: {totalViolationsCount} (-{activeQPenalty} pts/flag)
                   </div>
                   <p className="text-xs text-neutral-300 mt-2 leading-relaxed">
                     {violationNotice?.message ||
                       'In accordance with proctored assessment integrity standards, switching tabs or using unauthorized external sources is strictly penalized.'}
                   </p>
                   <p className="text-[11px] text-neutral-400 mt-2 bg-[#0d1117] p-2.5 rounded-lg border border-neutral-800">
-                    ⚠️ Cumulative deductions: <strong>-{currentPenaltyPoints} points</strong>. Continuing violations will automatically submit your assessment.
+                    ⚠️ Live Integrity: <strong>{liveIntegrityPercent}%</strong> (Deductions: -{currentPenaltyPoints} pts). You are only flagged &amp; exited if Integrity drops strictly below <strong>40%</strong>.
                   </p>
                 </div>
                 <Button
@@ -2818,7 +3745,7 @@ export default function ContestsPage() {
                       <ShieldAlert className="w-4 h-4 text-rose-400" /> Assessment Terminated: Candidate Stopped for AI Usage
                     </div>
                     <p className="text-[11px] text-neutral-300 leading-relaxed">
-                      Anti-cheat proctoring detected automated AI code injection (Tap Tap extension / clipboard bypass). In accordance with strict integrity rules, the candidate was stopped from continuing the test. Your profile has been flagged and can only be dismissed by vote of the contest organizers.
+                      Integrity dropped below the 40% threshold and the assessment was automatically submitted. This profile flag can only be reviewed and approved by <strong>{activeOAContest?.createdByName || 'the particular test organizer'}</strong> on the Contests Results panel.
                     </p>
                   </div>
                 )}
@@ -2942,41 +3869,86 @@ export default function ContestsPage() {
         </div>
       )}
 
-      {/* CONTEST RESULTS & INTEGRITY LEADERBOARD MODAL */}
-      {resultsContest && (
+      {/* CONTEST RESULTS, CREATOR SCOREBOOK & EXPORT MODAL */}
+      {resultsContest && (() => {
+        const isCreatorOfResults = isContestCreator(resultsContest);
+        return (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#282828] rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-neutral-200 dark:border-[#383838] max-h-[88vh] overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between border-b border-neutral-100 dark:border-[#383838] pb-3">
+          <div className="bg-white dark:bg-[#282828] rounded-2xl max-w-4xl w-full p-5 sm:p-6 shadow-2xl border border-neutral-200 dark:border-[#383838] max-h-[88vh] overflow-y-auto space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-100 dark:border-[#383838] pb-3">
               <div>
                 <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base flex items-center gap-2">
                   <Award className="w-4 h-4 text-amber-500" />
-                  Results &amp; Integrity Standings
+                  Results, Integrity &amp; Scorebook
                 </h3>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
                   {resultsContest.title} — Allotted marks combine test cases passed and candidate integrity.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setResultsContest(null)}
-                className="text-neutral-400 hover:text-neutral-700 dark:hover:text-white p-1 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleViewResults(resultsContest)}
+                  className="text-xs dark:bg-[#202020] dark:border-[#383838]"
+                  icon={<RefreshCw className="w-3.5 h-3.5 text-brand-500" />}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleExportResults('csv')}
+                  disabled={contestResultsList.length === 0}
+                  className="text-xs dark:bg-[#202020] dark:border-[#383838]"
+                  icon={<Download className="w-3.5 h-3.5 text-emerald-500" />}
+                >
+                  Export CSV
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleExportResults('json')}
+                  disabled={contestResultsList.length === 0}
+                  className="text-xs dark:bg-[#202020] dark:border-[#383838]"
+                  icon={<Download className="w-3.5 h-3.5 text-brand-500" />}
+                >
+                  JSON
+                </Button>
+                {isCreatorOfResults && (
+                  <Button
+                    size="sm"
+                    loading={isSavingScores}
+                    onClick={handleSaveRecordedScores}
+                    disabled={contestResultsList.length === 0}
+                    className="bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold"
+                    icon={<Save className="w-3.5 h-3.5" />}
+                  >
+                    Record All Scores
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setResultsContest(null)}
+                  className="text-neutral-400 hover:text-neutral-700 dark:hover:text-white p-1 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {isLoadingResults ? (
               <div className="py-10 text-center text-xs text-neutral-500">
-                Loading synced submissions...
+                Loading synced attendee submissions...
               </div>
             ) : contestResultsList.length === 0 ? (
               <div className="py-10 text-center space-y-2 border border-dashed border-neutral-200 dark:border-[#383838] rounded-xl">
                 <Trophy className="w-8 h-8 text-neutral-400 mx-auto" />
                 <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
-                  No submissions recorded yet
+                  No attendee submissions recorded yet
                 </p>
                 <p className="text-xs text-neutral-500">
-                  Once participants complete the assessment, their test-case marks and integrity scores appear here.
+                  Once attendees enter or submit the assessment, their marks, integrity %, and exportable records appear here.
                 </p>
               </div>
             ) : (
@@ -2985,10 +3957,14 @@ export default function ContestsPage() {
                   <thead className="bg-neutral-50 dark:bg-[#202020] text-neutral-500 dark:text-neutral-400 border-b border-neutral-200 dark:border-[#383838]">
                     <tr>
                       <th className="py-2.5 px-3">#</th>
-                      <th className="py-2.5 px-3">Candidate</th>
-                      <th className="py-2.5 px-3">Cases Passed</th>
+                      <th className="py-2.5 px-3">Attendee</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Cases</th>
                       <th className="py-2.5 px-3">Integrity</th>
-                      <th className="py-2.5 px-3 text-right">Allotted Marks</th>
+                      <th className="py-2.5 px-3 text-right">Auto Marks</th>
+                      {isCreatorOfResults && <th className="py-2.5 px-3">Recorded Score</th>}
+                      {isCreatorOfResults && <th className="py-2.5 px-3">Remarks</th>}
+                      {isCreatorOfResults && <th className="py-2.5 px-3 text-right">Organizer Review</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-100 dark:divide-[#383838]">
@@ -3000,6 +3976,23 @@ export default function ContestsPage() {
                         <td className="py-2.5 px-3 font-semibold text-neutral-900 dark:text-white">
                           {row.candidateName}
                         </td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              !row.hasSubmitted
+                                ? 'bg-neutral-200 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400'
+                                : row.status === 'flag_cleared'
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : row.status === 'terminated_for_ai'
+                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                : row.status === 'flagged'
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            {row.hasSubmitted ? row.status.replace(/_/g, ' ') : 'Not Attempted'}
+                          </span>
+                        </td>
                         <td className="py-2.5 px-3 font-mono text-emerald-600 dark:text-emerald-400">
                           {row.passedCases} / {row.totalCases}
                         </td>
@@ -3008,17 +4001,69 @@ export default function ContestsPage() {
                             className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                               row.integrityPercent === 100
                                 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                : row.integrityPercent >= 80
+                                : row.integrityPercent >= 40
                                 ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                                 : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                             }`}
                           >
-                            {row.integrityPercent}% ({row.tabViolations + row.aiViolations} flags)
+                            {row.integrityPercent}% ({row.tabViolations + row.aiViolations + row.tapTapViolations} flags)
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-neutral-900 dark:text-white">
                           {row.score} / {row.maxScore}
                         </td>
+                        {isCreatorOfResults && (
+                          <td className="py-2 px-3">
+                            <input
+                              type="number"
+                              min={0}
+                              max={row.maxScore}
+                              value={row.recordedScore}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setContestResultsList((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, recordedScore: val } : item))
+                                );
+                              }}
+                              className="w-20 h-8 px-2 rounded-lg border border-neutral-300 dark:border-[#383838] bg-white dark:bg-[#1e1e1e] text-xs font-mono text-neutral-900 dark:text-white"
+                            />
+                          </td>
+                        )}
+                        {isCreatorOfResults && (
+                          <td className="py-2 px-3">
+                            <input
+                              type="text"
+                              placeholder="Optional note..."
+                              value={row.remarks}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setContestResultsList((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, remarks: val } : item))
+                                );
+                              }}
+                              className="w-36 h-8 px-2 rounded-lg border border-neutral-300 dark:border-[#383838] bg-white dark:bg-[#1e1e1e] text-xs text-neutral-900 dark:text-white"
+                            />
+                          </td>
+                        )}
+                        {isCreatorOfResults && (
+                          <td className="py-2 px-3 text-right">
+                            {row.hasActiveFlag ? (
+                              <Button
+                                size="sm"
+                                onClick={() => handleApproveAttendeeFlag(row)}
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold px-2.5 py-1 h-7"
+                              >
+                                Approve &amp; Clear Flag
+                              </Button>
+                            ) : row.status === 'flag_cleared' ? (
+                              <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                Cleared
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-neutral-400">—</span>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -3027,7 +4072,8 @@ export default function ContestsPage() {
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* LEADER RESTRICTION MODAL */}
       {showLeaderRestrictedModal && restrictedGroupInfo && (

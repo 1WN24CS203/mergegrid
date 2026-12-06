@@ -54,6 +54,8 @@ export interface ProctorIncident {
 
 export interface UserAssessmentRecord {
   id: string;
+  userId?: string;
+  candidateName?: string;
   contestId: string;
   contestTitle: string;
   date: string;
