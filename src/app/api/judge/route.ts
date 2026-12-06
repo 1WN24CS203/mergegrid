@@ -1,17 +1,10 @@
 import { NextResponse } from 'next/server';
 import { runServerJudge } from '@/lib/server-judge';
-import { SupportedLanguage } from '@/lib/judge-specs';
+import { JUDGE_LANGUAGE_OPTIONS, SupportedLanguage } from '@/lib/judge-specs';
 
-const VALID_LANGS = new Set<SupportedLanguage>([
-  'c',
-  'cpp',
-  'java',
-  'python',
-  'typescript',
-  'javascript',
-  'go',
-  'rust',
-]);
+const VALID_LANGS = new Set<SupportedLanguage>(
+  JUDGE_LANGUAGE_OPTIONS.map((opt) => opt.id)
+);
 
 export async function POST(request: Request) {
   try {

@@ -78,8 +78,15 @@ export async function GET(
       python3: 'python',
       typescript: 'typescript',
       javascript: 'javascript',
+      csharp: 'csharp',
       golang: 'go',
       rust: 'rust',
+      kotlin: 'kotlin',
+      swift: 'swift',
+      ruby: 'ruby',
+      php: 'php',
+      scala: 'scala',
+      dart: 'dart',
     };
 
     if (Array.isArray(q.codeSnippets)) {

@@ -28,10 +28,10 @@ const PAIR_MAP: Record<string, string> = {
 const CLOSERS = new Set(['}', ')', ']']);
 
 export function getIndentUnit(language?: string): string {
-  if (language === 'javascript' || language === 'typescript') {
+  if (language === 'javascript' || language === 'typescript' || language === 'ruby' || language === 'dart') {
     return '  '; // 2 spaces
   }
-  return '    '; // 4 spaces for python, java, cpp, c, go, rust
+  return '    '; // 4 spaces for python, java, cpp, c, csharp, kotlin, swift, scala, php, go, rust
 }
 
 /**

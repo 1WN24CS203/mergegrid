@@ -52,8 +52,15 @@ export async function POST(request: Request) {
       python: 'python3',
       typescript: 'typescript',
       javascript: 'javascript',
+      csharp: 'csharp',
       go: 'golang',
       rust: 'rust',
+      kotlin: 'kotlin',
+      swift: 'swift',
+      ruby: 'ruby',
+      php: 'php',
+      scala: 'scala',
+      dart: 'dart',
     };
     const leetLang = leetCodeLangMap[lang] || 'typescript';
 

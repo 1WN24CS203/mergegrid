@@ -55,6 +55,7 @@ import { createClient } from '@/lib/supabase/client';
 import { curatedProblemsCatalog, Problem as CatalogProblem } from '@/lib/problems-data';
 import {
   getProblemStarterCode,
+  JUDGE_LANGUAGE_OPTIONS,
   JudgeResponse,
   SupportedLanguage,
 } from '@/lib/judge-specs';
@@ -821,17 +822,10 @@ export default function ProblemsPage() {
 
     setIsCommitting(true);
 
-    const extMap: Record<SupportedLanguage, string> = {
-      c: 'c',
-      cpp: 'cpp',
-      java: 'java',
-      python: 'py',
-      typescript: 'ts',
-      javascript: 'js',
-      go: 'go',
-      rust: 'rs',
-    };
-    const ext = extMap[selectedLang];
+    const extMap = Object.fromEntries(
+      JUDGE_LANGUAGE_OPTIONS.map((opt) => [opt.id, opt.fileExt])
+    ) as Record<SupportedLanguage, string>;
+    const ext = extMap[selectedLang] || 'txt';
     const filePath = `solutions/${activeProblem.slug}.${ext}`;
     const cleanRepo = githubRepo.includes('/') ? githubRepo.split('/')[1] : githubRepo;
     const repoFullName = `${githubUser}/${cleanRepo}`;
@@ -1824,14 +1818,11 @@ export default function ProblemsPage() {
                       onChange={(e) => setSelectedLang(e.target.value as SupportedLanguage)}
                       className="bg-white dark:bg-[#21262d] text-neutral-800 dark:text-white border border-neutral-300 dark:border-neutral-700 rounded-md px-2.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer"
                     >
-                      <option value="typescript">TypeScript 5.9</option>
-                      <option value="javascript">JavaScript (Node.js)</option>
-                      <option value="java">Java 21+ (OpenJDK)</option>
-                      <option value="python">Python 3</option>
-                      <option value="cpp">C++ 17 (GCC)</option>
-                      <option value="c">C (GCC)</option>
-                      <option value="go">Go 1.23</option>
-                      <option value="rust">Rust</option>
+                      {JUDGE_LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
 

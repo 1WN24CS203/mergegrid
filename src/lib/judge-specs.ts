@@ -5,8 +5,40 @@ export type SupportedLanguage =
   | 'python'
   | 'typescript'
   | 'javascript'
+  | 'csharp'
   | 'go'
-  | 'rust';
+  | 'rust'
+  | 'kotlin'
+  | 'swift'
+  | 'ruby'
+  | 'php'
+  | 'scala'
+  | 'dart';
+
+export interface JudgeLanguageOption {
+  id: SupportedLanguage;
+  label: string;
+  fileExt: string;
+  leetcodeSlug: string;
+}
+
+export const JUDGE_LANGUAGE_OPTIONS: JudgeLanguageOption[] = [
+  { id: 'typescript', label: 'TypeScript 5.9', fileExt: 'ts', leetcodeSlug: 'typescript' },
+  { id: 'javascript', label: 'JavaScript (Node.js)', fileExt: 'js', leetcodeSlug: 'javascript' },
+  { id: 'python', label: 'Python 3 (Judge0)', fileExt: 'py', leetcodeSlug: 'python3' },
+  { id: 'java', label: 'Java 17/25 (Judge0)', fileExt: 'java', leetcodeSlug: 'java' },
+  { id: 'cpp', label: 'C++ 17 (GCC / Judge0)', fileExt: 'cpp', leetcodeSlug: 'cpp' },
+  { id: 'c', label: 'C (GCC / Judge0)', fileExt: 'c', leetcodeSlug: 'c' },
+  { id: 'csharp', label: 'C# (Judge0)', fileExt: 'cs', leetcodeSlug: 'csharp' },
+  { id: 'go', label: 'Go (Judge0)', fileExt: 'go', leetcodeSlug: 'golang' },
+  { id: 'rust', label: 'Rust (Judge0)', fileExt: 'rs', leetcodeSlug: 'rust' },
+  { id: 'kotlin', label: 'Kotlin (Judge0)', fileExt: 'kt', leetcodeSlug: 'kotlin' },
+  { id: 'swift', label: 'Swift (Judge0)', fileExt: 'swift', leetcodeSlug: 'swift' },
+  { id: 'ruby', label: 'Ruby (Judge0)', fileExt: 'rb', leetcodeSlug: 'ruby' },
+  { id: 'php', label: 'PHP 8 (Judge0)', fileExt: 'php', leetcodeSlug: 'php' },
+  { id: 'scala', label: 'Scala (Judge0)', fileExt: 'scala', leetcodeSlug: 'scala' },
+  { id: 'dart', label: 'Dart (Judge0)', fileExt: 'dart', leetcodeSlug: 'dart' },
+];
 
 export interface JudgeDiagnostic {
   type:
@@ -1179,6 +1211,96 @@ function rustType(t: ParamType | ReturnType, isParam: boolean): string {
   }
 }
 
+function csharpType(t: ParamType | ReturnType): string {
+  switch (t) {
+    case 'int': return 'int';
+    case 'double': return 'double';
+    case 'boolean': return 'bool';
+    case 'string': return 'string';
+    case 'int[]': return 'int[]';
+    case 'int[][]': return 'int[][]';
+    case 'string[]': return 'string[]';
+    case 'string[][]': return 'IList<IList<string>>';
+    case 'char[][]': return 'char[][]';
+    case 'ListNode': return 'ListNode';
+    case 'ListNode[]': return 'ListNode[]';
+    case 'TreeNode': return 'TreeNode';
+    default: return 'int';
+  }
+}
+
+function kotlinType(t: ParamType | ReturnType): string {
+  switch (t) {
+    case 'int': return 'Int';
+    case 'double': return 'Double';
+    case 'boolean': return 'Boolean';
+    case 'string': return 'String';
+    case 'int[]': return 'IntArray';
+    case 'int[][]': return 'Array<IntArray>';
+    case 'string[]': return 'Array<String>';
+    case 'string[][]': return 'List<List<String>>';
+    case 'char[][]': return 'Array<CharArray>';
+    case 'ListNode': return 'ListNode?';
+    case 'ListNode[]': return 'Array<ListNode?>';
+    case 'TreeNode': return 'TreeNode?';
+    default: return 'Int';
+  }
+}
+
+function swiftType(t: ParamType | ReturnType): string {
+  switch (t) {
+    case 'int': return 'Int';
+    case 'double': return 'Double';
+    case 'boolean': return 'Bool';
+    case 'string': return 'String';
+    case 'int[]': return '[Int]';
+    case 'int[][]': return '[[Int]]';
+    case 'string[]': return '[String]';
+    case 'string[][]': return '[[String]]';
+    case 'char[][]': return '[[Character]]';
+    case 'ListNode': return 'ListNode?';
+    case 'ListNode[]': return '[ListNode?]';
+    case 'TreeNode': return 'TreeNode?';
+    default: return 'Int';
+  }
+}
+
+function scalaType(t: ParamType | ReturnType): string {
+  switch (t) {
+    case 'int': return 'Int';
+    case 'double': return 'Double';
+    case 'boolean': return 'Boolean';
+    case 'string': return 'String';
+    case 'int[]': return 'Array[Int]';
+    case 'int[][]': return 'Array[Array[Int]]';
+    case 'string[]': return 'Array[String]';
+    case 'string[][]': return 'List[List[String]]';
+    case 'char[][]': return 'Array[Array[Char]]';
+    case 'ListNode': return 'ListNode';
+    case 'ListNode[]': return 'Array[ListNode]';
+    case 'TreeNode': return 'TreeNode';
+    default: return 'Int';
+  }
+}
+
+function dartType(t: ParamType | ReturnType): string {
+  switch (t) {
+    case 'int': return 'int';
+    case 'double': return 'double';
+    case 'boolean': return 'bool';
+    case 'string': return 'String';
+    case 'int[]': return 'List<int>';
+    case 'int[][]': return 'List<List<int>>';
+    case 'string[]': return 'List<String>';
+    case 'string[][]': return 'List<List<String>>';
+    case 'char[][]': return 'List<List<String>>';
+    case 'ListNode': return 'ListNode?';
+    case 'ListNode[]': return 'List<ListNode?>';
+    case 'TreeNode': return 'TreeNode?';
+    default: return 'int';
+  }
+}
+
 function defaultReturnLiteral(ret: ReturnType, lang: SupportedLanguage): string {
   if (lang === 'python') {
     if (ret === 'boolean') return 'False';
@@ -1186,6 +1308,22 @@ function defaultReturnLiteral(ret: ReturnType, lang: SupportedLanguage): string 
     if (ret === 'double') return '0.0';
     if (ret === 'string') return '""';
     if (ret === 'ListNode' || ret === 'TreeNode') return 'None';
+    return '[]';
+  }
+  if (lang === 'ruby') {
+    if (ret === 'boolean') return 'false';
+    if (ret === 'int') return '0';
+    if (ret === 'double') return '0.0';
+    if (ret === 'string') return '""';
+    if (ret === 'ListNode' || ret === 'TreeNode') return 'nil';
+    return '[]';
+  }
+  if (lang === 'php') {
+    if (ret === 'boolean') return 'false';
+    if (ret === 'int') return '0';
+    if (ret === 'double') return '0.0';
+    if (ret === 'string') return '""';
+    if (ret === 'ListNode' || ret === 'TreeNode') return 'null';
     return '[]';
   }
   if (lang === 'java') {
@@ -1196,6 +1334,44 @@ function defaultReturnLiteral(ret: ReturnType, lang: SupportedLanguage): string 
     if (ret === 'int[]') return 'new int[0]';
     if (ret === 'int[][]') return 'new int[0][0]';
     if (ret === 'string[][]') return 'new ArrayList<>()';
+    return 'null';
+  }
+  if (lang === 'csharp') {
+    if (ret === 'boolean') return 'false';
+    if (ret === 'int') return '0';
+    if (ret === 'double') return '0.0';
+    if (ret === 'string') return '""';
+    if (ret === 'int[]') return 'new int[0]';
+    if (ret === 'int[][]') return 'new int[0][]';
+    if (ret === 'string[][]') return 'new List<IList<string>>()';
+    return 'null';
+  }
+  if (lang === 'kotlin') {
+    if (ret === 'boolean') return 'false';
+    if (ret === 'int') return '0';
+    if (ret === 'double') return '0.0';
+    if (ret === 'string') return '""';
+    if (ret === 'int[]') return 'intArrayOf()';
+    if (ret === 'int[][]') return 'emptyArray()';
+    if (ret === 'string[][]') return 'emptyList()';
+    return 'null';
+  }
+  if (lang === 'swift' || lang === 'dart') {
+    if (ret === 'boolean') return 'false';
+    if (ret === 'int') return '0';
+    if (ret === 'double') return '0.0';
+    if (ret === 'string') return '""';
+    if (ret === 'ListNode' || ret === 'TreeNode') return 'nil'.replace('nil', lang === 'dart' ? 'null' : 'nil');
+    return '[]';
+  }
+  if (lang === 'scala') {
+    if (ret === 'boolean') return 'false';
+    if (ret === 'int') return '0';
+    if (ret === 'double') return '0.0';
+    if (ret === 'string') return '""';
+    if (ret === 'int[]') return 'Array.emptyIntArray';
+    if (ret === 'int[][]') return 'Array.empty';
+    if (ret === 'string[][]') return 'Nil';
     return 'null';
   }
   if (lang === 'cpp') {
@@ -1257,6 +1433,20 @@ export function getProblemStarterCode(
         return `class LRUCache {\n    public LRUCache(int capacity) {\n    }\n\n    public int get(int key) {\n        return -1;\n    }\n\n    public void put(int key, int value) {\n    }\n}`;
       case 'cpp':
         return `class LRUCache {\npublic:\n    LRUCache(int capacity) {\n    }\n\n    int get(int key) {\n        return -1;\n    }\n\n    void put(int key, int value) {\n    }\n};`;
+      case 'csharp':
+        return `public class LRUCache {\n    public LRUCache(int capacity) {\n    }\n\n    public int Get(int key) {\n        return -1;\n    }\n\n    public void Put(int key, int value) {\n    }\n}`;
+      case 'kotlin':
+        return `class LRUCache(capacity: Int) {\n    fun get(key: Int): Int {\n        return -1\n    }\n\n    fun put(key: Int, value: Int) {\n    }\n}`;
+      case 'swift':
+        return `class LRUCache {\n    init(_ capacity: Int) {\n    }\n\n    func get(_ key: Int) -> Int {\n        return -1\n    }\n\n    func put(_ key: Int, _ value: Int) {\n    }\n}`;
+      case 'ruby':
+        return `class LRUCache\n  def initialize(capacity)\n  end\n\n  def get(key)\n    -1\n  end\n\n  def put(key, value)\n  end\nend`;
+      case 'php':
+        return `class LRUCache {\n    function __construct($capacity) {\n    }\n\n    function get($key) {\n        return -1;\n    }\n\n    function put($key, $value) {\n    }\n}`;
+      case 'scala':
+        return `class LRUCache(_capacity: Int) {\n    def get(key: Int): Int = {\n        -1\n    }\n\n    def put(key: Int, value: Int): Unit = {\n    }\n}`;
+      case 'dart':
+        return `class LRUCache {\n  LRUCache(int capacity) {\n  }\n\n  int get(int key) {\n    return -1;\n  }\n\n  void put(int key, int value) {\n  }\n}`;
       case 'javascript':
         return `class LRUCache {\n  /**\n   * @param {number} capacity\n   */\n  constructor(capacity) {\n  }\n\n  /**\n   * @param {number} key\n   * @return {number}\n   */\n  get(key) {\n    return -1;\n  }\n\n  /**\n   * @param {number} key\n   * @param {number} value\n   * @return {void}\n   */\n  put(key, value) {\n  }\n}`;
       case 'typescript':
@@ -1327,6 +1517,34 @@ export function getProblemStarterCode(
         const extra = returnType === 'int[]' ? '    *returnSize = 0;\n' : '';
         return `${cRet} ${fnName}(${cParams}${retSizeArg}) {\n    // Write your solution here\n${extra}    return ${defRet};\n}`;
       }
+      case 'csharp': {
+        const sig = params.map((p) => `${csharpType(p.type)} ${p.name}`).join(', ');
+        return `public class Solution {\n    public ${csharpType(returnType)} ${fnName}(${sig}) {\n        // Write your solution here\n        return ${defRet};\n    }\n}`;
+      }
+      case 'kotlin': {
+        const sig = params.map((p) => `${p.name}: ${kotlinType(p.type)}`).join(', ');
+        return `class Solution {\n    fun ${fnName}(${sig}): ${kotlinType(returnType)} {\n        // Write your solution here\n        return ${defRet}\n    }\n}`;
+      }
+      case 'swift': {
+        const sig = params.map((p) => `_ ${p.name}: ${swiftType(p.type)}`).join(', ');
+        return `class Solution {\n    func ${fnName}(${sig}) -> ${swiftType(returnType)} {\n        // Write your solution here\n        return ${defRet}\n    }\n}`;
+      }
+      case 'ruby': {
+        const sig = params.map((p) => p.name).join(', ');
+        return `def ${fnName}(${sig})\n  # Write your solution here\n  ${defRet}\nend`;
+      }
+      case 'php': {
+        const sig = params.map((p) => `$${p.name}`).join(', ');
+        return `class Solution {\n    function ${fnName}(${sig}) {\n        // Write your solution here\n        return ${defRet};\n    }\n}`;
+      }
+      case 'scala': {
+        const sig = params.map((p) => `${p.name}: ${scalaType(p.type)}`).join(', ');
+        return `object Solution {\n    def ${fnName}(${sig}): ${scalaType(returnType)} = {\n        // Write your solution here\n        ${defRet}\n    }\n}`;
+      }
+      case 'dart': {
+        const sig = params.map((p) => `${dartType(p.type)} ${p.name}`).join(', ');
+        return `class Solution {\n  ${dartType(returnType)} ${fnName}(${sig}) {\n    // Write your solution here\n    return ${defRet};\n  }\n}`;
+      }
     }
   }
 
@@ -1359,6 +1577,20 @@ export function getProblemStarterCode(
       return `class Solution {\n    public int ${fnName}(int[] nums) {\n        // Write your solution here\n        return 0;\n    }\n}`;
     case 'python':
       return `class Solution:\n    def ${fnName}(self, nums: List[int]) -> int:\n        # Write your solution here\n        return 0`;
+    case 'csharp':
+      return `public class Solution {\n    public int ${fnName}(int[] nums) {\n        // Write your solution here\n        return 0;\n    }\n}`;
+    case 'kotlin':
+      return `class Solution {\n    fun ${fnName}(nums: IntArray): Int {\n        // Write your solution here\n        return 0\n    }\n}`;
+    case 'swift':
+      return `class Solution {\n    func ${fnName}(_ nums: [Int]) -> Int {\n        // Write your solution here\n        return 0\n    }\n}`;
+    case 'ruby':
+      return `def ${fnName}(nums)\n  # Write your solution here\n  0\nend`;
+    case 'php':
+      return `class Solution {\n    function ${fnName}($nums) {\n        // Write your solution here\n        return 0;\n    }\n}`;
+    case 'scala':
+      return `object Solution {\n    def ${fnName}(nums: Array[Int]): Int = {\n        // Write your solution here\n        0\n    }\n}`;
+    case 'dart':
+      return `class Solution {\n  int ${fnName}(List<int> nums) {\n    // Write your solution here\n    return 0;\n  }\n}`;
     case 'typescript':
     default:
       return `function ${fnName}(input: any): any {\n  // Write your solution here\n  return null;\n}`;

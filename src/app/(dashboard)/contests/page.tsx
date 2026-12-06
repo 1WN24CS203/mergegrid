@@ -60,7 +60,12 @@ import {
   ProblemEvaluationResult,
   TestCaseResult,
 } from '@/lib/assessment-engine';
-import { getProblemStarterCode, JudgeResponse, SupportedLanguage } from '@/lib/judge-specs';
+import {
+  getProblemStarterCode,
+  JUDGE_LANGUAGE_OPTIONS,
+  JudgeResponse,
+  SupportedLanguage,
+} from '@/lib/judge-specs';
 import { UserAssessmentRecord, ProctorIncident } from '@/lib/types';
 import {
   ContestMetaPayload,
@@ -3489,14 +3494,11 @@ export default function ContestsPage() {
                       }}
                       className="bg-[#21262d] text-white border border-neutral-700 rounded px-2 py-1 text-xs"
                     >
-                      <option value="typescript">TypeScript 5.9</option>
-                      <option value="javascript">JavaScript (Node.js)</option>
-                      <option value="java">Java 25 (OpenJDK)</option>
-                      <option value="python">Python 3</option>
-                      <option value="cpp">C++ 17 (g++)</option>
-                      <option value="c">C (gcc)</option>
-                      <option value="go">Go</option>
-                      <option value="rust">Rust</option>
+                      {JUDGE_LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
