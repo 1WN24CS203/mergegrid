@@ -37,6 +37,7 @@ type Judge0LangCache = {
 };
 
 let judge0LangCache: Judge0LangCache | null = null;
+let judge0AuthBlockedUntil = 0;
 
 function encodeBase64(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64');
@@ -133,6 +134,11 @@ export async function runOnJudge0(params: {
   const { lang, sourceCode, timeoutMs = 7000 } = params;
   const { baseUrl, headers } = getJudge0EndpointConfig();
 
+  // Skip keyless ce.judge0.com for 5 minutes if it recently returned 401/403 (0ms fast-path to parallel sandboxes)
+  if (!process.env.JUDGE0_API_KEY && baseUrl === 'https://ce.judge0.com' && Date.now() < judge0AuthBlockedUntil) {
+    return null;
+  }
+
   // Start immediately with verified default IDs (no preflight /languages latency!).
   // Only refresh /languages dynamically if the first ID is rejected with invalid language_id.
   let candidateIds = judge0LangCache?.idsByLang[lang] || JUDGE0_DEFAULT_IDS[lang];
@@ -159,6 +165,14 @@ export async function runOnJudge0(params: {
           idx = -1;
           continue;
         }
+      }
+
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        if (!process.env.JUDGE0_API_KEY && baseUrl === 'https://ce.judge0.com' && res.status !== 429) {
+          judge0AuthBlockedUntil = Date.now() + 1000 * 60 * 5;
+        }
+        // Endpoint requires auth/key or is rate-limited — fall back immediately without wasting retries
+        return null;
       }
 
       if (!res.ok) {

@@ -1560,7 +1560,7 @@ async function resolveJavaBinaries(): Promise<{ javac: string; java: string } | 
   return cachedJavaBins;
 }
 
-function buildSingleFileJavaForRemote(
+export function buildSingleFileJavaForRemote(
   userCode: string,
   spec: ProblemJudgeSpec,
   testCases: JudgeTestCase[],
@@ -1568,27 +1568,24 @@ function buildSingleFileJavaForRemote(
 ): { code: string; userLineOffset: number } {
   const mainDriver = buildJavaDriver(spec, testCases, marker);
 
-  // Hoist any user import statements to the top and strip `public ` on top-level Solution/LRUCache classes
-  const userLines = userCode.split('\n');
+  // Hoist ALL user import statements anywhere in userCode (even if stuck to `}` or multiple per line)
+  // and strip any `package ...;` declarations + `public class Solution/LRUCache`
   const extraImports: string[] = [];
-  const bodyLines: string[] = [];
-  for (const line of userLines) {
-    const trimmed = line.trim();
-    if (/^import\s+[^;]+;\s*$/.test(trimmed)) {
-      extraImports.push(trimmed);
-    } else {
-      bodyLines.push(line);
-    }
-  }
+  const sanitizedUserBody = userCode
+    .replace(/\r\n/g, '\n')
+    .replace(/\bpackage\s+[A-Za-z0-9_.]+\s*;/g, '')
+    .replace(/\bimport\s+(?:static\s+)?[A-Za-z0-9_.*$]+\s*;/g, (imp) => {
+      extraImports.push(imp.trim());
+      return '';
+    })
+    .replace(/\bpublic\s+class\s+(Solution|LRUCache)\b/g, 'class $1')
+    .trimStart();
 
-  const sanitizedUserBody = bodyLines
-    .join('\n')
-    .replace(/\bpublic\s+class\s+(Solution|LRUCache)\b/g, 'class $1');
-
-  // Make Main non-public so Wandbox single-file `prog.java` compiles without filename mismatch
+  // Make Main non-public so single-file runners (Godbolt `<source>` / Wandbox `prog.java`) compile cleanly
   const driverWithoutImports = mainDriver
     .replace(/^import\s+[^;]+;\s*\r?\n/gm, '')
-    .replace(/\bpublic\s+class\s+Main\b/, 'class Main');
+    .replace(/\bpublic\s+class\s+Main\b/, 'class Main')
+    .trimEnd();
 
   const headerImports = Array.from(
     new Set(['import java.util.*;', 'import java.io.*;', ...extraImports])
@@ -1802,20 +1799,22 @@ async function runViaRemoteSandbox(
   }
 }
 
-function parseCompilerErrorLocation(stderr: string, lineOffset: number = 0): {
+export function parseCompilerErrorLocation(stderr: string, lineOffset: number = 0): {
   line?: number;
   column?: number;
   message: string;
 } {
-  // Java: Solution.java:4: error: ';' expected OR prog.java:140: error: ...
-  const javaMatch = stderr.match(/(?:Solution|LRUCache|prog|Main|example)\.java:(\d+):\s*(?:error:)?\s*(.+)/);
+  // Java / Godbolt <source> / Judge0 / Wandbox single-file line errors
+  const javaMatch = stderr.match(
+    /(?:<source>|(?:Solution|LRUCache|prog|Main|example)\.(?:java|cs|kt|swift|scala|dart)):(\d+):\s*(?:error:)?\s*(.+)/
+  );
   if (javaMatch) {
     return {
       line: Math.max(1, parseInt(javaMatch[1], 10) - lineOffset),
       message: javaMatch[2].trim(),
     };
   }
-  // GCC / G++: main.cpp:45:12: error: ...
+  // GCC / G++ / Rust / Clang: main.cpp:45:12: error: ...
   const gccMatch = stderr.match(/:(\d+):(\d+):\s*(?:error|fatal error):\s*(.+)/);
   if (gccMatch) {
     return {
