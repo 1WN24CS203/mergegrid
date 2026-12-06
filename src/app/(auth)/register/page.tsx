@@ -12,6 +12,8 @@ import { createClient } from '@/lib/supabase/client';
 
 export default function RegisterPage() {
   const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
+  const [college, setCollege] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -27,10 +29,19 @@ export default function RegisterPage() {
     if (loading) return;
 
     const cleanName = fullName.trim();
+    const cleanUsername = (username.trim() || email.split('@')[0] || 'developer')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '');
+    const cleanCollege = college.trim();
     const cleanEmail = email.trim();
 
-    if (!cleanName || !cleanEmail || !password || !confirmPassword) {
+    if (!cleanName || !cleanUsername || !cleanCollege || !cleanEmail || !password || !confirmPassword) {
       toast({ type: 'error', title: 'Please fill in all fields' });
+      return;
+    }
+
+    if (cleanUsername.length < 3) {
+      toast({ type: 'error', title: 'Username must be at least 3 characters' });
       return;
     }
 
@@ -59,6 +70,9 @@ export default function RegisterPage() {
           data: {
             display_name: cleanName,
             full_name: cleanName,
+            user_name: cleanUsername,
+            college: cleanCollege,
+            onboarded: true,
           },
         },
       });
@@ -77,16 +91,15 @@ export default function RegisterPage() {
       // If Supabase returned an active session immediately (email confirmation disabled),
       // sync profile in the background and take the user straight to the dashboard.
       if (data?.session && data?.user) {
-        const username = cleanEmail.split('@')[0] || `dev_${data.user.id.slice(0, 6)}`;
         void supabase
           .from('profiles')
           .upsert(
             {
               id: data.user.id,
               display_name: cleanName,
-              username,
+              username: cleanUsername,
               avatar_url: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}`,
-              college: 'Engineering Guild',
+              college: cleanCollege,
               reputation_points: 120,
               problems_solved: 0,
             },
@@ -211,6 +224,29 @@ export default function RegisterPage() {
           autoComplete="name"
           required
         />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Input
+            label="Username"
+            type="text"
+            placeholder="jane_doe"
+            value={username}
+            onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''))}
+            icon={<User className="w-4 h-4" />}
+            autoComplete="username"
+            required
+          />
+
+          <Input
+            label="College / University"
+            type="text"
+            placeholder="e.g. BMSCE / IIT / NIT"
+            value={college}
+            onChange={(e) => setCollege(e.target.value)}
+            autoComplete="organization"
+            required
+          />
+        </div>
 
         <Input
           label="Email"

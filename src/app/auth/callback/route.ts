@@ -17,25 +17,32 @@ export async function GET(request: Request) {
       const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
       if (!error && data?.user) {
-        // Guarantee user profile exists in public.profiles table
         const user = data.user;
-        const username =
-          user.user_metadata?.user_name ||
-          user.user_metadata?.preferred_username ||
-          user.email?.split('@')[0] ||
-          `dev_${user.id.slice(0, 6)}`;
-        const displayName =
-          user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          user.user_metadata?.display_name ||
-          username;
-        const avatarUrl =
-          user.user_metadata?.avatar_url ||
-          user.user_metadata?.picture ||
-          `https://github.com/${username}.png`;
 
-        await supabase.from('profiles').upsert(
-          {
+        // Check existing profile without overwriting customized fields
+        const { data: existingProfile } = await supabase
+          .from('profiles')
+          .select('id, username, display_name, college')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (!existingProfile) {
+          const username =
+            user.user_metadata?.user_name ||
+            user.user_metadata?.preferred_username ||
+            user.email?.split('@')[0] ||
+            `dev_${user.id.slice(0, 6)}`;
+          const displayName =
+            user.user_metadata?.full_name ||
+            user.user_metadata?.name ||
+            user.user_metadata?.display_name ||
+            username;
+          const avatarUrl =
+            user.user_metadata?.avatar_url ||
+            user.user_metadata?.picture ||
+            `https://github.com/${username}.png`;
+
+          await supabase.from('profiles').insert({
             id: user.id,
             username,
             display_name: displayName,
@@ -43,9 +50,19 @@ export async function GET(request: Request) {
             github_url: `https://github.com/${username}`,
             reputation_points: 120,
             problems_solved: 0,
-          },
-          { onConflict: 'id' }
-        );
+          });
+        }
+
+        // Require initial setup (/onboarding) for new GitHub signups or un-onboarded profiles
+        const hasOnboardedMeta = user.user_metadata?.onboarded === true;
+        const hasConfiguredCollege =
+          Boolean(existingProfile?.college) && existingProfile?.college !== 'Engineering Guild';
+
+        if (!hasOnboardedMeta && !hasConfiguredCollege) {
+          return NextResponse.redirect(
+            `${origin}/onboarding?redirect=${encodeURIComponent(redirect)}`
+          );
+        }
 
         return NextResponse.redirect(`${origin}${redirect}`);
       }

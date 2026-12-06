@@ -51,13 +51,23 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
       if (userId) {
         // Bounded profile lookup so slow DB queries never freeze dashboard entry
         const profileResult = await Promise.race([
-          supabase.from('profiles').select('display_name, username, avatar_url').eq('id', userId).maybeSingle(),
+          supabase.from('profiles').select('display_name, username, avatar_url, college').eq('id', userId).maybeSingle(),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
         ]);
 
         if (profileResult && 'data' in profileResult && profileResult.data) {
           profile = profileResult.data;
-        } else {
+        }
+
+        const hasOnboardedMeta = userMeta?.onboarded === true;
+        const hasConfiguredCollege =
+          Boolean(profile?.college) && profile?.college !== 'Engineering Guild';
+
+        if (!hasOnboardedMeta && !hasConfiguredCollege && !demoCookie) {
+          redirect('/onboarding');
+        }
+
+        if (!profile && profileResult !== null) {
           // Ensure profile exists asynchronously without blocking page load
           const username =
             userMeta?.user_name ||

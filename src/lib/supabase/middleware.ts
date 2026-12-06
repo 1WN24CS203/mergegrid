@@ -76,6 +76,7 @@ export async function updateSession(request: NextRequest) {
   const hasAuthCookie = hasSupabaseAuthCookie(request);
 
   const protectedPaths = [
+    '/onboarding',
     '/dashboard',
     '/problems',
     '/contests',

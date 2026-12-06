@@ -210,6 +210,7 @@ DECLARE
   extracted_username TEXT;
   extracted_name TEXT;
   extracted_avatar TEXT;
+  extracted_college TEXT;
 BEGIN
   -- Extract GitHub username or email prefix
   extracted_username := COALESCE(
@@ -235,12 +236,19 @@ BEGIN
     'https://github.com/' || extracted_username || '.png'
   );
 
+  -- Extract college if passed during email signup
+  extracted_college := COALESCE(
+    NULLIF(TRIM(NEW.raw_user_meta_data->>'college'), ''),
+    'Engineering Guild'
+  );
+
   -- Insert profile
   INSERT INTO public.profiles (
     id,
     username,
     display_name,
     avatar_url,
+    college,
     github_url,
     reputation_points,
     problems_solved
@@ -250,6 +258,7 @@ BEGIN
     extracted_username,
     extracted_name,
     extracted_avatar,
+    extracted_college,
     'https://github.com/' || extracted_username,
     120,
     0
