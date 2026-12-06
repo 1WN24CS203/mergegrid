@@ -610,6 +610,21 @@ export function pickRandomQuestionsByLevels(
 }
 
 /**
+ * Computes candidate integrity percentage (0% - 100%).
+ * Flag & exit threshold: integrity < 40%.
+ */
+export function computeIntegrityPercent(
+  tabViolations: number,
+  aiViolations: number,
+  tapTapViolations: number = 0
+): number {
+  return Math.max(
+    0,
+    100 - (tabViolations * 15 + aiViolations * 25 + tapTapViolations * 35)
+  );
+}
+
+/**
  * Calculates Final Assessment Scorecard based on BOTH:
  * 1. Number of visible + hidden test cases passed per question
  * 2. Candidate Integrity Score (tab switches, clipboard paste, Tap Tap / AI injection)
@@ -642,27 +657,26 @@ export function computeAssessmentScorecard(
   const totalViolations = tabViolations + aiViolations + tapTapViolations;
 
   // Compute candidate integrity percentage (0% - 100%)
-  const rawIntegrity = wasStoppedFromTest
-    ? 0
-    : Math.max(0, 100 - (tabViolations * 15 + aiViolations * 25 + tapTapViolations * 40));
+  const rawIntegrity = computeIntegrityPercent(tabViolations, aiViolations, tapTapViolations);
   const integrityMultiplier = rawIntegrity / 100;
   const integrityGrade: AssessmentScorecard['integrityGrade'] =
     rawIntegrity === 100
       ? 'Exemplary'
-      : rawIntegrity >= 80
+      : rawIntegrity >= 70
       ? 'Good'
-      : rawIntegrity >= 50
+      : rawIntegrity >= 40
       ? 'Flagged'
       : 'Compromised';
 
-  // Integrity-weighted + penalty-adjusted marks
+  // Integrity-weighted + penalty-adjusted marks; compromised (<40% / terminated) zeroes marks
   const flatPenaltyScore = Math.max(0, baseScore - totalViolations * penaltyPerViolation);
   const integrityWeightedScore = Math.round(baseScore * integrityMultiplier);
-  const finalScore = wasStoppedFromTest
-    ? 0
-    : totalViolations === 0
-    ? baseScore
-    : Math.max(0, Math.min(flatPenaltyScore, integrityWeightedScore));
+  const finalScore =
+    wasStoppedFromTest || rawIntegrity < 40
+      ? 0
+      : totalViolations === 0
+      ? baseScore
+      : Math.max(0, Math.min(flatPenaltyScore, integrityWeightedScore));
 
   const penaltyPoints = Math.max(0, baseScore - finalScore);
   const scorePercentage =

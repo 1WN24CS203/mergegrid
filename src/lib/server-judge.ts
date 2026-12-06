@@ -1232,6 +1232,25 @@ function buildGoDriver(
   const usesList = spec.params.some((p) => p.type.startsWith('ListNode')) || spec.returnType === 'ListNode';
   const usesTree = spec.params.some((p) => p.type === 'TreeNode') || spec.returnType === 'TreeNode';
 
+  // Extract any user Go imports so they live cleanly in the single package-level import block
+  const userImports = new Set<string>(['"encoding/json"', '"fmt"']);
+  if (usesTree) userImports.add('"math"');
+
+  let cleanedUserCode = userCode
+    .replace(/import\s*\(([\s\S]*?)\)/g, (_, inner: string) => {
+      inner
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('"') || /^[a-zA-Z0-9_]+\s+"/.test(l))
+        .forEach((l) => userImports.add(l));
+      return '';
+    })
+    .replace(/^\s*import\s+("[^"]+"|[a-zA-Z0-9_]+\s+"[^"]+")\s*$/gm, (_, imp: string) => {
+      userImports.add(imp.trim());
+      return '';
+    })
+    .trim();
+
   const caseBlocks = testCases
     .map((tc, idx) => {
       const callArgs = spec.params.map((p, pIdx) => goValueLiteral(tc.args[pIdx], p.type)).join(', ');
@@ -1249,9 +1268,7 @@ function buildGoDriver(
   return `package main
 
 import (
-  "encoding/json"
-  "fmt"
-  ${usesTree ? '"math"' : ''}
+  ${Array.from(userImports).join('\n  ')}
 )
 
 ${usesList ? `type ListNode struct {
@@ -1301,7 +1318,7 @@ func _mgTreeToArr(root *TreeNode) []interface{} {
   return out
 }` : ''}
 
-${userCode}
+${cleanedUserCode}
 
 func main() {
   outcomes := []string{}
@@ -1514,85 +1531,247 @@ async function resolveJavaBinaries(): Promise<{ javac: string; java: string } | 
   return null;
 }
 
-async function runViaRemoteSandbox(
-  lang: SupportedLanguage,
-  sourceCode: string,
-  extraFiles?: Record<string, string>
-): Promise<{ stdout: string; stderr: string; exitCode: number } | null> {
-  // 1. Try Piston API (supports python, c, cpp, java, go, rust cleanly)
-  const pistonMap: Record<SupportedLanguage, { language: string; version: string } | null> = {
-    python: { language: 'python', version: '3.10.0' },
-    cpp: { language: 'c++', version: '10.2.0' },
-    c: { language: 'c', version: '10.2.0' },
-    java: { language: 'java', version: '15.0.2' },
-    go: { language: 'go', version: '1.16.2' },
-    rust: { language: 'rust', version: '1.68.2' },
-    javascript: null,
-    typescript: null,
-  };
+function buildSingleFileJavaForRemote(
+  userCode: string,
+  spec: ProblemJudgeSpec,
+  testCases: JudgeTestCase[],
+  marker: string
+): { code: string; userLineOffset: number } {
+  const mainDriver = buildJavaDriver(spec, testCases, marker);
 
-  const pSpec = pistonMap[lang];
-  if (pSpec) {
-    try {
-      const files = [{ name: lang === 'java' ? 'Main.java' : undefined, content: sourceCode }];
-      if (extraFiles) {
-        for (const [name, content] of Object.entries(extraFiles)) {
-          files.push({ name, content });
-        }
-      }
-      const res = await fetch('https://emkc.org/api/v2/piston/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: pSpec.language,
-          version: pSpec.version,
-          files,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const compileErr = data.compile?.stderr || '';
-        if (data.compile && data.compile.code !== 0) {
-          return { stdout: '', stderr: compileErr || 'Compilation error', exitCode: 1 };
-        }
-        return {
-          stdout: data.run?.stdout || '',
-          stderr: data.run?.stderr || '',
-          exitCode: data.run?.code ?? 0,
-        };
-      }
-    } catch {
-      // Fall through to Wandbox
+  // Hoist any user import statements to the top and strip `public ` on top-level Solution/LRUCache classes
+  const userLines = userCode.split('\n');
+  const extraImports: string[] = [];
+  const bodyLines: string[] = [];
+  for (const line of userLines) {
+    const trimmed = line.trim();
+    if (/^import\s+[^;]+;\s*$/.test(trimmed)) {
+      extraImports.push(trimmed);
+    } else {
+      bodyLines.push(line);
     }
   }
 
-  // 2. Fallback: Wandbox API (supports single-file python, c++, c, go, rust)
-  const wandboxCompiler: Record<string, string> = {
-    python: 'cpython-3.12.7',
-    cpp: 'gcc-13.2.0',
-    c: 'gcc-13.2.0-c',
-    go: 'go-1.23.2',
-    rust: 'rust-1.82.0',
+  const sanitizedUserBody = bodyLines
+    .join('\n')
+    .replace(/\bpublic\s+class\s+(Solution|LRUCache)\b/g, 'class $1');
+
+  // Make Main non-public so Wandbox single-file `prog.java` compiles without filename mismatch
+  const driverWithoutImports = mainDriver
+    .replace(/^import\s+[^;]+;\s*\r?\n/gm, '')
+    .replace(/\bpublic\s+class\s+Main\b/, 'class Main');
+
+  const headerImports = Array.from(
+    new Set(['import java.util.*;', 'import java.io.*;', ...extraImports])
+  ).join('\n');
+
+  const prefix = `${headerImports}\n\n${driverWithoutImports}\n\n// --- USER CODE ---\n`;
+  const userLineOffset = prefix.split('\n').length - 1;
+  const fullCode = `${prefix}${sanitizedUserBody}\n`;
+
+  return { code: fullCode, userLineOffset };
+}
+
+type WandboxCompilerCache = {
+  timestamp: number;
+  map: Partial<Record<SupportedLanguage, string[]>>;
+};
+
+let wandboxCache: WandboxCompilerCache | null = null;
+
+async function getWandboxCandidates(lang: SupportedLanguage): Promise<string[]> {
+  const defaults: Record<SupportedLanguage, string[]> = {
+    python: ['cpython-3.12.7', 'cpython-3.11.9', 'cpython-head'],
+    cpp: ['gcc-13.2.0', 'gcc-14.1.0', 'gcc-head'],
+    c: ['gcc-13.2.0-c', 'gcc-14.1.0-c', 'gcc-head-c'],
+    java: ['openjdk-jdk-22+36', 'openjdk-head'],
+    go: ['go-1.23.2', 'go-1.22.5', 'go-head'],
+    rust: ['rust-1.82.0', 'rust-stable', 'rust-head'],
+    javascript: [],
+    typescript: [],
   };
-  if (wandboxCompiler[lang] && !extraFiles) {
+
+  if (wandboxCache && Date.now() - wandboxCache.timestamp < 1000 * 60 * 60 * 6) {
+    const cached = wandboxCache.map[lang];
+    if (cached && cached.length > 0) return cached;
+  }
+
+  try {
+    const res = await fetch('https://wandbox.org/api/list.json', {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.ok) {
+      const list: Array<{ name: string; language?: string }> = await res.json();
+      const names = list.map((item) => item.name);
+
+      const pick = (predicate: (n: string, l?: string) => boolean, fallbacks: string[]) => {
+        const matched = list
+          .filter((item) => predicate(item.name, item.language))
+          .map((item) => item.name);
+        // Prefer non-head stable versions first, then head
+        const sorted = [
+          ...matched.filter((n) => !n.endsWith('-head')).reverse(),
+          ...matched.filter((n) => n.endsWith('-head')),
+        ];
+        return Array.from(new Set([...sorted, ...fallbacks])).slice(0, 3);
+      };
+
+      const map: Partial<Record<SupportedLanguage, string[]>> = {
+        python: pick((n) => n.startsWith('cpython-3') || n === 'cpython-head', defaults.python),
+        cpp: pick((n, l) => l === 'C++' && n.startsWith('gcc-') && !n.endsWith('-c'), defaults.cpp),
+        c: pick((n, l) => l === 'C' && n.startsWith('gcc-') && n.endsWith('-c'), defaults.c),
+        java: pick((n, l) => l === 'Java' || n.startsWith('openjdk-'), defaults.java),
+        go: pick((n, l) => l === 'Go' || n.startsWith('go-'), defaults.go),
+        rust: pick((n, l) => l === 'Rust' || n.startsWith('rust-'), defaults.rust),
+      };
+
+      if (names.length > 0) {
+        wandboxCache = { timestamp: Date.now(), map };
+        return map[lang] || defaults[lang];
+      }
+    }
+  } catch {
+    // Use defaults
+  }
+
+  return defaults[lang];
+}
+
+async function runViaRemoteSandbox(
+  lang: SupportedLanguage,
+  sourceCode: string,
+  extraFiles?: Record<string, string>,
+  singleFileCode?: string
+): Promise<{ stdout: string; stderr: string; exitCode: number } | null> {
+  // 1. Optional custom/self-hosted Piston endpoint if configured via env var
+  const customPistonUrl = process.env.PISTON_API_URL?.trim();
+  if (customPistonUrl) {
+    const pistonMap: Record<SupportedLanguage, { language: string; version: string } | null> = {
+      python: { language: 'python', version: '*' },
+      cpp: { language: 'c++', version: '*' },
+      c: { language: 'c', version: '*' },
+      java: { language: 'java', version: '*' },
+      go: { language: 'go', version: '*' },
+      rust: { language: 'rust', version: '*' },
+      javascript: null,
+      typescript: null,
+    };
+    const pSpec = pistonMap[lang];
+    if (pSpec) {
+      try {
+        const files = [{ name: lang === 'java' ? 'Main.java' : undefined, content: sourceCode }];
+        if (extraFiles) {
+          for (const [name, content] of Object.entries(extraFiles)) {
+            files.push({ name, content });
+          }
+        }
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (process.env.PISTON_API_KEY) {
+          headers['Authorization'] = process.env.PISTON_API_KEY;
+        }
+        const res = await fetch(customPistonUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ language: pSpec.language, version: pSpec.version, files }),
+          signal: AbortSignal.timeout(9000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.compile && data.compile.code !== 0) {
+            return { stdout: '', stderr: data.compile.stderr || 'Compilation error', exitCode: 1 };
+          }
+          return {
+            stdout: data.run?.stdout || '',
+            stderr: data.run?.stderr || '',
+            exitCode: data.run?.code ?? 0,
+          };
+        }
+      } catch {
+        // Fall through to Wandbox
+      }
+    }
+  }
+
+  // 2. Primary Keyless Remote Compiler: Wandbox (with live compiler discovery)
+  const codeToSend = singleFileCode || sourceCode;
+  const wandboxCandidates = await getWandboxCandidates(lang);
+  for (const compiler of wandboxCandidates) {
     try {
+      const payload: Record<string, unknown> = {
+        compiler,
+        code: codeToSend,
+      };
+      if (lang === 'cpp') {
+        payload.options = 'c++17';
+      }
       const res = await fetch('https://wandbox.org/api/compile.json', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          compiler: wandboxCompiler[lang],
-          code: sourceCode,
-        }),
-        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000),
       });
       if (res.ok) {
         const data = await res.json();
-        const errText = [data.compiler_error, data.program_error].filter(Boolean).join('\n');
+        const errText = [data.compiler_error, data.compiler_message, data.program_error]
+          .filter(Boolean)
+          .join('\n');
+        // If compiler itself wasn't found or returned infrastructure error, try next candidate
+        if (/unknown compiler/i.test(errText)) continue;
         return {
           stdout: data.program_output || '',
           stderr: errText,
-          exitCode: Number(data.status || 0),
+          exitCode: Number(data.status ?? (data.compiler_error ? 1 : 0)),
+        };
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  // 3. Secondary Keyless Fallback: Godbolt / Compiler Explorer execution API
+  const godboltCompilers: Partial<Record<SupportedLanguage, { id: string; lang: string; args: string }>> = {
+    cpp: { id: 'g142', lang: 'c++', args: '-std=c++17 -O2' },
+    c: { id: 'cg142', lang: 'c', args: '-O2' },
+    python: { id: 'python312', lang: 'python', args: '' },
+    go: { id: 'gl1230', lang: 'go', args: '' },
+    rust: { id: 'r1820', lang: 'rust', args: '' },
+    java: { id: 'java2100', lang: 'java', args: '' },
+  };
+  const gbSpec = godboltCompilers[lang];
+  if (gbSpec) {
+    try {
+      const res = await fetch(`https://godbolt.org/api/compiler/${gbSpec.id}/compile`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          source: codeToSend,
+          lang: gbSpec.lang,
+          options: {
+            userArguments: gbSpec.args,
+            compilerOptions: { executorRequest: true },
+          },
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const buildErr = (data.execResult?.buildResult?.stderr || data.stderr || [])
+          .map((l: { text?: string }) => l.text || '')
+          .join('\n');
+        const runOut = (data.execResult?.stdout || [])
+          .map((l: { text?: string }) => l.text || '')
+          .join('\n');
+        const runErr = (data.execResult?.stderr || [])
+          .map((l: { text?: string }) => l.text || '')
+          .join('\n');
+        const exitCode = data.execResult?.code ?? data.code ?? 0;
+        return {
+          stdout: runOut,
+          stderr: [buildErr, runErr].filter(Boolean).join('\n'),
+          exitCode,
         };
       }
     } catch {
@@ -1608,8 +1787,8 @@ function parseCompilerErrorLocation(stderr: string, lineOffset: number = 0): {
   column?: number;
   message: string;
 } {
-  // Java: Solution.java:4: error: ';' expected
-  const javaMatch = stderr.match(/(?:Solution|LRUCache)\.java:(\d+):\s*(?:error:)?\s*(.+)/);
+  // Java: Solution.java:4: error: ';' expected OR prog.java:140: error: ...
+  const javaMatch = stderr.match(/(?:Solution|LRUCache|prog|Main|example)\.java:(\d+):\s*(?:error:)?\s*(.+)/);
   if (javaMatch) {
     return {
       line: Math.max(1, parseInt(javaMatch[1], 10) - lineOffset),
@@ -1757,10 +1936,16 @@ async function executeCompiledLanguage(
         }
       }
 
-      const remote = await runViaRemoteSandbox('java', mainCode, { [userFile]: normalizedUserCode });
+      const singleFileJava = buildSingleFileJavaForRemote(code, spec, testCases, marker);
+      const remote = await runViaRemoteSandbox(
+        'java',
+        mainCode,
+        { [userFile]: normalizedUserCode },
+        singleFileJava.code
+      );
       if (remote) {
         if (remote.exitCode !== 0 && !remote.stdout.includes(marker)) {
-          const loc = parseCompilerErrorLocation(remote.stderr, 1);
+          const loc = parseCompilerErrorLocation(remote.stderr, singleFileJava.userLineOffset);
           return {
             results: [],
             compileError: makeDiagnosticFromLine('CompilationError', loc.message, code, loc.line, loc.column),
@@ -1774,7 +1959,7 @@ async function executeCompiledLanguage(
         results: [],
         compileError: makeDiagnosticFromLine(
           'CompilationError',
-          'Java compiler (javac) is unavailable in this environment.',
+          'Java compiler (javac) is unavailable locally and remote compiler sandbox could not be reached.',
           code
         ),
       };

@@ -50,6 +50,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { ProposeProblemModal, ProposedProblemData } from '@/components/problems/propose-problem-modal';
+import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { createClient } from '@/lib/supabase/client';
 import { curatedProblemsCatalog, Problem as CatalogProblem } from '@/lib/problems-data';
 import {
@@ -1823,18 +1824,26 @@ export default function ProblemsPage() {
                       onChange={(e) => setSelectedLang(e.target.value as SupportedLanguage)}
                       className="bg-white dark:bg-[#21262d] text-neutral-800 dark:text-white border border-neutral-300 dark:border-neutral-700 rounded-md px-2.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer"
                     >
-                      <option value="typescript">TypeScript 5.9 (Local Judge)</option>
-                      <option value="javascript">JavaScript Node 22 (Local Judge)</option>
-                      <option value="java">Java 25 (Local javac Judge)</option>
+                      <option value="typescript">TypeScript 5.9</option>
+                      <option value="javascript">JavaScript (Node.js)</option>
+                      <option value="java">Java 21+ (OpenJDK)</option>
                       <option value="python">Python 3</option>
-                      <option value="cpp">C++ 17 (g++)</option>
-                      <option value="c">C (gcc)</option>
+                      <option value="cpp">C++ 17 (GCC)</option>
+                      <option value="c">C (GCC)</option>
                       <option value="go">Go 1.23</option>
                       <option value="rust">Rust</option>
                     </select>
                   </div>
 
                   <div className="flex items-center gap-3 text-neutral-500 dark:text-neutral-400">
+                    <button
+                      type="button"
+                      onClick={() => handleCodeChange(formatCodeIndentation(userCode, selectedLang))}
+                      className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer"
+                      title="Auto-format indentation"
+                    >
+                      <Code2 className="w-3.5 h-3.5" /> Format
+                    </button>
                     <button
                       type="button"
                       onClick={copyCodeToClipboard}
@@ -1854,13 +1863,12 @@ export default function ProblemsPage() {
                   </div>
                 </div>
 
-                {/* Code Space Textarea */}
+                {/* Code Space Editor with Auto-Indentation & Line Numbers */}
                 <div className="flex-1 relative overflow-hidden font-mono text-xs">
-                  <textarea
+                  <CodeEditor
                     value={userCode}
-                    onChange={(e) => handleCodeChange(e.target.value)}
-                    spellCheck={false}
-                    className="w-full h-full bg-[#fafbfc] dark:bg-[#0d1117] text-neutral-900 dark:text-neutral-100 p-4 font-mono text-xs leading-relaxed outline-none resize-none selection:bg-brand-500/20 dark:selection:bg-brand-500/40"
+                    language={selectedLang}
+                    onChange={(next) => handleCodeChange(next)}
                     placeholder="Write your solution here..."
                   />
                 </div>

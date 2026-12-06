@@ -17,6 +17,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { CodeEditor } from '@/components/ui/code-editor';
 import { useToast } from '@/components/ui/toast';
 
 export type ProblemLanguage =
@@ -500,12 +501,13 @@ export function ProposeProblemModal({
                   </button>
                 </div>
 
-                <textarea
+                <CodeEditor
                   value={starterCodes[activeLangTab] || ''}
-                  onChange={(e) => handleStarterCodeChange(activeLangTab, e.target.value)}
+                  language={activeLangTab}
+                  onChange={(val) => handleStarterCodeChange(activeLangTab, val)}
                   rows={7}
-                  spellCheck={false}
-                  className="w-full bg-[#0d1117] text-neutral-100 font-mono text-xs leading-relaxed outline-none resize-y selection:bg-brand-500/40"
+                  showLineNumbers={false}
+                  textareaClassName="bg-[#0d1117] text-neutral-100 p-0 selection:bg-brand-500/40"
                   placeholder={`// Enter starter code for ${activeLangTab}...`}
                 />
               </div>

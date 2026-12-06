@@ -161,9 +161,10 @@ export const PROBLEM_JUDGE_SPECS: Record<string, ProblemJudgeSpec> = {
       { args: [[9, 4, 1, 7, 2], 3], expected: [2, 4] },
     ],
     generateRandomCases: () => {
-      const n = randInt(6, 14);
-      const base = randInt(100, 500);
-      const nums = Array.from({ length: n }, (_, i) => base + i * 7 + randInt(1, 3));
+      const n = randInt(6, 10);
+      // Super-increasing offsets guarantee a unique pair sums to target
+      const base = randInt(10, 50);
+      const nums = Array.from({ length: n }, (_, idx) => base + (1 << idx) + idx * 3);
       const i = randInt(0, n - 2);
       const j = randInt(i + 1, n - 1);
       const target = nums[i] + nums[j];

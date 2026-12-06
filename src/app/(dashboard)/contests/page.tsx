@@ -43,6 +43,7 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { useToast } from '@/components/ui/toast';
 import { curatedProblemsCatalog, Problem } from '@/lib/problems-data';
 import { createClient } from '@/lib/supabase/client';
@@ -50,6 +51,7 @@ import {
   getAssessmentTestCases,
   evaluateProblemInAssessment,
   computeAssessmentScorecard,
+  computeIntegrityPercent,
   detectTapTapOrAutoTyper,
   pickRandomQuestionsByLevels,
   AssessmentScorecard,
@@ -226,13 +228,18 @@ export default function ContestsPage() {
   const [assessmentLanguage, setAssessmentLanguage] = useState<string>('cpp');
   const [remainingSeconds, setRemainingSeconds] = useState<number>(3600);
 
-  // Anti-Cheat Violations & Scoring States (-10 pts per activity detected)
+  // Anti-Cheat Violations & Scoring States (Flag & Exit ONLY if Integrity < 40%)
   const [tabViolations, setTabViolations] = useState<number>(0);
   const [aiViolations, setAiViolations] = useState<number>(0);
   const [tapTapViolations, setTapTapViolations] = useState<number>(0);
   const [wasStoppedFromTest, setWasStoppedFromTest] = useState<boolean>(false);
   const [stoppedReason, setStoppedReason] = useState<string>('');
   const keystrokeHistoryRef = useRef<{ timestamp: number; length: number }[]>([]);
+  const exitGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isAwayRef = useRef<boolean>(false);
+  const lastExitRecordedAtRef = useRef<number>(0);
+  const violationsCountRef = useRef<{ tab: number; ai: number; tap: number }>({ tab: 0, ai: 0, tap: 0 });
+  const submitLatestRef = useRef<(isAuto?: boolean, terminated?: boolean, reason?: string) => void>(() => {});
   const [violationNotice, setViolationNotice] = useState<{
     type: 'tab_switch' | 'ai_paste' | 'tap_tap';
     message: string;
@@ -844,10 +851,11 @@ export default function ContestsPage() {
       });
 
       const rows = (dbResults || []).map((r: any) => {
-        const integrityPct =
-          r.status === 'terminated_for_ai'
-            ? 0
-            : Math.max(0, 100 - ((r.tab_violations || 0) * 15 + (r.ai_violations || 0) * 25));
+        const integrityPct = computeIntegrityPercent(
+          r.tab_violations || 0,
+          r.ai_violations || 0,
+          0
+        );
         return {
           id: r.id,
           userId: r.user_id,
@@ -899,69 +907,211 @@ export default function ContestsPage() {
     }
   };
 
-  // Timer & Tab Switch Detection (Anti-Cheat Proctoring: -10 pts per tab switch)
+  // Keep violations ref in sync for event handlers
+  useEffect(() => {
+    violationsCountRef.current = {
+      tab: tabViolations,
+      ai: aiViolations,
+      tap: tapTapViolations,
+    };
+  }, [tabViolations, aiViolations, tapTapViolations]);
+
+  // Restore active unsubmitted assessment automatically if tab/portal accidentally closed or refreshed
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('mergegrid_active_assessment_recovery');
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved?.contest && Array.isArray(saved.questions) && saved.questions.length > 0 && !saved.finished) {
+        const elapsedSec = Math.max(0, Math.floor((Date.now() - (saved.savedAt || Date.now())) / 1000));
+        const nextRemaining = Math.max(10, (saved.remainingSeconds || 60) - elapsedSec);
+        setActiveOAContest(saved.contest);
+        setAssessmentQuestions(saved.questions);
+        setAssessmentCode(saved.code || {});
+        if (saved.language) setAssessmentLanguage(saved.language);
+        setRemainingSeconds(nextRemaining);
+        setTabViolations(saved.tabViolations || 0);
+        setAiViolations(saved.aiViolations || 0);
+        setTapTapViolations(saved.tapTapViolations || 0);
+        setAssessmentFinished(false);
+        toast({
+          type: 'info',
+          title: 'Assessment Session Restored',
+          message: 'Recovered your active test after portal reload with zero integrity penalty.',
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  // Auto-save active test state so accidental close/refresh preserves progress without false integrity drop
+  useEffect(() => {
+    if (!activeOAContest || assessmentFinished) return;
+    try {
+      localStorage.setItem(
+        'mergegrid_active_assessment_recovery',
+        JSON.stringify({
+          contest: activeOAContest,
+          questions: assessmentQuestions,
+          code: assessmentCode,
+          language: assessmentLanguage,
+          remainingSeconds,
+          tabViolations,
+          aiViolations,
+          tapTapViolations,
+          finished: false,
+          savedAt: Date.now(),
+        })
+      );
+    } catch {
+      // Ignore
+    }
+  }, [
+    activeOAContest,
+    assessmentFinished,
+    assessmentQuestions,
+    assessmentCode,
+    assessmentLanguage,
+    remainingSeconds,
+    tabViolations,
+    aiViolations,
+    tapTapViolations,
+  ]);
+
+  // Timer, Navigation Lock, Accidental Exit Protection & Debounced Exit Detection
+  // - Single unified exit handler (fixes 2x-4x double-counting between blur & visibilitychange)
+  // - 1500ms grace period avoids false integrity drops from accidental focus flickers/dropdowns
+  // - Only flags and exits when integrity falls strictly below 40%
   useEffect(() => {
     if (!activeOAContest || assessmentFinished) return;
 
-    // Countdown Timer
     const timer = setInterval(() => {
       setRemainingSeconds((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          handleSubmitAssessment(true); // Auto-submit when time expires
+          submitLatestRef.current(true, false, '');
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
 
-    // Tab Switching Detection (Strict Proctoring: -10 pts deduction)
+    // Block Browser Back button while assessment is active
+    window.history.pushState(null, '', window.location.href);
+    const handlePopState = () => {
+      window.history.pushState(null, '', window.location.href);
+      toast({
+        type: 'warning',
+        title: 'Navigation Locked',
+        message: 'Submit your assessment before leaving this page.',
+      });
+    };
+
+    // Warn on accidental tab close / page reload
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    const scheduleExitCheck = () => {
+      if (isAwayRef.current) return;
+      isAwayRef.current = true;
+
+      if (exitGraceTimerRef.current) {
+        clearTimeout(exitGraceTimerRef.current);
+      }
+
+      // Grace period (1500ms): ignore accidental clicks, OS notifications, or <select> menus
+      exitGraceTimerRef.current = setTimeout(() => {
+        // Re-check if still hidden or unfocused
+        if (!document.hidden && document.hasFocus()) {
+          isAwayRef.current = false;
+          return;
+        }
+
+        const now = Date.now();
+        // Cooldown (4000ms): guarantee a single exit never increments more than once
+        if (now - lastExitRecordedAtRef.current < 4000) {
+          return;
+        }
+        lastExitRecordedAtRef.current = now;
+
+        setTabViolations((prev) => {
+          const nextTab = prev + 1;
+          const { ai, tap } = violationsCountRef.current;
+          const nextIntegrity = computeIntegrityPercent(nextTab, ai, tap);
+
+          if (nextIntegrity < 40) {
+            setViolationNotice({
+              type: 'tab_switch',
+              message: `Integrity fell to ${nextIntegrity}% (below 40% threshold) due to repeated site exits. Candidate flagged and assessment submitted.`,
+            });
+            setShowViolationModal(true);
+            setTimeout(() => {
+              submitLatestRef.current(true, true, `Integrity dropped below 40% (${nextIntegrity}%) after ${nextTab} site exits.`);
+            }, 600);
+          } else {
+            setViolationNotice({
+              type: 'tab_switch',
+              message: `Site exit detected (${nextTab}x). Current Integrity: ${nextIntegrity}%. Stay on the test page—dropping below 40% will flag and exit your test.`,
+            });
+            setShowViolationModal(true);
+          }
+          return nextTab;
+        });
+      }, 1500);
+    };
+
+    const handleReturnToTest = () => {
+      isAwayRef.current = false;
+      if (exitGraceTimerRef.current) {
+        clearTimeout(exitGraceTimerRef.current);
+        exitGraceTimerRef.current = null;
+      }
+    };
+
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        setTabViolations((prev) => {
-          const next = prev + 1;
-          setViolationNotice({
-            type: 'tab_switch',
-            message: 'Tab switch detected: Assessment window was minimized or changed. A penalty of -10 points has been recorded.',
-          });
-          setShowViolationModal(true);
-          if (next >= 4) {
-            // Auto-submit after excessive violations
-            setTimeout(() => {
-              handleSubmitAssessment(true, true);
-            }, 1000);
-          }
-          return next;
-        });
+        scheduleExitCheck();
+      } else {
+        handleReturnToTest();
       }
     };
 
     const handleWindowBlur = () => {
-      setTabViolations((prev) => {
-        const next = prev + 1;
-        setViolationNotice({
-          type: 'tab_switch',
-          message: 'Window blur detected: Cursor or focus left the active proctored assessment window. -10 points deducted.',
-        });
-        setShowViolationModal(true);
-        if (next >= 4) {
-          setTimeout(() => {
-            handleSubmitAssessment(true, true);
-          }, 1000);
+      // Ignore blur caused by clicking inside our own page/select controls
+      setTimeout(() => {
+        if (!document.hasFocus() || document.hidden) {
+          scheduleExitCheck();
         }
-        return next;
-      });
+      }, 80);
     };
 
+    const handleWindowFocus = () => {
+      handleReturnToTest();
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
 
     return () => {
       clearInterval(timer);
+      if (exitGraceTimerRef.current) {
+        clearTimeout(exitGraceTimerRef.current);
+        exitGraceTimerRef.current = null;
+      }
+      isAwayRef.current = false;
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
     };
-  }, [activeOAContest, assessmentFinished, assessmentQuestions, assessmentCode, assessmentLanguage, tabViolations, aiViolations]);
+  }, [activeOAContest?.id, assessmentFinished]);
 
   // Run Real Sandboxed Evaluation on Visible Test Cases via /api/judge
   const handleRunVisibleTests = async () => {
@@ -1213,6 +1363,13 @@ export default function ContestsPage() {
     setFinalScorecard(scorecard);
     setAssessmentFinished(true);
 
+    // Clear active test recovery lock once submitted so attendee can freely navigate again
+    try {
+      localStorage.removeItem('mergegrid_active_assessment_recovery');
+    } catch {
+      // Ignore
+    }
+
     // Persist assessment result record so it reflects on Profile & Contest Results
     const assessmentRecord: UserAssessmentRecord = {
       id: `assessment-${Date.now()}`,
@@ -1307,16 +1464,21 @@ export default function ContestsPage() {
     }
   };
 
+  submitLatestRef.current = (isAuto = false, terminated = false, reason = '') => {
+    void handleSubmitAssessment(isAuto, terminated, reason);
+  };
+
   const formatTimer = (totalSeconds: number) => {
     const mins = Math.floor(totalSeconds / 60);
     const secs = totalSeconds % 60;
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Live Score Calculation during Assessment
+  // Live Score & Integrity Calculation during Assessment
   const activeQMax = activeOAContest?.marksPerQuestion || 100;
   const activeQPenalty = activeOAContest?.penaltyPerViolation ?? 10;
   const totalViolationsCount = tabViolations + aiViolations + tapTapViolations;
+  const liveIntegrityPercent = computeIntegrityPercent(tabViolations, aiViolations, tapTapViolations);
   const currentPenaltyPoints = totalViolationsCount * activeQPenalty;
   const maxPossibleContestScore = assessmentQuestions.length * activeQMax;
   const projectedMaxScore = Math.max(0, maxPossibleContestScore - currentPenaltyPoints);
@@ -2034,10 +2196,10 @@ export default function ContestsPage() {
       )}
 
       {/* ========================================================= */}
-      {/* PROCTORED ASSESSMENT ENVIRONMENT (FULLSCREEN TEST MODE) */}
+      {/* PROCTORED ASSESSMENT ENVIRONMENT (LOCKED UNTIL SUBMITTED) */}
       {/* ========================================================= */}
       {activeOAContest && (
-        <div className="fixed inset-0 z-50 bg-[#0a0d12] text-neutral-100 flex flex-col font-sans select-none">
+        <div className="fixed inset-0 z-[100] bg-[#0a0d12] text-neutral-100 flex flex-col font-sans select-none">
           {/* Top Proctoring Header Bar */}
           <header className="h-14 px-4 sm:px-6 bg-[#161b22] border-b border-neutral-800 flex items-center justify-between shrink-0 gap-3">
             <div className="flex items-center gap-3">
@@ -2055,24 +2217,32 @@ export default function ContestsPage() {
                   <span>Candidate: {currentUserName}</span>
                   <span>•</span>
                   <span className="text-amber-400 flex items-center gap-1">
-                    <ShieldAlert className="w-3 h-3" /> Anti-Cheat Active (-10 Pts/Violation)
+                    <ShieldAlert className="w-3 h-3" /> Anti-Cheat Active (Flag/Exit &lt; 40% Integrity)
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Live Scoring HUD, Timer & Submit */}
+            {/* Live Scoring & Integrity HUD, Timer & Submit */}
             <div className="flex items-center gap-3">
-              {/* Scoring HUD: 100 points per question */}
+              {/* Integrity Pill */}
+              <div
+                className={`hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-lg font-mono text-xs font-bold border ${
+                  liveIntegrityPercent >= 70
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                    : liveIntegrityPercent >= 40
+                    ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                    : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Integrity: {liveIntegrityPercent}%</span>
+              </div>
+
+              {/* Scoring HUD */}
               <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-lg bg-[#21262d] border border-neutral-700 text-xs font-mono">
-                <span className="text-neutral-400">Score:</span>
+                <span className="text-neutral-400">Max:</span>
                 <span className="text-white font-bold">{projectedMaxScore} / {maxPossibleContestScore}</span>
-                <span className="text-[10px] text-brand-400 font-semibold">(100 pts/Q)</span>
-                {currentPenaltyPoints > 0 && (
-                  <span className="text-rose-400 font-bold">
-                    (-{currentPenaltyPoints} pts penalty)
-                  </span>
-                )}
               </div>
 
               {/* Timer */}
@@ -2095,18 +2265,12 @@ export default function ContestsPage() {
                 Submit Assessment
               </Button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm('Do you wish to exit the assessment? Incomplete questions will be locked.')) {
-                    setActiveOAContest(null);
-                  }
-                }}
-                className="text-neutral-400 hover:text-white p-1"
-                title="Exit Assessment"
+              <span
+                className="hidden lg:inline-flex items-center gap-1 text-[11px] font-mono text-neutral-400 px-2 py-1 rounded bg-[#21262d] border border-neutral-700"
+                title="Attendees cannot leave the assessment page before submitting"
               >
-                <X className="w-5 h-5" />
-              </button>
+                <Lock className="w-3 h-3 text-amber-400" /> Locked
+              </span>
             </div>
           </header>
 
@@ -2411,60 +2575,88 @@ export default function ContestsPage() {
                     </select>
                   </div>
 
-                  <div className="text-[11px] text-amber-400 font-mono flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Copy-Paste &amp; AI Assist Intercepted (-10 Pts)</span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={wasStoppedFromTest}
+                      onClick={() =>
+                        setAssessmentCode((prev) => ({
+                          ...prev,
+                          [currentQuestionIndex]: formatCodeIndentation(
+                            prev[currentQuestionIndex] || '',
+                            assessmentLanguage
+                          ),
+                        }))
+                      }
+                      className="text-[11px] text-neutral-300 hover:text-white flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      title="Auto-format indentation"
+                    >
+                      <Code2 className="w-3.5 h-3.5" /> Format
+                    </button>
+                    <div className="text-[11px] text-amber-400 font-mono flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Copy-Paste &amp; AI Assist Intercepted (-10 Pts)</span>
+                    </div>
                   </div>
                 </div>
 
-                {/* Code Textarea with Anti-Cheat Paste & Tap Tap Bot Interception */}
-                <div className="flex-1 relative font-mono text-xs">
-                  <textarea
+                {/* Code Editor with Auto-Indentation + Anti-Cheat Paste & Tap Tap Bot Interception */}
+                <div
+                  className="flex-1 relative font-mono text-xs overflow-hidden"
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  <CodeEditor
                     value={assessmentCode[currentQuestionIndex] || ''}
+                    language={assessmentLanguage}
                     disabled={wasStoppedFromTest}
-                    onChange={(e) => {
+                    textareaClassName="bg-[#0a0d12] text-neutral-100"
+                    onChange={(newVal, meta) => {
                       if (wasStoppedFromTest) return;
-                      const newVal = e.target.value;
                       const oldVal = assessmentCode[currentQuestionIndex] || '';
 
-                      // 1. Record keystroke sample for cadence analysis
-                      const now = performance.now();
-                      keystrokeHistoryRef.current.push({ timestamp: now, length: newVal.length });
-                      if (keystrokeHistoryRef.current.length > 40) {
-                        keystrokeHistoryRef.current.shift();
-                      }
+                      // Skip Tap Tap check for built-in Enter/Tab auto-indentation events
+                      if (!meta?.isAutoIndent) {
+                        const now = performance.now();
+                        keystrokeHistoryRef.current.push({ timestamp: now, length: newVal.length });
+                        if (keystrokeHistoryRef.current.length > 40) {
+                          keystrokeHistoryRef.current.shift();
+                        }
 
-                      // 2. Real-time Tap Tap Human-Typing Simulator Detection
-                      const tapTapCheck = detectTapTapOrAutoTyper(newVal, oldVal, keystrokeHistoryRef.current);
-                      if (tapTapCheck.isDetected) {
-                        // Immediately intercept, block and revert the text
-                        setTapTapViolations((prev) => prev + 1);
-                        setAiViolations((prev) => {
-                          const nextAi = prev + 1;
-                          setViolationNotice({
-                            type: 'tap_tap',
-                            message: `${tapTapCheck.reason || 'Tap Tap human-typing bot extension detected'}. Automated AI injections are strictly blocked. -10 points deducted.`,
-                          });
-                          setShowViolationModal(true);
+                        const tapTapCheck = detectTapTapOrAutoTyper(newVal, oldVal, keystrokeHistoryRef.current);
+                        if (tapTapCheck.isDetected) {
+                          const { tab, ai, tap } = violationsCountRef.current;
+                          const nextTap = tap + 1;
+                          const nextIntegrity = computeIntegrityPercent(tab, ai, nextTap);
+                          setTapTapViolations(nextTap);
 
-                          // If AI is repeatedly used (>= 2 AI / Tap Tap violations) -> Candidate is stopped from continuing the test immediately!
-                          if (nextAi >= 2) {
+                          if (nextIntegrity < 40) {
+                            setViolationNotice({
+                              type: 'tap_tap',
+                              message: `${tapTapCheck.reason || 'Tap Tap bot detected'}. Integrity dropped to ${nextIntegrity}% (< 40% threshold). Candidate flagged and test submitted.`,
+                            });
+                            setShowViolationModal(true);
                             setTimeout(() => {
-                              handleTerminateCandidateForAI(tapTapCheck.reason || 'Multiple AI / Tap Tap bot injections detected.');
-                            }, 800);
+                              handleTerminateCandidateForAI(
+                                tapTapCheck.reason || `Integrity dropped below 40% (${nextIntegrity}%) from Tap Tap bot detection.`
+                              );
+                            }, 600);
+                          } else {
+                            setViolationNotice({
+                              type: 'tap_tap',
+                              message: `${tapTapCheck.reason || 'Tap Tap human-typing bot extension detected'}. Code reverted. Integrity: ${nextIntegrity}% (flag & exit occurs below 40%).`,
+                            });
+                            setShowViolationModal(true);
                           }
-                          return nextAi;
-                        });
 
-                        toast({
-                          type: 'error',
-                          title: 'Tap Tap Extension Blocked 🛑',
-                          message: 'Simulated human-typing bot detected. Code injection reverted and -10 pts deducted.',
-                        });
-                        return; // Block text change!
+                          toast({
+                            type: 'error',
+                            title: 'Tap Tap Extension Blocked 🛑',
+                            message: `Simulated human-typing bot blocked. Integrity is now ${nextIntegrity}%.`,
+                          });
+                          return;
+                        }
                       }
 
-                      // Valid human code input
                       setAssessmentCode((prev) => ({
                         ...prev,
                         [currentQuestionIndex]: newVal,
@@ -2473,31 +2665,36 @@ export default function ContestsPage() {
                     onPaste={(e) => {
                       e.preventDefault();
                       if (wasStoppedFromTest) return;
-                      setAiViolations((prev) => {
-                        const nextAi = prev + 1;
+                      const { tab, ai, tap } = violationsCountRef.current;
+                      const nextAi = ai + 1;
+                      const nextIntegrity = computeIntegrityPercent(tab, nextAi, tap);
+                      setAiViolations(nextAi);
+
+                      if (nextIntegrity < 40) {
                         setViolationNotice({
                           type: 'ai_paste',
-                          message: 'External clipboard pasting / AI code injection intercepted. Paste is strictly disabled in proctored mode (-10 pts penalty).',
+                          message: `Clipboard paste blocked. Integrity dropped to ${nextIntegrity}% (< 40% threshold). Candidate flagged and assessment submitted.`,
                         });
                         setShowViolationModal(true);
-
-                        if (nextAi >= 2) {
-                          setTimeout(() => {
-                            handleTerminateCandidateForAI('Repeated clipboard pasting / AI code injection detected.');
-                          }, 800);
-                        }
-                        return nextAi;
-                      });
+                        setTimeout(() => {
+                          handleTerminateCandidateForAI(
+                            `Integrity dropped below 40% (${nextIntegrity}%) from repeated clipboard paste attempts.`
+                          );
+                        }, 600);
+                      } else {
+                        setViolationNotice({
+                          type: 'ai_paste',
+                          message: `External clipboard pasting is disabled. Integrity: ${nextIntegrity}% (flag & exit occurs below 40%).`,
+                        });
+                        setShowViolationModal(true);
+                      }
 
                       toast({
                         type: 'error',
-                        title: 'Paste Restricted / AI Flagged ⚠️',
-                        message: 'Copy-pasting is prohibited in proctored assessment mode (-10 pts penalty).',
+                        title: 'Paste Blocked ⚠️',
+                        message: `Copy-pasting is disabled in proctored mode. Integrity: ${nextIntegrity}%.`,
                       });
                     }}
-                    onContextMenu={(e) => e.preventDefault()}
-                    spellCheck={false}
-                    className="w-full h-full bg-[#0a0d12] text-neutral-100 p-4 font-mono text-xs leading-relaxed outline-none resize-none"
                     placeholder="Write your algorithmic solution here..."
                   />
                 </div>

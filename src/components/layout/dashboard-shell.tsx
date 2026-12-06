@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { SidebarProvider } from './sidebar';
 import { Topbar } from './topbar';
 import { createClient } from '@/lib/supabase/client';
@@ -18,8 +19,49 @@ interface DashboardShellProps {
 
 export function DashboardShell({ children, user }: DashboardShellProps) {
   const { toast } = useToast();
+  const pathname = usePathname();
+  const router = useRouter();
+
+  // Prevent test attendees from leaving /contests (e.g. accessing /discussions or /problems) before submitting
+  useEffect(() => {
+    if (pathname.startsWith('/contests')) return;
+    try {
+      const raw = localStorage.getItem('mergegrid_active_assessment_recovery');
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved?.contest && !saved.finished) {
+          toast({
+            type: 'warning',
+            title: 'Active Assessment Locked',
+            message: 'You cannot access other pages until you submit your active test.',
+          });
+          router.replace('/contests');
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }, [pathname, router, toast]);
 
   const handleSignOut = async () => {
+    try {
+      const raw = localStorage.getItem('mergegrid_active_assessment_recovery');
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved?.contest && !saved.finished) {
+          toast({
+            type: 'warning',
+            title: 'Submit Assessment First',
+            message: 'Please submit your active test before signing out.',
+          });
+          router.replace('/contests');
+          return;
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
     try {
       const supabase = createClient();
       await supabase.auth.signOut();
