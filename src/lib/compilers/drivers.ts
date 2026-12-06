@@ -121,8 +121,25 @@ outcomes = []
 cases.each do |c|
   args = _mg_deep_dup(c["args"])
   begin
-    res = ${spec.fnName}(${argConv})
-    val = ${postConv}
+    ${
+      spec.isClassDesign && spec.className === 'LRUCache'
+        ? `ops, vals = args[0][0], args[0][1]
+    obj = nil
+    val = []
+    ops.each_with_index do |op, idx|
+      if op == "LRUCache"
+        obj = LRUCache.new(vals[idx][0])
+        val << nil
+      elsif op == "get"
+        val << obj.get(vals[idx][0])
+      elsif op == "put"
+        obj.put(vals[idx][0], vals[idx][1])
+        val << nil
+      end
+    end`
+        : `res = ${spec.fnName}(${argConv})
+    val = ${postConv}`
+    }
     outcomes << { "id" => c["id"], "ok" => true, "val" => val }
   rescue StandardError => e
     outcomes << { "id" => c["id"], "ok" => false, "err" => "#{e.class}: #{e.message}" }
@@ -219,12 +236,22 @@ ${cleanedCode}
 
 $cases = json_decode(${JSON.stringify(casesJson)}, true);
 $outcomes = [];
-$sol = new Solution();
 foreach ($cases as $c) {
     $args = $c['args'];
     try {
+        ${
+          spec.isClassDesign && spec.className === 'LRUCache'
+            ? `$ops = $args[0][0]; $vals = $args[0][1];
+        $obj = null; $val = [];
+        for ($i = 0; $i < count($ops); $i++) {
+            if ($ops[$i] === 'LRUCache') { $obj = new LRUCache($vals[$i][0]); $val[] = null; }
+            elseif ($ops[$i] === 'get') { $val[] = $obj->get($vals[$i][0]); }
+            elseif ($ops[$i] === 'put') { $obj->put($vals[$i][0], $vals[$i][1]); $val[] = null; }
+        }`
+            : `$sol = new Solution();
         $res = $sol->${spec.fnName}(${argConv});
-        $val = ${postConv};
+        $val = ${postConv};`
+        }
         $outcomes[] = ['id' => $c['id'], 'ok' => true, 'val' => $val];
     } catch (Throwable $e) {
         $outcomes[] = ['id' => $c['id'], 'ok' => false, 'err' => $e->getMessage()];
@@ -279,6 +306,26 @@ export function buildCSharpDriver(
 
   const caseBlocks = testCases
     .map((tc) => {
+      if (spec.isClassDesign && spec.className === 'LRUCache') {
+        const [ops, vals] = tc.args[0] as [string[], number[][]];
+        const steps = ops
+          .map((op, i) => {
+            const sep = i > 0 ? 'sb.Append(","); ' : '';
+            if (op === 'LRUCache') return `${sep}cache = new LRUCache(${vals[i][0]}); sb.Append("null");`;
+            if (op === 'get') return `${sep}sb.Append(cache.Get(${vals[i][0]}));`;
+            return `${sep}cache.Put(${vals[i][0]}, ${vals[i][1]}); sb.Append("null");`;
+          })
+          .join(' ');
+        return `            try {
+                var sb = new StringBuilder("[");
+                LRUCache cache = null;
+                ${steps}
+                sb.Append("]");
+                outcomes.Add("{\\"id\\":\\"${tc.id}\\",\\"ok\\":true,\\"val\\":" + sb.ToString() + "}");
+            } catch (Exception ex) {
+                outcomes.Add("{\\"id\\":\\"${tc.id}\\",\\"ok\\":false,\\"err\\":\\"" + _MgEsc(ex.Message) + "\\"}");
+            }`;
+      }
       const callArgs = spec.params.map((p, i) => csharpValueLiteral(tc.args[i], p.type)).join(', ');
       let serExpr = '_MgJson(res)';
       if (spec.returnType === 'ListNode') serExpr = '_MgJson(_MgListToArr(res))';
@@ -363,7 +410,9 @@ public class Program {
     static string _MgJson(bool v) => v ? "true" : "false";
     static string _MgJson(string v) => v == null ? "null" : "\\"" + _MgEsc(v) + "\\"";
     static string _MgJson(int[] a) => a == null ? "[]" : "[" + string.Join(",", a) + "]";
+    static string _MgJson(string[] a) => a == null ? "[]" : "[" + string.Join(",", a.Select(s => _MgJson(s))) + "]";
     static string _MgJson(int[][] a) => a == null ? "[]" : "[" + string.Join(",", a.Select(r => _MgJson(r))) + "]";
+    static string _MgJson(IList<int> a) => a == null ? "[]" : "[" + string.Join(",", a) + "]";
     static string _MgJson(IList<IList<int>> a) => a == null ? "[]" : "[" + string.Join(",", a.Select(r => "[" + string.Join(",", r) + "]")) + "]";
     static string _MgJson(IList<IList<string>> a) => a == null ? "[]" : "[" + string.Join(",", a.Select(r => "[" + string.Join(",", r.Select(s => _MgJson(s))) + "]")) + "]";
 
@@ -481,6 +530,7 @@ fun _mgJson(v: Double): String = v.toString()
 fun _mgJson(v: Boolean): String = if (v) "true" else "false"
 fun _mgJson(v: String): String = "\\"" + _mgEsc(v) + "\\""
 fun _mgJson(a: IntArray): String = "[" + a.joinToString(",") + "]"
+fun _mgJson(a: Array<String>): String = "[" + a.joinToString(",") { _mgJson(it) } + "]"
 fun _mgJson(a: Array<IntArray>): String = "[" + a.joinToString(",") { _mgJson(it) } + "]"
 fun _mgJson(a: List<*>): String = "[" + a.joinToString(",") {
     when (it) {
@@ -609,6 +659,7 @@ func _mgJson(_ v: Double) -> String { return "\\(v)" }
 func _mgJson(_ v: Bool) -> String { return v ? "true" : "false" }
 func _mgJson(_ v: String) -> String { return "\\"" + _mgEsc(v) + "\\"" }
 func _mgJson(_ a: [Int]) -> String { return "[" + a.map { "\\($0)" }.joined(separator: ",") + "]" }
+func _mgJson(_ a: [String]) -> String { return "[" + a.map { _mgJson($0) }.joined(separator: ",") + "]" }
 func _mgJson(_ a: [[Int]]) -> String { return "[" + a.map { _mgJson($0) }.joined(separator: ",") + "]" }
 func _mgJson(_ a: [[String]]) -> String { return "[" + a.map { "[" + $0.map { _mgJson($0) }.joined(separator: ",") + "]" }.joined(separator: ",") + "]" }
 
@@ -830,12 +881,24 @@ ${userCode}
 void main() {
   final cases = jsonDecode(${JSON.stringify(casesJson)}) as List;
   final outcomes = <Map<String, dynamic>>[];
-  final sol = Solution();
   for (final c in cases) {
     final args = c['args'] as List;
     try {
+      ${
+        spec.isClassDesign && spec.className === 'LRUCache'
+          ? `final ops = List<String>.from(args[0][0] as List);
+      final vals = (args[0][1] as List).map((r) => List<int>.from((r as List).map((e) => (e as num).toInt()))).toList();
+      LRUCache? obj;
+      final val = <dynamic>[];
+      for (var i = 0; i < ops.length; i++) {
+        if (ops[i] == 'LRUCache') { obj = LRUCache(vals[i][0]); val.add(null); }
+        else if (ops[i] == 'get') { val.add(obj!.get(vals[i][0])); }
+        else if (ops[i] == 'put') { obj!.put(vals[i][0], vals[i][1]); val.add(null); }
+      }`
+          : `final sol = Solution();
       final res = sol.${spec.fnName}(${argConv});
-      final val = ${postConv};
+      final val = ${postConv};`
+      }
       outcomes.add({'id': c['id'], 'ok': true, 'val': val});
     } catch (e) {
       outcomes.add({'id': c['id'], 'ok': false, 'err': e.toString()});

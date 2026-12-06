@@ -454,13 +454,22 @@ function executeJsOrTs(
     };
   }
 
-  // Locate target function or class
+  // Locate target function or class (check inside VM context so `class`/`const`/`let` bindings are found)
   const targetName = spec?.fnName || (() => {
-    const m = jsCode.match(/(?:function\s+([a-zA-Z0-9_]+)|var\s+([a-zA-Z0-9_]+)\s*=|const\s+([a-zA-Z0-9_]+)\s*=|let\s+([a-zA-Z0-9_]+)\s*=)/);
-    return m ? m[1] || m[2] || m[3] || m[4] : '';
+    const m = jsCode.match(/(?:class\s+([a-zA-Z0-9_]+)|function\s+([a-zA-Z0-9_]+)|var\s+([a-zA-Z0-9_]+)\s*=|const\s+([a-zA-Z0-9_]+)\s*=|let\s+([a-zA-Z0-9_]+)\s*=)/);
+    return m ? m[1] || m[2] || m[3] || m[4] || m[5] : '';
   })();
 
-  if (!targetName || typeof context[targetName] !== 'function') {
+  let hasTargetCallable = typeof context[targetName] === 'function';
+  if (!hasTargetCallable && targetName && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(targetName)) {
+    try {
+      hasTargetCallable = Boolean(vm.runInContext(`typeof ${targetName} === 'function'`, context));
+    } catch {
+      hasTargetCallable = false;
+    }
+  }
+
+  if (!targetName || !hasTargetCallable) {
     return {
       results: [],
       compileError: makeDiagnosticFromLine(
@@ -1605,6 +1614,89 @@ export function isSandboxInfraError(text: string): boolean {
   );
 }
 
+function isLocalSpawnFailure(err: any): boolean {
+  const code = String(err?.code || '').toUpperCase();
+  const msg = String(err?.message || '');
+  const stderr = String(err?.stderr || '');
+  if (code === 'ENOENT' || code === 'EPERM' || code === 'EACCES' || code === 'UNKNOWN') {
+    return true;
+  }
+  if (/spawn\s+(UNKNOWN|ENOENT|EPERM|EACCES)|DLL Relocation|ResourceUnavailable|ApplicationFailedException/i.test(`${msg}\n${stderr}`)) {
+    return true;
+  }
+  return false;
+}
+
+const dynamicGodboltCache = new Map<SupportedLanguage, string>();
+const dynamicWandboxCache = new Map<SupportedLanguage, string>();
+
+async function resolveLiveGodboltId(lang: SupportedLanguage, gbLang: string, fallbackId: string): Promise<string> {
+  if (dynamicGodboltCache.has(lang)) return dynamicGodboltCache.get(lang)!;
+  try {
+    const res = await fetch(
+      `https://godbolt.org/api/compilers/${encodeURIComponent(gbLang)}?fields=id,supportsExecute`,
+      { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(3000) }
+    );
+    if (res.ok) {
+      const list: Array<{ id: string; supportsExecute?: boolean }> = await res.json();
+      const execList = list.filter((c) => c.supportsExecute !== false);
+      const preferred =
+        lang === 'cpp'
+          ? execList.filter((c) => /^g\d+$/.test(c.id))
+          : lang === 'c'
+          ? execList.filter((c) => /^cg\d+$/.test(c.id))
+          : lang === 'java'
+          ? execList.filter((c) => /^java\d+$/.test(c.id))
+          : lang === 'python'
+          ? execList.filter((c) => /^python3\d+$/.test(c.id))
+          : lang === 'go'
+          ? execList.filter((c) => /^gl\d+$/.test(c.id))
+          : lang === 'rust'
+          ? execList.filter((c) => /^r\d+$/.test(c.id))
+          : execList;
+      const picked = (preferred.length > 0 ? preferred : execList).pop()?.id || fallbackId;
+      dynamicGodboltCache.set(lang, picked);
+      return picked;
+    }
+  } catch {
+    // Use fallback
+  }
+  return fallbackId;
+}
+
+async function resolveLiveWandboxId(lang: SupportedLanguage, fallbackId: string): Promise<string> {
+  if (dynamicWandboxCache.has(lang)) return dynamicWandboxCache.get(lang)!;
+  try {
+    const res = await fetch('https://wandbox.org/api/list.json', { signal: AbortSignal.timeout(3500) });
+    if (res.ok) {
+      const list: Array<{ name: string; language?: string }> = await res.json();
+      const predMap: Partial<Record<SupportedLanguage, (n: string, l?: string) => boolean>> = {
+        python: (n) => n.startsWith('cpython-3') || n === 'cpython-head',
+        cpp: (n, l) => l === 'C++' && n.startsWith('gcc-') && !n.endsWith('-c'),
+        c: (n, l) => l === 'C' && n.startsWith('gcc-') && n.endsWith('-c'),
+        java: (n, l) => l === 'Java' || n.startsWith('openjdk-'),
+        go: (n, l) => l === 'Go' || n.startsWith('go-'),
+        rust: (n, l) => l === 'Rust' || n.startsWith('rust-'),
+        csharp: (n, l) => l === 'C#' || n.startsWith('mono-'),
+        ruby: (n, l) => l === 'Ruby' || n.startsWith('ruby-'),
+        php: (n, l) => l === 'PHP' || n.startsWith('php-'),
+        scala: (n, l) => l === 'Scala' || n.startsWith('scala-'),
+      };
+      const pred = predMap[lang];
+      if (pred) {
+        const matched = list.filter((i) => pred(i.name, i.language)).map((i) => i.name);
+        const stable = matched.filter((n) => !n.endsWith('-head'));
+        const picked = stable.pop() || matched.pop() || fallbackId;
+        dynamicWandboxCache.set(lang, picked);
+        return picked;
+      }
+    }
+  } catch {
+    // Use fallback
+  }
+  return fallbackId;
+}
+
 async function runViaRemoteSandbox(
   lang: SupportedLanguage,
   sourceCode: string,
@@ -1702,24 +1794,39 @@ async function runViaRemoteSandbox(
       php: 'php-8.3.0',
       scala: 'scala-3.3.1',
     };
-    const compiler = defaults[lang];
-    if (!compiler) throw new Error('no wandbox compiler');
-    const payload: Record<string, unknown> = { compiler, code: codeToSend };
-    if (lang === 'cpp') payload.options = 'c++17';
-    const res = await fetch('https://wandbox.org/api/compile.json', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(5500),
-    });
-    if (!res.ok) throw new Error('wandbox http error');
-    const data = await res.json();
-    const errText = [data.compiler_error, data.compiler_message, data.program_error].filter(Boolean).join('\n');
-    const outText = data.program_output || '';
-    if (isSandboxInfraError(errText) || isSandboxInfraError(outText)) {
-      throw new Error('wandbox infra error');
+    const defaultId = defaults[lang];
+    if (!defaultId) throw new Error('no wandbox compiler');
+
+    let compiler = dynamicWandboxCache.get(lang) || defaultId;
+    for (let retry = 0; retry < 2; retry++) {
+      const payload: Record<string, unknown> = { compiler, code: codeToSend };
+      if (lang === 'cpp') payload.options = 'c++17';
+      const res = await fetch('https://wandbox.org/api/compile.json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(5500),
+      });
+      if (!res.ok) {
+        if (retry === 0) {
+          compiler = await resolveLiveWandboxId(lang, defaultId);
+          continue;
+        }
+        throw new Error('wandbox http error');
+      }
+      const data = await res.json();
+      const errText = [data.compiler_error, data.compiler_message, data.program_error].filter(Boolean).join('\n');
+      const outText = data.program_output || '';
+      if (/unknown compiler/i.test(errText) && retry === 0) {
+        compiler = await resolveLiveWandboxId(lang, defaultId);
+        continue;
+      }
+      if (isSandboxInfraError(errText) || isSandboxInfraError(outText)) {
+        throw new Error('wandbox infra error');
+      }
+      return { stdout: outText, stderr: errText, exitCode: Number(data.status ?? (data.compiler_error ? 1 : 0)) };
     }
-    return { stdout: outText, stderr: errText, exitCode: Number(data.status ?? (data.compiler_error ? 1 : 0)) };
+    throw new Error('wandbox exhausted');
   };
 
   const tryGodboltFast = async (): Promise<{ stdout: string; stderr: string; exitCode: number }> => {
@@ -1739,48 +1846,76 @@ async function runViaRemoteSandbox(
     };
     const gb = gbMap[lang];
     if (!gb) throw new Error('no godbolt compiler');
-    const res = await fetch(`https://godbolt.org/api/compiler/${encodeURIComponent(gb.id)}/compile`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        source: codeToSend,
-        lang: gb.lang,
-        options: { userArguments: gb.args, compilerOptions: { executorRequest: true } },
-      }),
-      signal: AbortSignal.timeout(5500),
-    });
-    if (!res.ok) throw new Error('godbolt http error');
-    const data = await res.json();
-    const buildErr = (data.execResult?.buildResult?.stderr || data.stderr || [])
-      .map((l: { text?: string }) => l.text || '')
-      .join('\n');
-    const runOut = (data.execResult?.stdout || []).map((l: { text?: string }) => l.text || '').join('\n');
-    const runErr = (data.execResult?.stderr || []).map((l: { text?: string }) => l.text || '').join('\n');
-    const combinedErr = [buildErr, runErr].filter(Boolean).join('\n');
-    if (isSandboxInfraError(combinedErr) || (!runOut && !combinedErr && data.didExecute === false)) {
-      throw new Error('godbolt infra error');
+
+    let compilerId = dynamicGodboltCache.get(lang) || gb.id;
+    for (let retry = 0; retry < 2; retry++) {
+      const res = await fetch(`https://godbolt.org/api/compiler/${encodeURIComponent(compilerId)}/compile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          source: codeToSend,
+          lang: gb.lang,
+          options: {
+            userArguments: gb.args,
+            compilerOptions: { executorRequest: true, skipAsm: true },
+            filters: { execute: true, binary: true },
+          },
+        }),
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!res.ok) {
+        if (retry === 0) {
+          compilerId = await resolveLiveGodboltId(lang, gb.lang, gb.id);
+          continue;
+        }
+        throw new Error('godbolt http error');
+      }
+      const data = await res.json();
+      const buildErr = (data.execResult?.buildResult?.stderr || data.stderr || [])
+        .map((l: { text?: string }) => l.text || '')
+        .join('\n');
+      const runOut = (data.execResult?.stdout || []).map((l: { text?: string }) => l.text || '').join('\n');
+      const runErr = (data.execResult?.stderr || []).map((l: { text?: string }) => l.text || '').join('\n');
+      const combinedErr = [buildErr, runErr, data.err].filter(Boolean).join('\n');
+      if ((data.err || /unknown compiler/i.test(combinedErr)) && retry === 0) {
+        compilerId = await resolveLiveGodboltId(lang, gb.lang, gb.id);
+        continue;
+      }
+      if (isSandboxInfraError(combinedErr) || (!runOut && !combinedErr && data.didExecute === false)) {
+        throw new Error('godbolt infra error');
+      }
+      return { stdout: runOut, stderr: combinedErr, exitCode: data.execResult?.code ?? data.code ?? 0 };
     }
-    return { stdout: runOut, stderr: combinedErr, exitCode: data.execResult?.code ?? data.code ?? 0 };
+    throw new Error('godbolt exhausted');
   };
 
   const tryCodapiFast = async (): Promise<{ stdout: string; stderr: string; exitCode: number }> => {
-    const codapiMap: Partial<Record<SupportedLanguage, string>> = {
-      python: 'python',
-      cpp: 'cpp',
-      c: 'c',
-      java: 'java',
-      go: 'go',
-      rust: 'rust',
-      ruby: 'ruby',
-      php: 'php',
+    const codapiMap: Partial<Record<SupportedLanguage, { sandbox: string; file: string }>> = {
+      python: { sandbox: 'python', file: 'main.py' },
+      cpp: { sandbox: 'cpp', file: 'main.cpp' },
+      c: { sandbox: 'c', file: 'main.c' },
+      java: { sandbox: 'java', file: 'Main.java' },
+      go: { sandbox: 'go', file: 'main.go' },
+      rust: { sandbox: 'rust', file: 'main.rs' },
+      csharp: { sandbox: 'csharp', file: 'Program.cs' },
+      kotlin: { sandbox: 'kotlin', file: 'main.kt' },
+      swift: { sandbox: 'swift', file: 'main.swift' },
+      ruby: { sandbox: 'ruby', file: 'main.rb' },
+      php: { sandbox: 'php', file: 'main.php' },
+      scala: { sandbox: 'scala', file: 'Main.scala' },
+      dart: { sandbox: 'dart', file: 'main.dart' },
     };
-    const sandbox = codapiMap[lang];
-    if (!sandbox) throw new Error('no codapi sandbox');
+    const specCodapi = codapiMap[lang];
+    if (!specCodapi) throw new Error('no codapi sandbox');
+    const filesPayload: Record<string, string> =
+      lang === 'java' && extraFiles
+        ? { 'Main.java': sourceCode, ...extraFiles }
+        : { [specCodapi.file]: codeToSend };
     const res = await fetch('https://api.codapi.org/v1/exec', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sandbox, command: 'run', files: { '': codeToSend } }),
-      signal: AbortSignal.timeout(5500),
+      body: JSON.stringify({ sandbox: specCodapi.sandbox, command: 'run', files: filesPayload }),
+      signal: AbortSignal.timeout(6500),
     });
     if (!res.ok) throw new Error('codapi http error');
     const data = await res.json();
@@ -1789,7 +1924,13 @@ async function runViaRemoteSandbox(
     if (isSandboxInfraError(errText) || (!outText && !errText)) {
       throw new Error('codapi infra error');
     }
-    return { stdout: outText, stderr: errText, exitCode: data.ok === false ? 1 : 0 };
+    const exitCode =
+      typeof data.exit_code === 'number'
+        ? data.exit_code
+        : data.ok === false
+        ? 1
+        : 0;
+    return { stdout: outText, stderr: errText, exitCode };
   };
 
   try {
@@ -1906,52 +2047,61 @@ async function executeCompiledLanguage(
     if (lang === 'java') {
       const mainCode = buildJavaDriver(spec, testCases, marker);
       const userFile = spec.isClassDesign ? `${spec.className}.java` : 'Solution.java';
-      const normalizedUserCode = `import java.util.*;\n${code}`;
+      const cleanedLocalJava = code.replace(/\bpackage\s+[A-Za-z0-9_.]+\s*;/g, '');
+      const normalizedUserCode = `import java.util.*;\n${cleanedLocalJava}`;
 
       const javaBins = await resolveJavaBinaries();
       if (javaBins) {
         await fs.writeFile(path.join(tmpDir, 'Main.java'), mainCode, 'utf8');
         await fs.writeFile(path.join(tmpDir, userFile), normalizedUserCode, 'utf8');
 
+        let localJavacOk = false;
         try {
           await execFileAsync(javaBins.javac, ['Main.java', userFile], {
             cwd: tmpDir,
             timeout: 6000,
           });
+          localJavacOk = true;
         } catch (compErr: any) {
-          const stderr = compErr?.stderr || compErr?.message || 'Java compilation failed';
-          const loc = parseCompilerErrorLocation(stderr, 1);
-          return {
-            results: [],
-            compileError: makeDiagnosticFromLine(
-              'CompilationError',
-              loc.message,
-              code,
-              loc.line,
-              loc.column,
-              `javac failed to compile your Java code: ${loc.message}`,
-              'Check method signatures, imports, semicolons, and return types.'
-            ),
-          };
+          if (!isLocalSpawnFailure(compErr)) {
+            const stderr = compErr?.stderr || compErr?.message || 'Java compilation failed';
+            const loc = parseCompilerErrorLocation(stderr, 1);
+            return {
+              results: [],
+              compileError: makeDiagnosticFromLine(
+                'CompilationError',
+                loc.message,
+                code,
+                loc.line,
+                loc.column,
+                `javac failed to compile your Java code: ${loc.message}`,
+                'Check method signatures, imports, semicolons, and return types.'
+              ),
+            };
+          }
         }
 
-        try {
-          const { stdout } = await execFileAsync(javaBins.java, ['-Xmx256m', 'Main'], {
-            cwd: tmpDir,
-            timeout: 4000,
-          });
-          const parsed = parseMarkedResults(stdout, marker, spec, testCases);
-          if (parsed) return { results: parsed };
-        } catch (runErr: any) {
-          const isTimeout = runErr?.killed;
-          return {
-            results: [],
-            compileError: makeDiagnosticFromLine(
-              isTimeout ? 'TimeLimitExceeded' : 'RuntimeError',
-              isTimeout ? 'Time Limit Exceeded (>4000ms)' : runErr?.stderr || runErr?.message || 'Java runtime error',
-              code
-            ),
-          };
+        if (localJavacOk) {
+          try {
+            const { stdout } = await execFileAsync(javaBins.java, ['-Xmx256m', 'Main'], {
+              cwd: tmpDir,
+              timeout: 4000,
+            });
+            const parsed = parseMarkedResults(stdout, marker, spec, testCases);
+            if (parsed) return { results: parsed };
+          } catch (runErr: any) {
+            if (!isLocalSpawnFailure(runErr)) {
+              const isTimeout = runErr?.killed;
+              return {
+                results: [],
+                compileError: makeDiagnosticFromLine(
+                  isTimeout ? 'TimeLimitExceeded' : 'RuntimeError',
+                  isTimeout ? 'Time Limit Exceeded (>4000ms)' : runErr?.stderr || runErr?.message || 'Java runtime error',
+                  code
+                ),
+              };
+            }
+          }
         }
       }
 
@@ -2001,23 +2151,25 @@ async function executeCompiledLanguage(
           const parsed = parseMarkedResults(stdout, marker, spec, testCases);
           if (parsed) return { results: parsed };
         } catch (err: any) {
-          const stderr = err?.stderr || err?.message || 'Python execution error';
-          if (err?.killed) {
+          if (!isLocalSpawnFailure(err)) {
+            const stderr = err?.stderr || err?.message || 'Python execution error';
+            if (err?.killed) {
+              return {
+                results: [],
+                compileError: makeDiagnosticFromLine('TimeLimitExceeded', 'Time Limit Exceeded (>4000ms)', code),
+              };
+            }
+            const loc = parseCompilerErrorLocation(stderr, userLineOffset);
             return {
               results: [],
-              compileError: makeDiagnosticFromLine('TimeLimitExceeded', 'Time Limit Exceeded (>4000ms)', code),
+              compileError: makeDiagnosticFromLine(
+                stderr.includes('IndentationError') ? 'IndentationError' : 'SyntaxError',
+                loc.message,
+                code,
+                loc.line
+              ),
             };
           }
-          const loc = parseCompilerErrorLocation(stderr, userLineOffset);
-          return {
-            results: [],
-            compileError: makeDiagnosticFromLine(
-              stderr.includes('IndentationError') ? 'IndentationError' : 'SyntaxError',
-              loc.message,
-              code,
-              loc.line
-            ),
-          };
         }
       }
 
@@ -2072,9 +2224,8 @@ async function executeCompiledLanguage(
           });
           localCompiled = true;
         } catch (compErr: any) {
-          const stderr = compErr?.stderr || compErr?.message || '';
-          // If local MinGW DLL relocation fails in restricted sandboxes, fall through to remote compiler
-          if (!/DLL Relocation|ResourceUnavailable|ApplicationFailedException/i.test(stderr)) {
+          if (!isLocalSpawnFailure(compErr)) {
+            const stderr = compErr?.stderr || compErr?.message || '';
             const loc = parseCompilerErrorLocation(stderr, userLineOffset);
             return {
               results: [],
@@ -2095,14 +2246,16 @@ async function executeCompiledLanguage(
             const parsed = parseMarkedResults(stdout, marker, spec, testCases);
             if (parsed) return { results: parsed };
           } catch (runErr: any) {
-            return {
-              results: [],
-              compileError: makeDiagnosticFromLine(
-                runErr?.killed ? 'TimeLimitExceeded' : 'RuntimeError',
-                runErr?.killed ? 'Time Limit Exceeded (>4000ms)' : runErr?.stderr || 'C++ runtime crash',
-                code
-              ),
-            };
+            if (!isLocalSpawnFailure(runErr)) {
+              return {
+                results: [],
+                compileError: makeDiagnosticFromLine(
+                  runErr?.killed ? 'TimeLimitExceeded' : 'RuntimeError',
+                  runErr?.killed ? 'Time Limit Exceeded (>4000ms)' : runErr?.stderr || 'C++ runtime crash',
+                  code
+                ),
+              };
+            }
           }
         }
       }
@@ -2153,12 +2306,14 @@ async function executeCompiledLanguage(
           const parsed = parseMarkedResults(stdout, marker, spec, testCases);
           if (parsed) return { results: parsed };
         } catch (err: any) {
-          const stderr = err?.stderr || err?.message || 'Go execution error';
-          const loc = parseCompilerErrorLocation(stderr, 0);
-          return {
-            results: [],
-            compileError: makeDiagnosticFromLine('CompilationError', loc.message, code, loc.line, loc.column),
-          };
+          if (!isLocalSpawnFailure(err)) {
+            const stderr = err?.stderr || err?.message || 'Go execution error';
+            const loc = parseCompilerErrorLocation(stderr, 0);
+            return {
+              results: [],
+              compileError: makeDiagnosticFromLine('CompilationError', loc.message, code, loc.line, loc.column),
+            };
+          }
         }
       }
 
@@ -2204,12 +2359,14 @@ async function executeCompiledLanguage(
           const parsed = parseMarkedResults(stdout, marker, spec, testCases);
           if (parsed) return { results: parsed };
         } catch (err: any) {
-          const stderr = err?.stderr || err?.message || 'Rust compilation error';
-          const loc = parseCompilerErrorLocation(stderr, userLineOffset);
-          return {
-            results: [],
-            compileError: makeDiagnosticFromLine('CompilationError', loc.message, code, loc.line, loc.column),
-          };
+          if (!isLocalSpawnFailure(err)) {
+            const stderr = err?.stderr || err?.message || 'Rust compilation error';
+            const loc = parseCompilerErrorLocation(stderr, userLineOffset);
+            return {
+              results: [],
+              compileError: makeDiagnosticFromLine('CompilationError', loc.message, code, loc.line, loc.column),
+            };
+          }
         }
       }
 
@@ -2255,8 +2412,8 @@ async function executeCompiledLanguage(
           });
           localCompiled = true;
         } catch (compErr: any) {
-          const stderr = compErr?.stderr || compErr?.message || '';
-          if (!/DLL Relocation|ResourceUnavailable|ApplicationFailedException/i.test(stderr)) {
+          if (!isLocalSpawnFailure(compErr)) {
+            const stderr = compErr?.stderr || compErr?.message || '';
             const loc = parseCompilerErrorLocation(stderr, userLineOffset);
             return {
               results: [],
@@ -2271,14 +2428,16 @@ async function executeCompiledLanguage(
             const parsed = parseMarkedResults(stdout, marker, spec, testCases);
             if (parsed) return { results: parsed };
           } catch (runErr: any) {
-            return {
-              results: [],
-              compileError: makeDiagnosticFromLine(
-                runErr?.killed ? 'TimeLimitExceeded' : 'RuntimeError',
-                runErr?.killed ? 'Time Limit Exceeded (>4000ms)' : runErr?.stderr || 'C runtime crash',
-                code
-              ),
-            };
+            if (!isLocalSpawnFailure(runErr)) {
+              return {
+                results: [],
+                compileError: makeDiagnosticFromLine(
+                  runErr?.killed ? 'TimeLimitExceeded' : 'RuntimeError',
+                  runErr?.killed ? 'Time Limit Exceeded (>4000ms)' : runErr?.stderr || 'C runtime crash',
+                  code
+                ),
+              };
+            }
           }
         }
       }
