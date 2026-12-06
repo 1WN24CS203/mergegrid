@@ -75,50 +75,61 @@ export function DeleteAccountModal({
     setIsDeleting(true);
 
     try {
-      // 1. Call server-side deletion endpoint
-      let activeUserId = userId;
       const supabase = createClient();
       const {
         data: { user },
       } = await supabase.auth.getUser();
 
-      if (user) {
-        activeUserId = user.id;
-        try {
-          await supabase.from('user_solved_problems').delete().eq('user_id', user.id);
-          await supabase.from('user_preferences').delete().eq('user_id', user.id);
-          await supabase.from('profiles').delete().eq('id', user.id);
-        } catch {
-          // Continue
-        }
-      }
+      const activeUserId = user?.id || userId || 'current-user';
 
-      await fetch('/api/account/delete', {
+      // 1. Server-side deletion via authenticated session + delete_my_account() RPC + admin cleanup
+      const deleteRes = await fetch('/api/account/delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: activeUserId || 'current-user',
+          userId: activeUserId,
           confirmationPhrase: 'DELETE MY ACCOUNT FOREVER',
         }),
       });
 
-      // 2. Sign out of Supabase
-      try {
-        await supabase.auth.signOut();
-      } catch {
-        // Continue
+      const deleteJson = await deleteRes.json().catch(() => ({}));
+      if (!deleteRes.ok) {
+        throw new Error(deleteJson.error || 'Account deletion request failed.');
       }
 
-      // 3. Clear all local records and demo session cookies
+      // 2. Ensure client-side RPC/session revocation is also complete
+      if (user && !deleteJson.deletedViaRpc) {
+        try {
+          await supabase.rpc('delete_my_account');
+        } catch {
+          // Ignore if already removed or RPC not applied yet
+        }
+      }
+
       try {
-        localStorage.removeItem('mergegrid_user_profile');
-        localStorage.removeItem('mergegrid_solved_problems');
-        localStorage.removeItem('mergegrid_theme');
-        localStorage.removeItem('mergegrid_groups');
-        localStorage.removeItem('mergegrid_contests');
-        localStorage.removeItem('mergegrid_github_commits');
-        localStorage.removeItem('mergegrid_custom_problems');
-        document.cookie = 'mergegrid_demo_session=; path=/; max-age=0';
+        await supabase.auth.signOut({ scope: 'global' });
+      } catch {
+        // Continue (auth row may already be deleted)
+      }
+
+      // 3. Purge ALL mergegrid_* and Supabase auth tokens from localStorage, sessionStorage & cookies
+      try {
+        Object.keys(localStorage).forEach((key) => {
+          if (key.startsWith('mergegrid_') || key.startsWith('sb-')) {
+            localStorage.removeItem(key);
+          }
+        });
+        Object.keys(sessionStorage).forEach((key) => {
+          if (key.startsWith('mergegrid_') || key.startsWith('sb-')) {
+            sessionStorage.removeItem(key);
+          }
+        });
+        document.cookie.split(';').forEach((cookieStr) => {
+          const name = cookieStr.split('=')[0]?.trim();
+          if (name && (name.startsWith('mergegrid_') || name.startsWith('sb-'))) {
+            document.cookie = `${name}=; path=/; max-age=0`;
+          }
+        });
       } catch {
         // Continue
       }
@@ -126,12 +137,14 @@ export function DeleteAccountModal({
       toast({
         type: 'info',
         title: 'Account Permanently Deleted 🗑️',
-        message: 'All your profile data, achievements, and account credentials have been removed.',
+        message:
+          deleteJson.message ||
+          'All your profile data, achievements, and account credentials have been removed.',
       });
 
       handleResetAndClose();
-      router.push('/login');
-      router.refresh();
+      // Hard navigation clears all in-memory React state cleanly
+      window.location.href = '/login';
     } catch (err: any) {
       toast({
         type: 'error',

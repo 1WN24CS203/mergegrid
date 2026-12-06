@@ -141,6 +141,11 @@ CREATE POLICY "Users can update their own profile"
   ON public.profiles FOR UPDATE
   USING (auth.uid() = id);
 
+DROP POLICY IF EXISTS "Users can delete their own profile" ON public.profiles;
+CREATE POLICY "Users can delete their own profile"
+  ON public.profiles FOR DELETE
+  USING (auth.uid() = id);
+
 -- Custom Problems: Anyone can view, authenticated users or community can insert
 DROP POLICY IF EXISTS "Custom problems are viewable by everyone" ON public.custom_problems;
 CREATE POLICY "Custom problems are viewable by everyone"
@@ -187,6 +192,11 @@ CREATE POLICY "Users can insert their own preferences"
 DROP POLICY IF EXISTS "Users can update their own preferences" ON public.user_preferences;
 CREATE POLICY "Users can update their own preferences"
   ON public.user_preferences FOR UPDATE
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can delete their own preferences" ON public.user_preferences;
+CREATE POLICY "Users can delete their own preferences"
+  ON public.user_preferences FOR DELETE
   USING (auth.uid() = user_id);
 
 -- ====================================================================
@@ -365,6 +375,11 @@ CREATE POLICY "Group leaders can update their group"
   ON public.groups FOR UPDATE
   USING (auth.uid() = leader_id);
 
+DROP POLICY IF EXISTS "Group leaders can delete their group" ON public.groups;
+CREATE POLICY "Group leaders can delete their group"
+  ON public.groups FOR DELETE
+  USING (auth.uid() = leader_id);
+
 -- Group Members Policies
 DROP POLICY IF EXISTS "Group members are viewable by everyone" ON public.group_members;
 CREATE POLICY "Group members are viewable by everyone"
@@ -414,6 +429,11 @@ DROP POLICY IF EXISTS "Users can record their own assessment results" ON public.
 CREATE POLICY "Users can record their own assessment results"
   ON public.user_assessment_results FOR INSERT
   WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can delete their own assessment results" ON public.user_assessment_results;
+CREATE POLICY "Users can delete their own assessment results"
+  ON public.user_assessment_results FOR DELETE
+  USING (auth.uid() = user_id);
 
 -- Proctor Incidents Policies (Flagged by proctoring; ONLY that contest's organizer can dismiss)
 ALTER TABLE public.proctor_incidents ENABLE ROW LEVEL SECURITY;
@@ -494,3 +514,37 @@ CREATE INDEX IF NOT EXISTS idx_groups_type ON public.groups (group_type);
 CREATE INDEX IF NOT EXISTS idx_group_members_group_user ON public.group_members (group_id, user_id);
 CREATE INDEX IF NOT EXISTS idx_contests_group ON public.contests (group_id);
 CREATE INDEX IF NOT EXISTS idx_contests_status ON public.contests (status);
+
+-- ====================================================================
+-- COMPLETE SELF-SERVICE ACCOUNT DELETION RPC (Works without service_role key)
+-- Deletes all user-owned public rows AND auth.users row for auth.uid()
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public.delete_my_account()
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+
+  DELETE FROM public.user_solved_problems WHERE user_id = v_uid;
+  DELETE FROM public.user_preferences WHERE user_id = v_uid;
+  DELETE FROM public.user_assessment_results WHERE user_id = v_uid;
+  DELETE FROM public.proctor_incidents WHERE user_id = v_uid;
+  DELETE FROM public.group_members WHERE user_id = v_uid;
+  DELETE FROM public.contests WHERE created_by = v_uid;
+  DELETE FROM public.groups WHERE leader_id = v_uid;
+  DELETE FROM public.profiles WHERE id = v_uid;
+  DELETE FROM auth.users WHERE id = v_uid;
+
+  RETURN jsonb_build_object('deleted', true, 'user_id', v_uid);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.delete_my_account() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.delete_my_account() TO authenticated;
