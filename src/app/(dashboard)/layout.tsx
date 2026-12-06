@@ -13,6 +13,8 @@ function hasSupabaseAuthCookie(allCookies: Array<{ name: string; value: string }
 async function DashboardSessionShell({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
   const demoCookie = cookieStore.get('mergegrid_demo_session')?.value;
+  const demoOnboardedCookie = cookieStore.get('mergegrid_demo_onboarded')?.value;
+  const onboardedUidCookie = cookieStore.get('mergegrid_onboarded_uid')?.value;
   const hasAuthCookie = hasSupabaseAuthCookie(cookieStore.getAll());
 
   let userId: string | null = null;
@@ -59,11 +61,15 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
           profile = profileResult.data;
         }
 
-        const hasOnboardedMeta = userMeta?.onboarded === true;
+        const hasOnboardedMeta =
+          (userMeta?.onboarded === true || onboardedUidCookie === userId) &&
+          userMeta?.account_deleted !== true;
         const hasConfiguredCollege =
-          Boolean(profile?.college) && profile?.college !== 'Engineering Guild';
+          profileResult === null
+            ? true
+            : Boolean(profile?.college) && profile?.college !== 'Engineering Guild';
 
-        if (!hasOnboardedMeta && !hasConfiguredCollege && !demoCookie) {
+        if ((!hasOnboardedMeta || !hasConfiguredCollege) && !demoCookie) {
           redirect('/onboarding');
         }
 
@@ -108,6 +114,10 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
 
   if (!userId && !demoCookie) {
     redirect('/login');
+  }
+
+  if (!userId && demoCookie && !demoOnboardedCookie) {
+    redirect('/onboarding');
   }
 
   const userData = userId

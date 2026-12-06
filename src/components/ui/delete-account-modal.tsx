@@ -97,9 +97,19 @@ export function DeleteAccountModal({
         throw new Error(deleteJson.error || 'Account deletion request failed.');
       }
 
-      // 2. Ensure client-side RPC/session revocation is also complete
+      // 2. Ensure client-side metadata wipe + RPC fallback is also executed if server session lacked it
       if (user && !deleteJson.deletedViaRpc) {
         try {
+          await supabase.auth.updateUser({
+            data: {
+              onboarded: false,
+              account_deleted: true,
+              display_name: null,
+              full_name: null,
+              user_name: null,
+              college: null,
+            },
+          });
           await supabase.rpc('delete_my_account');
         } catch {
           // Ignore if already removed or RPC not applied yet
@@ -124,6 +134,9 @@ export function DeleteAccountModal({
             sessionStorage.removeItem(key);
           }
         });
+        document.cookie = 'mergegrid_demo_session=; path=/; max-age=0';
+        document.cookie = 'mergegrid_demo_onboarded=; path=/; max-age=0';
+        document.cookie = 'mergegrid_onboarded_uid=; path=/; max-age=0';
         document.cookie.split(';').forEach((cookieStr) => {
           const name = cookieStr.split('=')[0]?.trim();
           if (name && (name.startsWith('mergegrid_') || name.startsWith('sb-'))) {

@@ -26,6 +26,8 @@ export async function GET(request: Request) {
           .eq('id', user.id)
           .maybeSingle();
 
+        const wasPreviouslyDeleted = user.user_metadata?.account_deleted === true;
+
         if (!existingProfile) {
           const username =
             user.user_metadata?.user_name ||
@@ -53,18 +55,26 @@ export async function GET(request: Request) {
           });
         }
 
-        // Require initial setup (/onboarding) for new GitHub signups or un-onboarded profiles
-        const hasOnboardedMeta = user.user_metadata?.onboarded === true;
+        // Require initial setup (/onboarding) for ANY new/un-onboarded GitHub user or re-created deleted user
+        const hasOnboardedMeta = user.user_metadata?.onboarded === true && !wasPreviouslyDeleted;
         const hasConfiguredCollege =
           Boolean(existingProfile?.college) && existingProfile?.college !== 'Engineering Guild';
 
-        if (!hasOnboardedMeta && !hasConfiguredCollege) {
-          return NextResponse.redirect(
+        if (!hasOnboardedMeta || !existingProfile || !hasConfiguredCollege) {
+          const res = NextResponse.redirect(
             `${origin}/onboarding?redirect=${encodeURIComponent(redirect)}`
           );
+          res.cookies.delete('mergegrid_onboarded_uid');
+          return res;
         }
 
-        return NextResponse.redirect(`${origin}${redirect}`);
+        const res = NextResponse.redirect(`${origin}${redirect}`);
+        res.cookies.set('mergegrid_onboarded_uid', user.id, {
+          path: '/',
+          maxAge: 60 * 60 * 24 * 365,
+          sameSite: 'lax',
+        });
+        return res;
       }
 
       if (error) {

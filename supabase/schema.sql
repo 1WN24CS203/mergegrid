@@ -536,6 +536,7 @@ SET search_path = public, auth
 AS $$
 DECLARE
   v_uid UUID := auth.uid();
+  v_auth_deleted BOOLEAN := FALSE;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Not authenticated';
@@ -549,9 +550,21 @@ BEGIN
   DELETE FROM public.contests WHERE created_by = v_uid;
   DELETE FROM public.groups WHERE leader_id = v_uid;
   DELETE FROM public.profiles WHERE id = v_uid;
-  DELETE FROM auth.users WHERE id = v_uid;
 
-  RETURN jsonb_build_object('deleted', true, 'user_id', v_uid);
+  -- Try deleting auth.users inside a nested sub-transaction so public table deletions never roll back
+  BEGIN
+    DELETE FROM auth.users WHERE id = v_uid;
+    v_auth_deleted := FOUND;
+  EXCEPTION WHEN OTHERS THEN
+    v_auth_deleted := FALSE;
+  END;
+
+  RETURN jsonb_build_object(
+    'deleted', true,
+    'deleted_public', true,
+    'deleted_auth', v_auth_deleted,
+    'user_id', v_uid
+  );
 END;
 $$;
 

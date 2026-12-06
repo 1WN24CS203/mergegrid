@@ -44,6 +44,23 @@ function LoginForm() {
 
   const handleDemoLogin = () => {
     document.cookie = 'mergegrid_demo_session=developer; path=/; max-age=86400; SameSite=Lax';
+    let hasSavedDemoProfile = false;
+    try {
+      const raw = localStorage.getItem('mergegrid_user_profile');
+      const parsed = raw ? JSON.parse(raw) : null;
+      hasSavedDemoProfile = Boolean(parsed?.username && parsed?.college && parsed.college !== 'Engineering Guild');
+    } catch {
+      // Ignore
+    }
+
+    if (!hasSavedDemoProfile) {
+      document.cookie = 'mergegrid_demo_onboarded=; path=/; max-age=0';
+      toast({ type: 'info', title: 'Initial Setup Required', message: 'Set your demo username and college to continue.' });
+      window.location.assign(`/onboarding?redirect=${encodeURIComponent(redirectTo)}`);
+      return;
+    }
+
+    document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=86400; SameSite=Lax';
     toast({ type: 'success', title: 'Welcome to MergeGrid!', message: 'Signed in as Developer.' });
     // Full navigation guarantees middleware + server layout see the fresh cookie on the 1st try
     window.location.assign(redirectTo);
@@ -83,6 +100,28 @@ function LoginForm() {
       }
 
       if (data?.session) {
+        const loggedUser = data.session.user;
+
+        // Block signing in to an account that was marked deleted
+        if (loggedUser?.user_metadata?.account_deleted === true) {
+          await supabase.auth.signOut({ scope: 'global' });
+          toast({
+            type: 'error',
+            title: 'Account Deleted',
+            message: 'This account was permanently deleted. Please create a new account on Sign Up.',
+          });
+          setLoading(false);
+          return;
+        }
+
+        if (loggedUser?.user_metadata?.onboarded !== true) {
+          document.cookie = 'mergegrid_onboarded_uid=; path=/; max-age=0';
+          toast({ type: 'info', title: 'Complete Setup', message: 'Please finish setting up your username and college.' });
+          window.location.assign(`/onboarding?redirect=${encodeURIComponent(redirectTo)}`);
+          return;
+        }
+
+        document.cookie = `mergegrid_onboarded_uid=${loggedUser.id}; path=/; max-age=31536000; SameSite=Lax`;
         toast({ type: 'success', title: 'Welcome back!' });
         // Bypass stale Next.js router cache redirects so login always lands on 1st attempt
         window.location.assign(redirectTo);

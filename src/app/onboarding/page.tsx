@@ -59,6 +59,7 @@ function OnboardingForm() {
   const [isLoadingUser, setIsLoadingUser] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [isDemoMode, setIsDemoMode] = useState(false);
   const [userId, setUserId] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [avatarUrl, setAvatarUrl] = useState<string>('');
@@ -81,23 +82,54 @@ function OnboardingForm() {
           data: { user },
         } = await supabase.auth.getUser();
 
-        if (!user) {
+        const hasDemoCookie = document.cookie
+          .split(';')
+          .some((c) => c.trim().startsWith('mergegrid_demo_session='));
+
+        if (!user && !hasDemoCookie) {
           window.location.assign('/login');
           return;
         }
 
+        if (!user && hasDemoCookie) {
+          if (!active) return;
+          setIsDemoMode(true);
+          try {
+            const rawSaved = localStorage.getItem('mergegrid_user_profile');
+            if (rawSaved) {
+              const p = JSON.parse(rawSaved);
+              if (p.displayName) setDisplayName(p.displayName);
+              if (p.username) setUsername(p.username);
+              if (p.college && p.college !== 'Engineering Guild') setCollege(p.college);
+              if (p.headline) setHeadline(p.headline);
+              if (p.bio) setBio(p.bio);
+              if (p.githubUrl) setGithubUrl(p.githubUrl);
+              if (Array.isArray(p.skills) && p.skills.length > 0) setSkills(p.skills);
+            } else {
+              setDisplayName('Developer');
+              setUsername('developer');
+            }
+          } catch {
+            // Ignore
+          }
+          return;
+        }
+
+        const authUser = user!;
         const { data: existingProfile } = await supabase
           .from('profiles')
           .select('*')
-          .eq('id', user.id)
+          .eq('id', authUser.id)
           .maybeSingle();
 
         // Already completed onboarding previously -> skip straight to workspace
         if (
-          user.user_metadata?.onboarded === true &&
+          authUser.user_metadata?.onboarded === true &&
+          authUser.user_metadata?.account_deleted !== true &&
           existingProfile?.college &&
           existingProfile.college !== 'Engineering Guild'
         ) {
+          document.cookie = `mergegrid_onboarded_uid=${authUser.id}; path=/; max-age=31536000; SameSite=Lax`;
           window.location.assign(redirectTo);
           return;
         }
@@ -106,10 +138,10 @@ function OnboardingForm() {
 
         const ghHandle =
           existingProfile?.username ||
-          user.user_metadata?.user_name ||
-          user.user_metadata?.preferred_username ||
-          user.email?.split('@')[0] ||
-          `dev_${user.id.slice(0, 6)}`;
+          authUser.user_metadata?.user_name ||
+          authUser.user_metadata?.preferred_username ||
+          authUser.email?.split('@')[0] ||
+          `dev_${authUser.id.slice(0, 6)}`;
 
         const cleanDefaultUsername = String(ghHandle)
           .toLowerCase()
@@ -118,30 +150,30 @@ function OnboardingForm() {
 
         const defaultName =
           existingProfile?.display_name ||
-          user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          user.user_metadata?.display_name ||
+          authUser.user_metadata?.full_name ||
+          authUser.user_metadata?.name ||
+          authUser.user_metadata?.display_name ||
           cleanDefaultUsername;
 
         const defaultAvatar =
           existingProfile?.avatar_url ||
-          user.user_metadata?.avatar_url ||
-          user.user_metadata?.picture ||
+          authUser.user_metadata?.avatar_url ||
+          authUser.user_metadata?.picture ||
           '';
 
         const existingCollege = existingProfile?.college;
         const defaultCollege =
           existingCollege && existingCollege !== 'Engineering Guild'
             ? existingCollege
-            : user.user_metadata?.college || '';
+            : authUser.user_metadata?.college || '';
 
         const defaultBio =
           existingProfile?.bio && !existingProfile.bio.startsWith('Student engineer practicing algorithms')
             ? existingProfile.bio
             : `Building algorithms and projects on MergeGrid as @${cleanDefaultUsername}.`;
 
-        setUserId(user.id);
-        setEmail(user.email || '');
+        setUserId(authUser.id);
+        setEmail(authUser.email || '');
         setAvatarUrl(defaultAvatar);
         setDisplayName(defaultName);
         setUsername(cleanDefaultUsername);
@@ -150,7 +182,7 @@ function OnboardingForm() {
         setBio(defaultBio);
         setGithubUrl(
           existingProfile?.github_url ||
-            (user.user_metadata?.user_name ? `https://github.com/${user.user_metadata.user_name}` : '')
+            (authUser.user_metadata?.user_name ? `https://github.com/${authUser.user_metadata.user_name}` : '')
         );
         if (Array.isArray(existingProfile?.skills) && existingProfile.skills.length > 0) {
           setSkills(existingProfile.skills);
@@ -210,6 +242,41 @@ function OnboardingForm() {
     setIsSubmitting(true);
 
     try {
+      const finalHeadline = headline.trim() || 'Full-Stack Developer & Algorithm Practitioner';
+      const finalBio = bio.trim() || `Developer at ${cleanCollege} building on MergeGrid.`;
+      const finalGithub = githubUrl.trim() || `https://github.com/${cleanUsername}`;
+
+      // Demo Mode onboarding path
+      if (isDemoMode) {
+        const finalAvatar =
+          avatarUrl ||
+          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}`;
+        localStorage.setItem(
+          'mergegrid_user_profile',
+          JSON.stringify({
+            id: 'demo-user-id',
+            displayName: cleanName,
+            username: cleanUsername,
+            headline: finalHeadline,
+            avatarUrl: finalAvatar,
+            college: cleanCollege,
+            identityKey: `MG-${cleanUsername.toUpperCase().slice(0, 4)}-DEMO`,
+            bio: finalBio,
+            skills,
+            githubUrl: finalGithub,
+          })
+        );
+        document.cookie = `mergegrid_demo_session=${encodeURIComponent(cleanUsername)}; path=/; max-age=86400; SameSite=Lax`;
+        document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=86400; SameSite=Lax';
+        toast({
+          type: 'success',
+          title: `Welcome to MergeGrid, ${cleanName}!`,
+          message: 'Your demo developer profile is ready.',
+        });
+        window.location.assign(redirectTo);
+        return;
+      }
+
       const supabase = createClient();
       const {
         data: { user },
@@ -242,9 +309,6 @@ function OnboardingForm() {
       const finalAvatar =
         avatarUrl ||
         `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}`;
-      const finalHeadline = headline.trim() || 'Full-Stack Developer & Algorithm Practitioner';
-      const finalBio = bio.trim() || `Developer at ${cleanCollege} building on MergeGrid.`;
-      const finalGithub = githubUrl.trim() || `https://github.com/${cleanUsername}`;
       const identityKey = `MG-${cleanUsername.toUpperCase().slice(0, 4)}-${user.id.slice(0, 4).toUpperCase()}`;
 
       // 1. Save full profile to public.profiles
@@ -276,18 +340,21 @@ function OnboardingForm() {
         .upsert({ user_id: user.id }, { onConflict: 'user_id' })
         .then(() => {}, () => {});
 
-      // 3. Persist onboarded flag + metadata on auth.users so subsequent logins go straight to dashboard
+      // 3. Persist onboarded flag + clear any previous account_deleted marker + refresh JWT session
       await supabase.auth.updateUser({
         data: {
           onboarded: true,
+          account_deleted: false,
           display_name: cleanName,
           full_name: cleanName,
           user_name: cleanUsername,
           college: cleanCollege,
         },
       });
+      await supabase.auth.refreshSession().catch(() => {});
 
-      // 4. Sync local cache cleanly
+      // 4. Mark onboarded cookie + sync local cache
+      document.cookie = `mergegrid_onboarded_uid=${user.id}; path=/; max-age=31536000; SameSite=Lax`;
       try {
         localStorage.setItem(
           'mergegrid_user_profile',
@@ -332,6 +399,9 @@ function OnboardingForm() {
     } catch {
       // Ignore
     }
+    document.cookie = 'mergegrid_demo_session=; path=/; max-age=0';
+    document.cookie = 'mergegrid_demo_onboarded=; path=/; max-age=0';
+    document.cookie = 'mergegrid_onboarded_uid=; path=/; max-age=0';
     window.location.assign('/login');
   };
 

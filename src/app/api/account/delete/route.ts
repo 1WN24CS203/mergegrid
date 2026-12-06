@@ -33,12 +33,31 @@ export async function POST(request: NextRequest) {
       if (user?.id) {
         effectiveUserId = user.id;
 
-        // 1. Primary path: SECURITY DEFINER RPC deletes all owned tables AND auth.users row
-        const { error: rpcError } = await sessionClient.rpc('delete_my_account');
-        if (!rpcError) {
+        // 0. Mark auth metadata wiped BEFORE deleting/signing out so any cached JWT/auth fallback
+        //    cannot bypass onboarding or impersonate an active profile even if auth.users deletion requires service_role
+        try {
+          await sessionClient.auth.updateUser({
+            data: {
+              onboarded: false,
+              account_deleted: true,
+              display_name: null,
+              full_name: null,
+              name: null,
+              user_name: null,
+              preferred_username: null,
+              college: null,
+            },
+          });
+        } catch {
+          // Continue
+        }
+
+        // 1. Primary path: SECURITY DEFINER RPC deletes all owned tables AND attempts auth.users deletion
+        const { data: rpcData, error: rpcError } = await sessionClient.rpc('delete_my_account');
+        if (!rpcError && rpcData?.deleted) {
           deletedViaRpc = true;
-          deletedAuthUser = true;
           deletedProfileRows = 1;
+          deletedAuthUser = Boolean(rpcData?.deleted_auth);
         } else {
           // 2. Authenticated fallback: delete every user-owned row via RLS session client
           await sessionClient.from('user_solved_problems').delete().eq('user_id', user.id);
@@ -60,7 +79,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // 3. Optional Service Role Admin cleanup if SUPABASE_SERVICE_ROLE_KEY is configured
+      // 3. Service Role Admin cleanup if SUPABASE_SERVICE_ROLE_KEY is configured
       if (serviceRoleKey && effectiveUserId) {
         try {
           const adminClient = createAdminClient(supabaseUrl, serviceRoleKey);
@@ -86,7 +105,7 @@ export async function POST(request: NextRequest) {
       try {
         await sessionClient.auth.signOut({ scope: 'global' });
       } catch {
-        // User may already be removed from auth.users by delete_my_account()
+        // User may already be removed from auth.users
       }
     }
 
@@ -97,13 +116,13 @@ export async function POST(request: NextRequest) {
       deletedProfileRows,
       message: deletedAuthUser
         ? 'Account, authentication credentials, and all database records permanently deleted.'
-        : deletedProfileRows > 0
-        ? 'User profile records deleted and session revoked.'
-        : 'Session signed out and local records purged. Run the updated schema.sql RPC in Supabase SQL Editor if auth.users deletion is needed without SUPABASE_SERVICE_ROLE_KEY.',
+        : 'All profile & activity records deleted and session erased. You will be prompted to set up a fresh profile if you sign in again.',
     });
 
-    // Clear demo session cookie and all Supabase auth cookies
+    // Clear all demo, onboarding, and Supabase auth cookies
     response.cookies.delete('mergegrid_demo_session');
+    response.cookies.delete('mergegrid_demo_onboarded');
+    response.cookies.delete('mergegrid_onboarded_uid');
     request.cookies.getAll().forEach((c) => {
       if (c.name.startsWith('sb-') || c.name.startsWith('mergegrid_')) {
         response.cookies.delete(c.name);

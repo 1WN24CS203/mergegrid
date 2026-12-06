@@ -107,6 +107,7 @@ export default function RegisterPage() {
           )
           .then(() => {}, () => {});
 
+        document.cookie = `mergegrid_onboarded_uid=${data.user.id}; path=/; max-age=31536000; SameSite=Lax`;
         toast({
           type: 'success',
           title: 'Account created!',
