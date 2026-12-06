@@ -1577,7 +1577,87 @@ type WandboxCompilerCache = {
   map: Partial<Record<SupportedLanguage, string[]>>;
 };
 
+type GodboltCompilerCache = {
+  timestamp: number;
+  map: Partial<Record<SupportedLanguage, string[]>>;
+};
+
 let wandboxCache: WandboxCompilerCache | null = null;
+let godboltCache: GodboltCompilerCache | null = null;
+
+export function isSandboxInfraError(text: string): boolean {
+  if (!text) return false;
+  return /OCI runtime error|crun:|runc create failed|clone:\s*Resource temporarily unavailable|Resource temporarily unavailable|Cannot allocate memory|unknown compiler|container_linux\.go|pid limit|fork:\s*retry|EAGAIN|502 Bad Gateway|503 Service Unavailable|504 Gateway|Too Many Requests/i.test(
+    text
+  );
+}
+
+async function getGodboltCandidates(lang: SupportedLanguage): Promise<string[]> {
+  const defaults: Partial<Record<SupportedLanguage, string[]>> = {
+    cpp: ['g142', 'g132'],
+    c: ['cg142', 'cg132'],
+    python: ['python312', 'python311'],
+    go: ['gl1230', 'gl1220'],
+    rust: ['r1820', 'r1800'],
+    java: ['java2100', 'java2300'],
+  };
+  const gbLangMap: Partial<Record<SupportedLanguage, string>> = {
+    cpp: 'c++',
+    c: 'c',
+    python: 'python',
+    go: 'go',
+    rust: 'rust',
+    java: 'java',
+  };
+  const gbLang = gbLangMap[lang];
+  if (!gbLang) return [];
+
+  if (godboltCache && Date.now() - godboltCache.timestamp < 1000 * 60 * 60 * 6) {
+    const cached = godboltCache.map[lang];
+    if (cached && cached.length > 0) return cached;
+  }
+
+  try {
+    const res = await fetch(`https://godbolt.org/api/compilers/${encodeURIComponent(gbLang)}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.ok) {
+      const list: Array<{ id: string; name?: string; supportsExecute?: boolean }> = await res.json();
+      const execCapable = list.filter((c) => c.supportsExecute !== false);
+      const preferred =
+        lang === 'cpp'
+          ? execCapable.filter((c) => /^g\d+$/.test(c.id))
+          : lang === 'c'
+          ? execCapable.filter((c) => /^cg\d+$/.test(c.id))
+          : lang === 'python'
+          ? execCapable.filter((c) => /^python3\d+$/.test(c.id))
+          : lang === 'java'
+          ? execCapable.filter((c) => /^java\d+$/.test(c.id))
+          : lang === 'go'
+          ? execCapable.filter((c) => /^gl\d+$/.test(c.id))
+          : lang === 'rust'
+          ? execCapable.filter((c) => /^r\d+$/.test(c.id))
+          : execCapable;
+      const picked = (preferred.length > 0 ? preferred : execCapable)
+        .map((c) => c.id)
+        .slice(-3)
+        .reverse();
+      const merged = Array.from(new Set([...picked, ...(defaults[lang] || [])])).slice(0, 3);
+      if (merged.length > 0) {
+        godboltCache = {
+          timestamp: Date.now(),
+          map: { ...(godboltCache?.map || {}), [lang]: merged },
+        };
+        return merged;
+      }
+    }
+  } catch {
+    // Use defaults
+  }
+
+  return defaults[lang] || [];
+}
 
 async function getWandboxCandidates(lang: SupportedLanguage): Promise<string[]> {
   const defaults: Record<SupportedLanguage, string[]> = {
@@ -1692,87 +1772,147 @@ async function runViaRemoteSandbox(
     }
   }
 
-  // 2. Primary Keyless Remote Compiler: Wandbox (with live compiler discovery)
+  // 2. Primary Keyless Remote Compiler: Wandbox (with live compiler discovery & infra-error resilience)
   const codeToSend = singleFileCode || sourceCode;
   const wandboxCandidates = await getWandboxCandidates(lang);
   for (const compiler of wandboxCandidates) {
-    try {
-      const payload: Record<string, unknown> = {
-        compiler,
-        code: codeToSend,
-      };
-      if (lang === 'cpp') {
-        payload.options = 'c++17';
-      }
-      const res = await fetch('https://wandbox.org/api/compile.json', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const errText = [data.compiler_error, data.compiler_message, data.program_error]
-          .filter(Boolean)
-          .join('\n');
-        // If compiler itself wasn't found or returned infrastructure error, try next candidate
-        if (/unknown compiler/i.test(errText)) continue;
-        return {
-          stdout: data.program_output || '',
-          stderr: errText,
-          exitCode: Number(data.status ?? (data.compiler_error ? 1 : 0)),
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const payload: Record<string, unknown> = {
+          compiler,
+          code: codeToSend,
         };
+        if (lang === 'cpp') {
+          payload.options = 'c++17';
+        }
+        const res = await fetch('https://wandbox.org/api/compile.json', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const errText = [data.compiler_error, data.compiler_message, data.program_error]
+            .filter(Boolean)
+            .join('\n');
+          const outText = data.program_output || '';
+
+          // Skip container/OCI/crun/compiler-missing infrastructure errors so we retry / fall back cleanly
+          if (isSandboxInfraError(errText) || isSandboxInfraError(outText)) {
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 250));
+              continue;
+            }
+            break;
+          }
+
+          return {
+            stdout: outText,
+            stderr: errText,
+            exitCode: Number(data.status ?? (data.compiler_error ? 1 : 0)),
+          };
+        }
+        break;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
       }
-    } catch {
-      // Try next candidate
     }
   }
 
-  // 3. Secondary Keyless Fallback: Godbolt / Compiler Explorer execution API
-  const godboltCompilers: Partial<Record<SupportedLanguage, { id: string; lang: string; args: string }>> = {
-    cpp: { id: 'g142', lang: 'c++', args: '-std=c++17 -O2' },
-    c: { id: 'cg142', lang: 'c', args: '-O2' },
-    python: { id: 'python312', lang: 'python', args: '' },
-    go: { id: 'gl1230', lang: 'go', args: '' },
-    rust: { id: 'r1820', lang: 'rust', args: '' },
-    java: { id: 'java2100', lang: 'java', args: '' },
+  // 3. Secondary Keyless Fallback: Godbolt / Compiler Explorer execution API (dynamic compilers)
+  const gbLangMap: Partial<Record<SupportedLanguage, { lang: string; args: string }>> = {
+    cpp: { lang: 'c++', args: '-std=c++17 -O2' },
+    c: { lang: 'c', args: '-O2' },
+    python: { lang: 'python', args: '' },
+    go: { lang: 'go', args: '' },
+    rust: { lang: 'rust', args: '' },
+    java: { lang: 'java', args: '' },
   };
-  const gbSpec = godboltCompilers[lang];
+  const gbSpec = gbLangMap[lang];
   if (gbSpec) {
-    try {
-      const res = await fetch(`https://godbolt.org/api/compiler/${gbSpec.id}/compile`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          source: codeToSend,
-          lang: gbSpec.lang,
-          options: {
-            userArguments: gbSpec.args,
-            compilerOptions: { executorRequest: true },
+    const gbCandidates = await getGodboltCandidates(lang);
+    for (const compilerId of gbCandidates) {
+      try {
+        const res = await fetch(`https://godbolt.org/api/compiler/${encodeURIComponent(compilerId)}/compile`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
           },
+          body: JSON.stringify({
+            source: codeToSend,
+            lang: gbSpec.lang,
+            options: {
+              userArguments: gbSpec.args,
+              compilerOptions: { executorRequest: true },
+            },
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const buildErr = (data.execResult?.buildResult?.stderr || data.stderr || [])
+            .map((l: { text?: string }) => l.text || '')
+            .join('\n');
+          const runOut = (data.execResult?.stdout || [])
+            .map((l: { text?: string }) => l.text || '')
+            .join('\n');
+          const runErr = (data.execResult?.stderr || [])
+            .map((l: { text?: string }) => l.text || '')
+            .join('\n');
+          const combinedErr = [buildErr, runErr].filter(Boolean).join('\n');
+          if (isSandboxInfraError(combinedErr) || (!runOut && !combinedErr && data.didExecute === false)) {
+            continue;
+          }
+          const exitCode = data.execResult?.code ?? data.code ?? 0;
+          return {
+            stdout: runOut,
+            stderr: combinedErr,
+            exitCode,
+          };
+        }
+      } catch {
+        // Try next Godbolt compiler
+      }
+    }
+  }
+
+  // 4. Tertiary Keyless Fallback: Codapi open execution sandbox
+  const codapiSandboxMap: Partial<Record<SupportedLanguage, string>> = {
+    python: 'python',
+    cpp: 'cpp',
+    c: 'c',
+    java: 'java',
+    go: 'go',
+    rust: 'rust',
+  };
+  const codapiSandbox = codapiSandboxMap[lang];
+  if (codapiSandbox) {
+    try {
+      const res = await fetch('https://api.codapi.org/v1/exec', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sandbox: codapiSandbox,
+          command: 'run',
+          files: { '': codeToSend },
         }),
         signal: AbortSignal.timeout(10000),
       });
       if (res.ok) {
         const data = await res.json();
-        const buildErr = (data.execResult?.buildResult?.stderr || data.stderr || [])
-          .map((l: { text?: string }) => l.text || '')
-          .join('\n');
-        const runOut = (data.execResult?.stdout || [])
-          .map((l: { text?: string }) => l.text || '')
-          .join('\n');
-        const runErr = (data.execResult?.stderr || [])
-          .map((l: { text?: string }) => l.text || '')
-          .join('\n');
-        const exitCode = data.execResult?.code ?? data.code ?? 0;
-        return {
-          stdout: runOut,
-          stderr: [buildErr, runErr].filter(Boolean).join('\n'),
-          exitCode,
-        };
+        const outText = data.stdout || '';
+        const errText = data.stderr || '';
+        if (!isSandboxInfraError(errText) && (outText || errText)) {
+          return {
+            stdout: outText,
+            stderr: errText,
+            exitCode: data.ok === false ? 1 : 0,
+          };
+        }
       }
     } catch {
       // Unreachable
