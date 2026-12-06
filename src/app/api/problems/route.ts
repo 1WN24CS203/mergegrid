@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { curatedProblemsCatalog } from '@/lib/problems-data';
 
 export interface Problem {
   id: string;
@@ -230,36 +231,32 @@ export async function GET(request: Request) {
         const rawFreq = parseFloat(row.frequency) || 50;
         const acceptance = `${Math.min(Math.max(Math.round(rawFreq * 0.7 + 25), 28), 88)}%`;
 
-        const problem: Problem = {
-          id: slug,
-          slug,
-          title: row.title,
-          platform: 'LeetCode',
-          platformId: `LeetCode #${slug}`,
-          platformUrl: row.link || `https://leetcode.com/problems/${slug}/`,
-          difficulty: diff,
-          category,
-          acceptance,
-          solved: false,
-          companies: [company],
-          description: `You are asked to solve ${row.title}, a frequently evaluated technical interview question. Given input data under given constraints, implement an optimal solution achieving optimal time and space complexity. Topics: ${row.topics || category}.`,
-          examples: [
-            {
-              input: 'nums = [2, 7, 11, 15], target = 9',
-              output: '[0, 1]',
-              explanation: `Standard expected test evaluation for ${row.title}.`,
-            },
-            {
-              input: 'nums = [3, 2, 4], target = 6',
-              output: '[1, 2]',
-            },
-          ],
-          constraints: [
-            '1 <= nums.length <= 10^5',
-            'Time Complexity must be O(N) or O(N log N)',
-            'Space Complexity must be O(1) or O(N)',
-          ],
-        };
+        const curatedMatch = curatedProblemsCatalog.find((cp) => cp.slug === slug);
+
+        const problem: Problem = curatedMatch
+          ? {
+              ...curatedMatch,
+              companies: Array.from(new Set([company, ...curatedMatch.companies])),
+            }
+          : {
+              id: slug,
+              slug,
+              title: row.title,
+              platform: 'LeetCode',
+              platformId: `LeetCode #${slug}`,
+              platformUrl: row.link || `https://leetcode.com/problems/${slug}/`,
+              difficulty: diff,
+              category,
+              acceptance,
+              solved: false,
+              companies: [company],
+              description: `Solve ${row.title} (${row.topics || category}). Implement an optimal solution with clean time and space complexity.`,
+              examples: [],
+              constraints: [
+                'Time Complexity: Optimal for problem constraints',
+                'Space Complexity: Minimal auxiliary space',
+              ],
+            };
 
         aggregatedProblems.push(problem);
       }

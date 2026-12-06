@@ -2,7 +2,7 @@
 
 import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { Mail, Lock, Eye, EyeOff, Sparkles, ArrowRight } from 'lucide-react';
 import { Github } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
@@ -10,15 +10,23 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { createClient } from '@/lib/supabase/client';
 
+function getSafeRedirect(rawRedirect: string | null): string {
+  if (!rawRedirect) return '/dashboard';
+  if (rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+    return rawRedirect;
+  }
+  return '/dashboard';
+}
+
 function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const router = useRouter();
+  const [oauthLoading, setOauthLoading] = useState(false);
   const searchParams = useSearchParams();
   const { toast } = useToast();
-  const redirectTo = searchParams.get('redirect') || '/dashboard';
+  const redirectTo = getSafeRedirect(searchParams.get('redirect'));
 
   React.useEffect(() => {
     const errorParam = searchParams.get('error');
@@ -37,13 +45,16 @@ function LoginForm() {
   const handleDemoLogin = () => {
     document.cookie = 'mergegrid_demo_session=developer; path=/; max-age=86400; SameSite=Lax';
     toast({ type: 'success', title: 'Welcome to MergeGrid!', message: 'Signed in as Developer.' });
-    router.push(redirectTo);
-    router.refresh();
+    // Full navigation guarantees middleware + server layout see the fresh cookie on the 1st try
+    window.location.assign(redirectTo);
   };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) {
+    if (loading) return;
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) {
       toast({ type: 'error', title: 'Please fill in all fields' });
       return;
     }
@@ -51,34 +62,54 @@ function LoginForm() {
     setLoading(true);
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
+      const authPromise = supabase.auth.signInWithPassword({
+        email: cleanEmail,
         password,
       });
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Request timed out. Please check your connection and try again.')), 12000)
+      );
+
+      const { data, error } = await Promise.race([authPromise, timeoutPromise]);
 
       if (error) {
         toast({
           type: 'error',
-          title: 'Authentication notice',
-          message: error.message || 'Check your Supabase credentials or use Instant Demo mode below.',
+          title: 'Sign-in failed',
+          message: error.message || 'Check your email and password or use Instant Demo mode above.',
         });
-      } else {
-        toast({ type: 'success', title: 'Welcome back!' });
-        router.push(redirectTo);
-        router.refresh();
+        setLoading(false);
+        return;
       }
-    } catch {
+
+      if (data?.session) {
+        toast({ type: 'success', title: 'Welcome back!' });
+        // Bypass stale Next.js router cache redirects so login always lands on 1st attempt
+        window.location.assign(redirectTo);
+        return;
+      }
+
       toast({
-        type: 'info',
-        title: 'Local / Offline Mode',
-        message: 'No live Supabase connected yet. You can sign in using Instant Demo mode!',
+        type: 'error',
+        title: 'Session not established',
+        message: 'Please verify your email or try signing in again.',
       });
-    } finally {
+      setLoading(false);
+    } catch (err: unknown) {
+      toast({
+        type: 'error',
+        title: 'Unable to sign in',
+        message:
+          (err instanceof Error ? err.message : null) ||
+          'Connection issue. You can also try Instant Demo mode above.',
+      });
       setLoading(false);
     }
   };
 
   const handleSupabaseGitHubOAuth = async () => {
+    if (oauthLoading) return;
+    setOauthLoading(true);
     try {
       const supabase = createClient();
       const { data, error } = await supabase.auth.signInWithOAuth({
@@ -89,24 +120,30 @@ function LoginForm() {
       });
 
       if (error) {
-        const msg = error.message.toLowerCase().includes('not enabled') || error.message.toLowerCase().includes('unsupported')
-          ? 'GitHub provider is disabled in your Supabase dashboard. Enable it under Authentication > Providers > GitHub, or use Instant GitHub Sign-in.'
-          : error.message;
+        const msg =
+          error.message.toLowerCase().includes('not enabled') ||
+          error.message.toLowerCase().includes('unsupported')
+            ? 'GitHub provider is disabled in your Supabase dashboard. Enable it under Authentication > Providers > GitHub, or use Instant Demo Sign-in.'
+            : error.message;
         toast({ type: 'error', title: 'GitHub login notice', message: msg });
+        setOauthLoading(false);
       } else if (data?.url) {
         window.location.href = data.url;
+      } else {
+        setOauthLoading(false);
       }
     } catch {
       toast({
         type: 'error',
         title: 'GitHub OAuth notice',
-        message: 'Could not connect to GitHub OAuth. Check Supabase credentials or use Instant Sign-in.',
+        message: 'Could not connect to GitHub OAuth. Check Supabase credentials or use Instant Demo Sign-in.',
       });
+      setOauthLoading(false);
     }
   };
 
   return (
-    <div className="animate-fade-in">
+    <div>
       {/* Mobile logo */}
       <div className="flex justify-center lg:hidden mb-8">
         <div className="flex items-center gap-2">
@@ -144,6 +181,7 @@ function LoginForm() {
           </div>
           <Button
             size="sm"
+            type="button"
             onClick={handleDemoLogin}
             className="bg-brand-600 hover:bg-brand-700 text-white font-medium shadow-sm"
           >
@@ -154,8 +192,10 @@ function LoginForm() {
 
       {/* GitHub OAuth Button */}
       <Button
+        type="button"
         variant="outline"
         size="lg"
+        loading={oauthLoading}
         className="w-full mb-6 border-neutral-300 hover:bg-neutral-50 flex items-center justify-center gap-2"
         onClick={handleSupabaseGitHubOAuth}
       >
@@ -201,6 +241,7 @@ function LoginForm() {
             type="button"
             onClick={() => setShowPassword(!showPassword)}
             className="absolute right-3 top-[34px] text-neutral-400 hover:text-neutral-600 transition-colors cursor-pointer"
+            aria-label={showPassword ? 'Hide password' : 'Show password'}
           >
             {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import {
   Code2,
@@ -34,6 +34,14 @@ import {
   ChevronDown,
   ChevronsLeft,
   ChevronsRight,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Send,
+  ShieldCheck,
+  History,
+  KeyRound,
 } from 'lucide-react';
 import { Github } from '@/components/ui/icons';
 import { Card } from '@/components/ui/card';
@@ -44,17 +52,11 @@ import { useToast } from '@/components/ui/toast';
 import { ProposeProblemModal, ProposedProblemData } from '@/components/problems/propose-problem-modal';
 import { createClient } from '@/lib/supabase/client';
 import { curatedProblemsCatalog, Problem as CatalogProblem } from '@/lib/problems-data';
-import { evaluateCode, EvaluationResult, CodeDiagnostic } from '@/lib/code-evaluator';
-
-type SupportedLanguage =
-  | 'c'
-  | 'cpp'
-  | 'java'
-  | 'python'
-  | 'typescript'
-  | 'javascript'
-  | 'go'
-  | 'rust';
+import {
+  getProblemStarterCode,
+  JudgeResponse,
+  SupportedLanguage,
+} from '@/lib/judge-specs';
 
 interface Problem {
   id: string;
@@ -136,9 +138,25 @@ export default function ProblemsPage() {
   const [selectedLang, setSelectedLang] = useState<SupportedLanguage>('typescript');
   const [userCode, setUserCode] = useState<string>('');
   const [isRunning, setIsRunning] = useState(false);
+  const [isSubmittingInApp, setIsSubmittingInApp] = useState(false);
   const [isSubmittingPlatform, setIsSubmittingPlatform] = useState(false);
-  const [runOutput, setRunOutput] = useState<EvaluationResult | null>(null);
+  const [runOutput, setRunOutput] = useState<JudgeResponse | null>(null);
+  const [selectedTestIdx, setSelectedTestIdx] = useState(0);
   const [mobileTab, setMobileTab] = useState<'description' | 'editor'>('description');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isDescriptionCollapsed, setIsDescriptionCollapsed] = useState(false);
+  const [submissionsLog, setSubmissionsLog] = useState<
+    Array<{
+      id: string;
+      problemId: string;
+      verdict: string;
+      language: SupportedLanguage;
+      passed: string;
+      runtime?: string;
+      timestamp: string;
+    }>
+  >([]);
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
 
   // Platform and GitHub Sync Configuration
   const [showSyncConfig, setShowSyncConfig] = useState(false);
@@ -152,6 +170,41 @@ export default function ProblemsPage() {
   const [isCommitting, setIsCommitting] = useState(false);
 
   const { toast } = useToast();
+
+  // Sync fullscreen state with browser Fullscreen API
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        // Keep CSS fullscreen only if user explicitly toggled off native fullscreen via Esc?
+        // Actually exiting native fullscreen via Esc should exit fullscreen cleanly:
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const next = !isFullscreen;
+    setIsFullscreen(next);
+    try {
+      if (next && workbenchRef.current && !document.fullscreenElement) {
+        await workbenchRef.current.requestFullscreen();
+      } else if (!next && document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Viewport CSS fullscreen still works even if native fullscreen API is blocked
+    }
+  };
+
+  const closeWorkbench = async () => {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+    }
+    setIsFullscreen(false);
+    setActiveProblem(null);
+  };
 
   // Load persisted solved problems, live Supabase problems, query params & credentials
   useEffect(() => {
@@ -389,57 +442,67 @@ export default function ProblemsPage() {
     };
   }, [selectedCompany, timeframe]);
 
-function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): string {
-  if (problem.starterCode && problem.starterCode[lang]) {
-    return problem.starterCode[lang];
-  }
-
-  const fnName =
-    problem.title
-      .trim()
-      .replace(/[^a-zA-Z0-9 ]/g, '')
-      .split(' ')
-      .filter(Boolean)
-      .map((word, index) =>
-        index === 0
-          ? word.toLowerCase()
-          : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
-      )
-      .join('') || 'solve';
-
-  switch (lang) {
-    case 'c':
-      return `/**\n * Solution for ${problem.title}\n * Note: The returned array must be malloced, assume caller calls free().\n */\nint* ${fnName}(int* nums, int numsSize, int* returnSize) {\n    // Write your solution here\n    *returnSize = 0;\n    return NULL;\n}`;
-    case 'javascript':
-      if (problem.starterCode?.typescript) {
-        return problem.starterCode.typescript
-          .replace(/:\s*(?:number\[\]|number|string\[\]|string|boolean|void|any|Record<[^>]+>|Array<[^>]+>|ListNode\s*\|\s*null)(?=[,)={;\n])/g, '')
-          .replace(/:\s*[A-Z][a-zA-Z0-9_<>|\s]*(?=[,)={;\n])/g, '');
-      }
-      return `/**\n * @param {any} input\n * @return {any}\n */\nvar ${fnName} = function(input) {\n  // Write your code here\n};`;
-    case 'go':
-      return `package main\n\nfunc ${fnName}() {\n    // Write your code here\n}`;
-    case 'rust':
-      return `impl Solution {\n    pub fn ${fnName}() {\n        // Write your code here\n    }\n}`;
-    case 'cpp':
-      return `class Solution {\npublic:\n    void ${fnName}() {\n        // Write your code here\n    }\n};`;
-    case 'java':
-      return `class Solution {\n    public void ${fnName}() {\n        // Write your code here\n    }\n}`;
-    case 'python':
-      return `class Solution:\n    def ${fnName}(self):\n        # Write your code here\n        pass`;
-    case 'typescript':
-    default:
-      return `function ${fnName}(): any {\n  // Write your code here\n}`;
-  }
-}
-
-  // Update starter code when active problem or language changes
+  // Load saved draft or starter code when active problem or language changes
   useEffect(() => {
-    if (activeProblem) {
+    if (!activeProblem) return;
+    setSelectedTestIdx(0);
+    setRunOutput(null);
+
+    try {
+      const draftsRaw = localStorage.getItem('mergegrid_code_drafts');
+      const drafts: Record<string, string> = draftsRaw ? JSON.parse(draftsRaw) : {};
+      const key = `${activeProblem.slug}:${selectedLang}`;
+      if (drafts[key]) {
+        setUserCode(drafts[key]);
+      } else {
+        setUserCode(getProblemStarterCode(activeProblem, selectedLang));
+      }
+    } catch {
       setUserCode(getProblemStarterCode(activeProblem, selectedLang));
-      setRunOutput(null);
     }
-  }, [activeProblem, selectedLang]);
+
+    // Hydrate real description & starter code for non-curated CSV problems
+    if (
+      (!activeProblem.starterCode || Object.keys(activeProblem.starterCode).length === 0) &&
+      activeProblem.examples.length === 0
+    ) {
+      fetch(`/api/problems/${encodeURIComponent(activeProblem.slug)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.success) {
+            setActiveProblem((prev) =>
+              prev && prev.slug === activeProblem.slug
+                ? {
+                    ...prev,
+                    description: data.description || prev.description,
+                    starterCode: data.starterCode || prev.starterCode,
+                  }
+                : prev
+            );
+            if (data.starterCode?.[selectedLang]) {
+              setUserCode((curr) => {
+                const defaultStub = getProblemStarterCode(activeProblem, selectedLang);
+                return curr === defaultStub ? data.starterCode[selectedLang] : curr;
+              });
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [activeProblem?.slug, selectedLang]);
+
+  const handleCodeChange = (nextCode: string) => {
+    setUserCode(nextCode);
+    if (!activeProblem) return;
+    try {
+      const draftsRaw = localStorage.getItem('mergegrid_code_drafts');
+      const drafts: Record<string, string> = draftsRaw ? JSON.parse(draftsRaw) : {};
+      drafts[`${activeProblem.slug}:${selectedLang}`] = nextCode;
+      localStorage.setItem('mergegrid_code_drafts', JSON.stringify(drafts));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
 
   const handleProblemApproved = async (newProblem: ProposedProblemData) => {
     setProblems((prev) => [newProblem as any, ...prev]);
@@ -485,35 +548,113 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
     }
   };
 
-  // Execute sandboxed test run with multi-language deep error diagnostics
-  const handleRunCode = () => {
-    if (!activeProblem) return;
+  // RUN TESTS ONLY (Visible Sample Cases — NEVER marks problem solved or counts as submit)
+  const handleRunCode = async () => {
+    if (!activeProblem || isRunning || isSubmittingInApp) return;
     setIsRunning(true);
     setRunOutput(null);
+    setSelectedTestIdx(0);
 
-    setTimeout(() => {
-      const result = evaluateCode(userCode, selectedLang, {
-        title: activeProblem.title,
-        examples: activeProblem.examples,
+    try {
+      const res = await fetch('/api/judge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          problemSlug: activeProblem.slug,
+          problemTitle: activeProblem.title,
+          language: selectedLang,
+          code: userCode,
+          mode: 'run',
+          examples: activeProblem.examples,
+        }),
       });
-
-      setIsRunning(false);
+      const result: JudgeResponse = await res.json();
       setRunOutput(result);
 
       if (result.status === 'success') {
         toast({
           type: 'success',
-          title: 'Tests Passed 🎉',
-          message: result.casesPassed || 'Your code compiled and passed all validation tests!',
+          title: 'Sample Tests Passed',
+          message: `${result.visiblePassed}/${result.visibleTotal} visible test cases passed. Click Submit to evaluate hidden test cases.`,
         });
       } else {
         toast({
           type: 'error',
-          title: `${result.errorDetails?.type || 'Error'}: Line ${result.errorDetails?.line || 1}`,
-          message: result.errorDetails?.message || 'Code evaluation failed. Review the details below.',
+          title: result.verdict || 'Run Failed',
+          message: result.errorDetails?.message || 'Review the error details below.',
         });
       }
-    }, 350);
+    } catch {
+      toast({
+        type: 'error',
+        title: 'Judge Unavailable',
+        message: 'Could not reach the code evaluation service.',
+      });
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  // IN-APP SUBMIT (Evaluates Visible + Invisible Hidden Test Cases — Only marks solved on 100% pass)
+  const handleInAppSubmit = async () => {
+    if (!activeProblem || isRunning || isSubmittingInApp) return;
+    setIsSubmittingInApp(true);
+    setRunOutput(null);
+    setSelectedTestIdx(0);
+
+    try {
+      const res = await fetch('/api/judge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          problemSlug: activeProblem.slug,
+          problemTitle: activeProblem.title,
+          language: selectedLang,
+          code: userCode,
+          mode: 'submit',
+          examples: activeProblem.examples,
+        }),
+      });
+      const result: JudgeResponse = await res.json();
+      setRunOutput(result);
+
+      setSubmissionsLog((prev) => [
+        {
+          id: `sub-${Date.now()}`,
+          problemId: activeProblem.id,
+          verdict: result.verdict,
+          language: selectedLang,
+          passed: `${result.passedCount}/${result.totalCount}`,
+          runtime: result.runtime,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+        ...prev,
+      ]);
+
+      if (result.status === 'success' && result.verdict === 'Accepted') {
+        await markProblemSolved(activeProblem.id);
+        setActiveProblem((prev) => (prev ? { ...prev, solved: true } : prev));
+        toast({
+          type: 'success',
+          title: 'Accepted! 🎉',
+          message: `Passed all ${result.passedCount}/${result.totalCount} test cases (${result.visiblePassed} visible + ${result.hiddenPassed} hidden).`,
+        });
+      } else {
+        toast({
+          type: 'error',
+          title: `Submission: ${result.verdict}`,
+          message: result.errorDetails?.message || `Passed ${result.passedCount}/${result.totalCount} test cases.`,
+        });
+      }
+    } catch {
+      toast({
+        type: 'error',
+        title: 'Submission Failed',
+        message: 'Could not reach the in-app judge service.',
+      });
+    } finally {
+      setIsSubmittingInApp(false);
+    }
   };
 
   // Save Credentials & Targets
@@ -531,8 +672,12 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
     setShowSyncConfig(false);
     toast({
       type: 'success',
-      title: 'Platform Credentials Saved',
-      message: `Configured GitHub target: ${githubUser}/${githubRepo}`,
+      title: 'Direct Transfer Credentials Saved',
+      message: leetcodeSession.trim()
+        ? 'LeetCode Direct Transfer is ready—no manual pasting required!'
+        : githubUser.trim() && githubRepo.trim()
+        ? `Configured GitHub target: ${githubUser}/${githubRepo}`
+        : 'Settings updated.',
     });
   };
 
@@ -540,21 +685,29 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
   const copyCodeToClipboard = async () => {
     try {
       await navigator.clipboard.writeText(userCode);
+      toast({ type: 'success', title: 'Code copied to clipboard' });
       return true;
     } catch {
       return false;
     }
   };
 
-  // REAL PLATFORM SUBMISSION (LeetCode / Codeforces / HackerRank)
+  // DIRECT CODE TRANSFER TO LEETCODE / PLATFORM (No Manual Pasting!)
   const handleSubmitToPlatform = async () => {
-    if (!activeProblem) return;
+    if (!activeProblem || isSubmittingPlatform) return;
+
+    if (!userCode || !userCode.trim()) {
+      toast({
+        type: 'error',
+        title: 'Empty Code',
+        message: 'Write your solution before transferring to LeetCode.',
+      });
+      return;
+    }
+
     setIsSubmittingPlatform(true);
 
-    // 1. Copy code to user's clipboard automatically
-    await copyCodeToClipboard();
-
-    // 2. If it's LeetCode and session token is provided, attempt live API submission
+    // 1. Direct API transfer & submission (Zero manual pasting!)
     if (activeProblem.platform === 'LeetCode' && leetcodeSession) {
       try {
         const res = await fetch('/api/leetcode/submit', {
@@ -570,42 +723,101 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
           }),
         });
         const data = await res.json();
-        if (data.success && data.result?.status_display === 'Accepted') {
-          markProblemSolved(activeProblem.id);
+
+        if (data.success && data.result) {
+          const statusDisplay = data.result.status_display || 'Submitted';
+          const isAccepted = statusDisplay === 'Accepted';
+
+          if (isAccepted) {
+            await markProblemSolved(activeProblem.id);
+            setActiveProblem((prev) => (prev ? { ...prev, solved: true } : prev));
+          }
+
           setRunOutput({
-            status: 'success',
-            runtime: data.result.status_runtime || '35ms',
-            memory: data.result.status_memory || '42.4MB',
-            casesPassed: 'Accepted by LeetCode Judge!',
+            status: isAccepted ? 'success' : 'error',
+            verdict: isAccepted ? 'Accepted' : 'Wrong Answer',
+            mode: 'submit',
+            passedCount: data.result.total_correct ?? (isAccepted ? 1 : 0),
+            totalCount: data.result.total_testcases ?? 1,
+            visiblePassed: data.result.total_correct ?? 0,
+            visibleTotal: data.result.total_testcases ?? 1,
+            hiddenPassed: 0,
+            hiddenTotal: 0,
+            runtime: data.result.status_runtime || undefined,
+            memory: data.result.status_memory || undefined,
+            casesPassed: `LeetCode Judge: ${statusDisplay}`,
+            testResults: [],
+            errorDetails: isAccepted
+              ? undefined
+              : {
+                  type: 'WrongAnswer',
+                  message: `LeetCode returned: ${statusDisplay}`,
+                  explanation:
+                    data.result.compile_error ||
+                    data.result.runtime_error ||
+                    `Passed ${data.result.total_correct ?? 0}/${data.result.total_testcases ?? '?'} LeetCode test cases.`,
+                  suggestion: 'Review the failing case on LeetCode or fix your implementation.',
+                },
           });
+
           toast({
-            type: 'success',
-            title: 'Submitted to LeetCode: Accepted! 🏆',
-            message: `Runtime: ${data.result.status_runtime || '35ms'} | Memory: ${data.result.status_memory || '42MB'}`,
+            type: isAccepted ? 'success' : 'error',
+            title: `LeetCode: ${statusDisplay}`,
+            message: isAccepted
+              ? `Transferred directly without pasting! Runtime: ${data.result.status_runtime || 'N/A'}`
+              : data.result.compile_error || 'Your code was transferred directly to LeetCode and evaluated.',
           });
           setIsSubmittingPlatform(false);
           return;
         }
+
+        if (data.requiresSession) {
+          toast({
+            type: 'warning',
+            title: 'LeetCode Session Expired',
+            message: data.message || 'Update your LEETCODE_SESSION in Direct Transfer Settings.',
+          });
+          setShowSyncConfig(true);
+          setIsSubmittingPlatform(false);
+          return;
+        }
       } catch {
-        // Fall back to direct web submission
+        toast({
+          type: 'error',
+          title: 'LeetCode Transfer Failed',
+          message: 'Network error while transferring code directly to LeetCode.',
+        });
+        setIsSubmittingPlatform(false);
+        return;
       }
     }
 
-    // 3. Direct web submission fallback: Open official platform submission page
-    window.open(activeProblem.platformUrl, '_blank');
-    markProblemSolved(activeProblem.id);
-
+    // 2. If LeetCode session isn't connected yet, prompt user to connect 1-click Direct Transfer
+    //    (and also allow auto-transfer via bookmarklet without falsely marking problem solved!)
     setIsSubmittingPlatform(false);
+    setShowSyncConfig(true);
     toast({
-      type: 'success',
-      title: `Submitted to ${activeProblem.platform}! 🚀`,
-      message: 'Code copied to clipboard! Official platform submission tab opened.',
+      type: 'info',
+      title: 'Connect Direct Transfer (Zero Paste)',
+      message:
+        'Add your LeetCode session once to transfer & submit code directly with one click—or drag the Auto-Fill Bookmarklet.',
     });
   };
 
-  // REAL GITHUB COMMIT ENGINE
+  // REAL GITHUB COMMIT ENGINE (Requires valid GitHub PAT & repo; never fakes success)
   const handleSubmitAndCommit = async () => {
-    if (!activeProblem) return;
+    if (!activeProblem || isCommitting) return;
+
+    if (!githubToken || !githubUser || !githubRepo) {
+      setShowSyncConfig(true);
+      toast({
+        type: 'info',
+        title: 'Configure GitHub Target',
+        message: 'Enter your GitHub username, repo, and token to push directly.',
+      });
+      return;
+    }
+
     setIsCommitting(true);
 
     const extMap: Record<SupportedLanguage, string> = {
@@ -622,64 +834,58 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
     const filePath = `solutions/${activeProblem.slug}.${ext}`;
     const cleanRepo = githubRepo.includes('/') ? githubRepo.split('/')[1] : githubRepo;
     const repoFullName = `${githubUser}/${cleanRepo}`;
-    const generatedSha = Math.random().toString(16).substring(2, 9);
-    let commitUrl = `https://github.com/${repoFullName}/blob/master/${filePath}`;
 
-    let liveSyncSuccessful = false;
+    try {
+      const fileContentBase64 = btoa(unescape(encodeURIComponent(userCode)));
+      const apiUrl = `https://api.github.com/repos/${repoFullName}/contents/${filePath}`;
 
-    // Attempt live GitHub REST API commit if PAT is configured
-    if (githubToken) {
+      let existingSha: string | undefined;
       try {
-        const fileContentBase64 = btoa(unescape(encodeURIComponent(userCode)));
-        const apiUrl = `https://api.github.com/repos/${repoFullName}/contents/${filePath}`;
-
-        let existingSha: string | undefined;
-        try {
-          const getRes = await fetch(apiUrl, {
-            headers: {
-              Authorization: `Bearer ${githubToken}`,
-              Accept: 'application/vnd.github.v3+json',
-            },
-          });
-          if (getRes.ok) {
-            const data = await getRes.json();
-            existingSha = data.sha;
-          }
-        } catch {
-          // New file
-        }
-
-        const putRes = await fetch(apiUrl, {
-          method: 'PUT',
+        const getRes = await fetch(apiUrl, {
           headers: {
             Authorization: `Bearer ${githubToken}`,
-            'Content-Type': 'application/json',
             Accept: 'application/vnd.github.v3+json',
           },
-          body: JSON.stringify({
-            message: `feat(solutions): solve ${activeProblem.platformId} - ${activeProblem.title}`,
-            content: fileContentBase64,
-            sha: existingSha,
-          }),
         });
-
-        if (putRes.ok) {
-          const resData = await putRes.json();
-          liveSyncSuccessful = true;
-          if (resData.commit?.html_url) {
-            commitUrl = resData.commit.html_url;
-          }
+        if (getRes.ok) {
+          const data = await getRes.json();
+          existingSha = data.sha;
         }
       } catch {
-        // Fallback to local sync logging
+        // New file
       }
-    }
 
-    setTimeout(() => {
-      setIsCommitting(false);
-      markProblemSolved(activeProblem.id);
+      const putRes = await fetch(apiUrl, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${githubToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/vnd.github.v3+json',
+        },
+        body: JSON.stringify({
+          message: `feat(solutions): solve ${activeProblem.platformId} - ${activeProblem.title}`,
+          content: fileContentBase64,
+          sha: existingSha,
+        }),
+      });
 
-      // Record commit log
+      if (!putRes.ok) {
+        const errJson = await putRes.json().catch(() => ({}));
+        toast({
+          type: 'error',
+          title: 'GitHub Push Failed',
+          message: errJson.message || `GitHub API returned HTTP ${putRes.status}`,
+        });
+        setIsCommitting(false);
+        return;
+      }
+
+      const resData = await putRes.json();
+      const commitUrl =
+        resData.commit?.html_url ||
+        `https://github.com/${repoFullName}/blob/main/${filePath}`;
+      const sha = resData.commit?.sha?.slice(0, 7) || 'committed';
+
       const newCommitRecord: GitHubCommitRecord = {
         id: `c-${Date.now()}`,
         problemId: activeProblem.id,
@@ -687,7 +893,7 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
         platform: activeProblem.platform,
         repo: repoFullName,
         filePath,
-        commitSha: generatedSha,
+        commitSha: sha,
         commitUrl,
         timestamp: 'Just now',
         language: selectedLang,
@@ -703,25 +909,18 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
 
       toast({
         type: 'success',
-        title: 'Solution Saved to GitHub! 🚀',
-        message: liveSyncSuccessful
-          ? `Committed ${filePath} directly to GitHub @${repoFullName}`
-          : `Solution recorded for @${repoFullName} (${filePath})`,
+        title: 'Pushed to GitHub! 🚀',
+        message: `Committed ${filePath} directly to @${repoFullName}`,
       });
-
-      setRunOutput({
-        status: 'success',
-        runtime: '36ms (Faster than 94.8%)',
-        memory: '41.8MB',
-        casesPassed: 'Accepted & Synced to GitHub repository!',
+    } catch {
+      toast({
+        type: 'error',
+        title: 'GitHub Connection Error',
+        message: 'Could not reach GitHub API.',
       });
-    }, 700);
-  };
-
-  // Submit to Both LeetCode and GitHub
-  const handleSubmitBoth = async () => {
-    await handleSubmitToPlatform();
-    await handleSubmitAndCommit();
+    } finally {
+      setIsCommitting(false);
+    }
   };
 
   const markProblemSolved = async (id: string) => {
@@ -857,7 +1056,19 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowSyncConfig(true)}
+            className="bg-white dark:bg-[#282828] border-neutral-200 dark:border-[#383838] text-neutral-700 dark:text-neutral-200 flex items-center gap-1.5"
+          >
+            <Settings className="w-4 h-4 text-brand-600" />
+            <span>Direct Transfer Sync</span>
+            {(leetcodeSession || githubToken) && (
+              <span className="w-2 h-2 rounded-full bg-emerald-500" title="Connected" />
+            )}
+          </Button>
           <Button
             size="sm"
             className="bg-brand-600 hover:bg-brand-700 text-white font-medium shadow-sm flex items-center gap-1.5"
@@ -1366,11 +1577,34 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
 
       {/* FULL IN-BROWSER CODE SPACE WORKBENCH */}
       {activeProblem && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl max-w-6xl w-full border border-neutral-200 dark:border-[#383838] overflow-hidden flex flex-col h-[94vh] animate-scale-in">
+        <div
+          ref={workbenchRef}
+          className={`fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center ${
+            isFullscreen ? 'p-0' : 'p-2 sm:p-4'
+          }`}
+        >
+          <div
+            className={`bg-white dark:bg-[#1e1e1e] shadow-2xl w-full border-neutral-200 dark:border-[#383838] overflow-hidden flex flex-col ${
+              isFullscreen
+                ? 'h-screen max-w-none rounded-none border-0'
+                : 'max-w-7xl rounded-2xl border h-[94vh]'
+            }`}
+          >
             {/* Code Space Top Header */}
-            <div className="px-3 sm:px-5 py-3 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#202020] text-neutral-900 dark:text-white flex items-center justify-between shrink-0 gap-2">
+            <div className="px-3 sm:px-5 py-2.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#202020] text-neutral-900 dark:text-white flex items-center justify-between shrink-0 gap-2">
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDescriptionCollapsed((v) => !v)}
+                  className="hidden lg:inline-flex items-center justify-center p-1.5 rounded-lg text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white hover:bg-neutral-200/60 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                  title={isDescriptionCollapsed ? 'Show Problem Description' : 'Collapse Problem Description'}
+                >
+                  {isDescriptionCollapsed ? (
+                    <PanelLeftOpen className="w-4 h-4" />
+                  ) : (
+                    <PanelLeftClose className="w-4 h-4" />
+                  )}
+                </button>
                 <span className="text-xs px-2 sm:px-2.5 py-0.5 rounded font-mono font-bold bg-neutral-200 text-neutral-800 dark:bg-neutral-800 dark:text-brand-400 border border-neutral-300 dark:border-neutral-700 shrink-0">
                   {activeProblem.platformId}
                 </span>
@@ -1388,9 +1622,23 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
                 >
                   {activeProblem.difficulty}
                 </span>
+                {activeProblem.solved && (
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
+                    <CheckCircle2 className="w-3 h-3" /> Solved
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowSyncConfig(true)}
+                  className="hidden sm:flex text-xs text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white items-center gap-1.5 transition-colors bg-white hover:bg-neutral-100 dark:bg-neutral-800 dark:hover:bg-neutral-700 px-2.5 py-1 rounded border border-neutral-200 dark:border-neutral-700 cursor-pointer"
+                  title="Configure Direct Transfer (LeetCode & GitHub)"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-brand-500" />
+                  <span>{leetcodeSession ? 'Transfer Connected' : 'Setup Direct Transfer'}</span>
+                </button>
                 <a
                   href={activeProblem.platformUrl}
                   target="_blank"
@@ -1402,8 +1650,28 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
                 <button
-                  onClick={() => setActiveProblem(null)}
-                  className="p-1 rounded-lg text-neutral-400 hover:text-neutral-800 dark:hover:text-white transition-colors cursor-pointer"
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white hover:bg-neutral-200/70 dark:hover:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 transition-colors cursor-pointer"
+                  title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Enter Full Screen'}
+                >
+                  {isFullscreen ? (
+                    <>
+                      <Minimize2 className="w-4 h-4" />
+                      <span className="hidden md:inline">Exit Full Screen</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-4 h-4" />
+                      <span className="hidden md:inline">Full Screen</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeWorkbench}
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-800 dark:hover:text-white hover:bg-neutral-200/60 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                  title="Close Question"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1439,78 +1707,115 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
             {/* Code Space Workbench Split Panels */}
             <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
               {/* Left Panel: Problem Statement & Specs */}
-              <div className={`w-full lg:w-5/12 border-b lg:border-b-0 lg:border-r border-neutral-200 dark:border-[#2e2e2e] overflow-y-auto p-4 sm:p-5 space-y-5 bg-white dark:bg-[#202020] ${mobileTab === 'description' ? 'flex flex-col flex-1' : 'hidden lg:flex lg:flex-col'}`}>
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 mb-2">
-                    Problem Description
-                  </h4>
-                  <p className="text-sm text-neutral-800 dark:text-neutral-200 leading-relaxed">
-                    {activeProblem.description}
-                  </p>
-                </div>
-
-                {/* Company Tags */}
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 mb-2">
-                    Companies Asking This
-                  </h4>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {activeProblem.companies.map((c) => (
-                      <span
-                        key={c}
-                        className="text-xs font-medium px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-[#282828] text-neutral-800 dark:text-neutral-300 border border-neutral-200 dark:border-[#383838]"
-                      >
-                        {c}
-                      </span>
-                    ))}
+              {!isDescriptionCollapsed && (
+                <div className={`w-full lg:w-5/12 border-b lg:border-b-0 lg:border-r border-neutral-200 dark:border-[#2e2e2e] overflow-y-auto p-4 sm:p-5 space-y-5 bg-white dark:bg-[#202020] ${mobileTab === 'description' ? 'flex flex-col flex-1' : 'hidden lg:flex lg:flex-col'}`}>
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 mb-2">
+                      Problem Description
+                    </h4>
+                    <p className="text-sm text-neutral-800 dark:text-neutral-200 leading-relaxed">
+                      {activeProblem.description}
+                    </p>
                   </div>
-                </div>
 
-                {/* Examples */}
-                <div className="space-y-3">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-                    Examples
-                  </h4>
-                  {activeProblem.examples.map((ex, i) => (
-                    <div
-                      key={i}
-                      className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#262626] border border-neutral-200/80 dark:border-[#383838] font-mono text-xs space-y-1.5"
-                    >
-                      <div className="text-neutral-700 dark:text-neutral-300">
-                        <span className="font-semibold text-neutral-900 dark:text-[#eff1f6]">Input: </span>
-                        {ex.input}
-                      </div>
-                      <div className="text-neutral-700 dark:text-neutral-300">
-                        <span className="font-semibold text-neutral-900 dark:text-[#eff1f6]">Output: </span>
-                        {ex.output}
-                      </div>
-                      {ex.explanation && (
-                        <div className="text-neutral-500 dark:text-neutral-400 font-sans text-xs pt-1 border-t border-neutral-200/60 dark:border-[#383838]">
-                          <span className="font-semibold text-neutral-700 dark:text-neutral-300">Explanation: </span>
-                          {ex.explanation}
-                        </div>
-                      )}
+                  {/* Company Tags */}
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 mb-2">
+                      Companies Asking This
+                    </h4>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {activeProblem.companies.map((c) => (
+                        <span
+                          key={c}
+                          className="text-xs font-medium px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-[#282828] text-neutral-800 dark:text-neutral-300 border border-neutral-200 dark:border-[#383838]"
+                        >
+                          {c}
+                        </span>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  </div>
 
-                {/* Constraints */}
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 mb-2">
-                    Constraints
-                  </h4>
-                  <ul className="list-disc list-inside space-y-1 font-mono text-xs text-neutral-600 dark:text-neutral-400">
-                    {activeProblem.constraints.map((c, i) => (
-                      <li key={i}>{c}</li>
-                    ))}
-                  </ul>
+                  {/* Examples */}
+                  {activeProblem.examples.length > 0 && (
+                    <div className="space-y-3">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                        Examples
+                      </h4>
+                      {activeProblem.examples.map((ex, i) => (
+                        <div
+                          key={i}
+                          className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#262626] border border-neutral-200/80 dark:border-[#383838] font-mono text-xs space-y-1.5"
+                        >
+                          <div className="text-neutral-700 dark:text-neutral-300">
+                            <span className="font-semibold text-neutral-900 dark:text-[#eff1f6]">Input: </span>
+                            {ex.input}
+                          </div>
+                          <div className="text-neutral-700 dark:text-neutral-300">
+                            <span className="font-semibold text-neutral-900 dark:text-[#eff1f6]">Output: </span>
+                            {ex.output}
+                          </div>
+                          {ex.explanation && (
+                            <div className="text-neutral-500 dark:text-neutral-400 font-sans text-xs pt-1 border-t border-neutral-200/60 dark:border-[#383838]">
+                              <span className="font-semibold text-neutral-700 dark:text-neutral-300">Explanation: </span>
+                              {ex.explanation}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Constraints */}
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 mb-2">
+                      Constraints
+                    </h4>
+                    <ul className="list-disc list-inside space-y-1 font-mono text-xs text-neutral-600 dark:text-neutral-400">
+                      {activeProblem.constraints.map((c, i) => (
+                        <li key={i}>{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* Recent In-App Submissions */}
+                  {submissionsLog.filter((s) => s.problemId === activeProblem.id).length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 mb-2 flex items-center gap-1.5">
+                        <History className="w-3.5 h-3.5" /> In-App Submissions
+                      </h4>
+                      <div className="space-y-1.5">
+                        {submissionsLog
+                          .filter((s) => s.problemId === activeProblem.id)
+                          .slice(0, 5)
+                          .map((sub) => (
+                            <div
+                              key={sub.id}
+                              className="flex items-center justify-between px-3 py-2 rounded-lg bg-neutral-50 dark:bg-[#262626] border border-neutral-200/80 dark:border-[#383838] text-xs"
+                            >
+                              <span
+                                className={`font-semibold ${
+                                  sub.verdict === 'Accepted'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                                }`}
+                              >
+                                {sub.verdict}
+                              </span>
+                              <span className="font-mono text-neutral-500">
+                                {sub.passed} • {sub.language} • {sub.timestamp}
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
 
               {/* Right Panel: Code Space Editor & Execution Console */}
-              <div className={`w-full lg:w-7/12 flex flex-col min-h-0 bg-white dark:bg-[#1a1a1a] ${mobileTab === 'editor' ? 'flex flex-1' : 'hidden lg:flex'}`}>
+              <div className={`w-full ${isDescriptionCollapsed ? 'lg:w-full' : 'lg:w-7/12'} flex flex-col min-h-0 bg-white dark:bg-[#1a1a1a] ${mobileTab === 'editor' ? 'flex flex-1' : 'hidden lg:flex'}`}>
                 {/* Editor Top Bar */}
-                <div className="px-4 py-2 bg-neutral-50 dark:bg-[#222222] border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between text-xs shrink-0">
+                <div className="px-4 py-2 bg-neutral-50 dark:bg-[#222222] border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between text-xs shrink-0 flex-wrap gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-neutral-600 dark:text-neutral-400 font-medium">Language:</span>
                     <select
@@ -1518,40 +1823,42 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
                       onChange={(e) => setSelectedLang(e.target.value as SupportedLanguage)}
                       className="bg-white dark:bg-[#21262d] text-neutral-800 dark:text-white border border-neutral-300 dark:border-neutral-700 rounded-md px-2.5 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer"
                     >
-                      <option value="c">C (C17 / GCC)</option>
-                      <option value="cpp">C++ 20 (g++)</option>
-                      <option value="java">Java 21 (OpenJDK)</option>
-                      <option value="python">Python 3.12</option>
-                      <option value="typescript">TypeScript 5.4</option>
-                      <option value="javascript">JavaScript (Node.js 20)</option>
-                      <option value="go">Go 1.22</option>
-                      <option value="rust">Rust 1.76</option>
+                      <option value="typescript">TypeScript 5.9 (Local Judge)</option>
+                      <option value="javascript">JavaScript Node 22 (Local Judge)</option>
+                      <option value="java">Java 25 (Local javac Judge)</option>
+                      <option value="python">Python 3</option>
+                      <option value="cpp">C++ 17 (g++)</option>
+                      <option value="c">C (gcc)</option>
+                      <option value="go">Go 1.23</option>
+                      <option value="rust">Rust</option>
                     </select>
                   </div>
 
                   <div className="flex items-center gap-3 text-neutral-500 dark:text-neutral-400">
                     <button
+                      type="button"
                       onClick={copyCodeToClipboard}
                       className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer"
                       title="Copy code to clipboard"
                     >
-                      <Copy className="w-3.5 h-3.5" /> Copy Code
+                      <Copy className="w-3.5 h-3.5" /> Copy
                     </button>
                     <button
-                      onClick={() => setUserCode(getProblemStarterCode(activeProblem, selectedLang))}
+                      type="button"
+                      onClick={() => handleCodeChange(getProblemStarterCode(activeProblem, selectedLang))}
                       className="flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white transition-colors cursor-pointer"
-                      title="Reset to clean initial code strip"
+                      title="Reset to clean initial starter template"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" /> Reset Template
+                      <RotateCcw className="w-3.5 h-3.5" /> Reset
                     </button>
                   </div>
                 </div>
 
-                {/* Code Space Textarea / Clean Starter Strip */}
+                {/* Code Space Textarea */}
                 <div className="flex-1 relative overflow-hidden font-mono text-xs">
                   <textarea
                     value={userCode}
-                    onChange={(e) => setUserCode(e.target.value)}
+                    onChange={(e) => handleCodeChange(e.target.value)}
                     spellCheck={false}
                     className="w-full h-full bg-[#fafbfc] dark:bg-[#0d1117] text-neutral-900 dark:text-neutral-100 p-4 font-mono text-xs leading-relaxed outline-none resize-none selection:bg-brand-500/20 dark:selection:bg-brand-500/40"
                     placeholder="Write your solution here..."
@@ -1560,62 +1867,168 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
 
                 {/* Execution Output Console */}
                 {runOutput && (
-                  <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#161b22] p-4 text-xs font-mono shrink-0 max-h-72 overflow-y-auto space-y-3">
-                    {runOutput.status === 'success' ? (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1.5">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> {runOutput.casesPassed}
+                  <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#161b22] p-4 text-xs font-mono shrink-0 max-h-80 overflow-y-auto space-y-3">
+                    {/* Header Row */}
+                    <div className="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-neutral-800 gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 border ${
+                            runOutput.status === 'success'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                              : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          {runOutput.status === 'success' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <AlertCircle className="w-3.5 h-3.5" />
+                          )}
+                          {runOutput.verdict}
+                        </span>
+
+                        {runOutput.totalCount > 0 && (
+                          <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                            {runOutput.passedCount}/{runOutput.totalCount} Passed
+                            {runOutput.mode === 'submit' && runOutput.hiddenTotal > 0
+                              ? ` (${runOutput.visiblePassed}/${runOutput.visibleTotal} Visible, ${runOutput.hiddenPassed}/${runOutput.hiddenTotal} Hidden)`
+                              : ''}
                           </span>
-                          <div className="flex items-center gap-3 text-neutral-500 dark:text-neutral-400 text-[11px]">
-                            <span>
-                              Runtime: <strong className="text-neutral-800 dark:text-neutral-200">{runOutput.runtime}</strong>
-                            </span>
-                            <span>
-                              Memory: <strong className="text-neutral-800 dark:text-neutral-200">{runOutput.memory}</strong>
-                            </span>
-                          </div>
-                        </div>
-                        {runOutput.message && (
-                          <p className="text-neutral-700 dark:text-neutral-300 text-[11px] leading-relaxed">
-                            {runOutput.message}
-                          </p>
+                        )}
+
+                        {runOutput.errorDetails?.line && (
+                          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 border border-neutral-300 dark:border-neutral-700">
+                            Line {runOutput.errorDetails.line}
+                            {runOutput.errorDetails.column ? `, Col ${runOutput.errorDetails.column}` : ''}
+                          </span>
                         )}
                       </div>
-                    ) : (
-                      /* Rich Error Details irrespective of language */
-                      <div className="space-y-3">
-                        {/* Error Header & Location */}
-                        <div className="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-neutral-800">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 flex items-center gap-1">
-                              <AlertCircle className="w-3.5 h-3.5" />
-                              {runOutput.errorDetails?.type || 'Error'}
-                            </span>
-                            {runOutput.errorDetails?.line && (
-                              <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 border border-neutral-300 dark:border-neutral-700">
-                                Line {runOutput.errorDetails.line}
-                                {runOutput.errorDetails.column ? `, Col ${runOutput.errorDetails.column}` : ''}
-                              </span>
+
+                      <div className="flex items-center gap-3">
+                        {runOutput.runtime && (
+                          <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            Runtime: <strong className="text-neutral-800 dark:text-neutral-200">{runOutput.runtime}</strong>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setRunOutput(null)}
+                          className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300 text-xs px-1 cursor-pointer"
+                          title="Dismiss Output"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+
+                    {runOutput.status === 'success' && runOutput.message && (
+                      <p className="text-neutral-700 dark:text-neutral-300 font-sans text-xs leading-relaxed">
+                        {runOutput.message}
+                      </p>
+                    )}
+
+                    {/* Per-Case Results Selector */}
+                    {runOutput.testResults && runOutput.testResults.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {runOutput.testResults.map((tc, idx) => (
+                            <button
+                              key={tc.id}
+                              type="button"
+                              onClick={() => setSelectedTestIdx(idx)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                                selectedTestIdx === idx
+                                  ? 'ring-2 ring-brand-500/40 border-brand-500 bg-white dark:bg-[#0d1117]'
+                                  : 'bg-white/70 dark:bg-[#0d1117]/60 border-neutral-200 dark:border-neutral-800'
+                              } ${
+                                tc.passed
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  tc.passed ? 'bg-emerald-500' : 'bg-rose-500'
+                                }`}
+                              />
+                              {tc.name}
+                            </button>
+                          ))}
+                        </div>
+
+                        {runOutput.testResults[selectedTestIdx] && (
+                          <div className="bg-white dark:bg-[#0d1117] rounded-lg p-3 border border-neutral-200 dark:border-neutral-800 text-[11px] space-y-1.5">
+                            {runOutput.testResults[selectedTestIdx].isVisible ? (
+                              <>
+                                <div className="text-neutral-700 dark:text-neutral-300">
+                                  <span className="text-neutral-500">Input: </span>
+                                  <span className="text-neutral-800 dark:text-neutral-200">
+                                    {runOutput.testResults[selectedTestIdx].input}
+                                  </span>
+                                </div>
+                                <div className="text-emerald-600 dark:text-emerald-400">
+                                  <span className="text-neutral-500">Expected: </span>
+                                  <span>{runOutput.testResults[selectedTestIdx].expected}</span>
+                                </div>
+                                <div
+                                  className={
+                                    runOutput.testResults[selectedTestIdx].passed
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-rose-600 dark:text-rose-400'
+                                  }
+                                >
+                                  <span className="text-neutral-500">Actual Return: </span>
+                                  <span>{runOutput.testResults[selectedTestIdx].actual}</span>
+                                </div>
+                                {runOutput.testResults[selectedTestIdx].stdout && (
+                                  <div className="text-neutral-500 dark:text-neutral-400 pt-1 border-t border-neutral-200/70 dark:border-neutral-800">
+                                    <span>Console Stdout (ignored by judge): </span>
+                                    <span className="text-neutral-700 dark:text-neutral-300">
+                                      {runOutput.testResults[selectedTestIdx].stdout}
+                                    </span>
+                                  </div>
+                                )}
+                                {runOutput.testResults[selectedTestIdx].error && (
+                                  <div className="text-rose-600 dark:text-rose-400">
+                                    <span className="text-neutral-500">Detail: </span>
+                                    {runOutput.testResults[selectedTestIdx].error}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <div className="flex items-center justify-between text-neutral-600 dark:text-neutral-300">
+                                <span>
+                                  {runOutput.testResults[selectedTestIdx].name} —{' '}
+                                  <strong
+                                    className={
+                                      runOutput.testResults[selectedTestIdx].passed
+                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        : 'text-rose-600 dark:text-rose-400'
+                                    }
+                                  >
+                                    {runOutput.testResults[selectedTestIdx].passed
+                                      ? 'Passed'
+                                      : runOutput.testResults[selectedTestIdx].error || 'Failed'}
+                                  </strong>
+                                </span>
+                                <span className="text-neutral-400">
+                                  (Invisible test inputs &amp; answers are hidden)
+                                </span>
+                              </div>
                             )}
                           </div>
-                          <button
-                            onClick={() => setRunOutput(null)}
-                            className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300 text-xs px-1 cursor-pointer"
-                            title="Dismiss Output"
-                          >
-                            ✕
-                          </button>
-                        </div>
+                        )}
+                      </div>
+                    )}
 
-                        {/* Raw Compiler / Runtime Message */}
+                    {/* Compiler / Runtime Diagnostic */}
+                    {runOutput.status === 'error' && runOutput.errorDetails && (
+                      <div className="space-y-2.5">
                         <div className="text-rose-600 dark:text-rose-400 font-semibold text-xs leading-relaxed flex items-start gap-1.5">
                           <span className="select-none">▸</span>
-                          <span>{runOutput.errorDetails?.message}</span>
+                          <span>{runOutput.errorDetails.message}</span>
                         </div>
 
-                        {/* Offending Code Snippet with Pointer */}
-                        {runOutput.errorDetails?.offendingLine && (
+                        {runOutput.errorDetails.offendingLine && (
                           <div className="bg-white dark:bg-[#0d1117] rounded-lg p-3 border border-neutral-200 dark:border-neutral-800 overflow-x-auto">
                             <div className="text-neutral-500 dark:text-neutral-400 text-[11px] mb-1">Source context:</div>
                             <div className="text-neutral-800 dark:text-neutral-200 whitespace-pre">
@@ -1635,8 +2048,7 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
                           </div>
                         )}
 
-                        {/* Clear Plain-English Explanation */}
-                        {runOutput.errorDetails?.explanation && (
+                        {runOutput.errorDetails.explanation && (
                           <div className="bg-amber-50 dark:bg-neutral-800/60 rounded-lg p-2.5 border border-amber-200/80 dark:border-neutral-700/60 text-[11px] space-y-1">
                             <div className="text-amber-800 dark:text-amber-400 font-semibold flex items-center gap-1">
                               <Info className="w-3.5 h-3.5" /> Why this occurred:
@@ -1647,8 +2059,7 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
                           </div>
                         )}
 
-                        {/* Actionable Fix Suggestion */}
-                        {runOutput.errorDetails?.suggestion && (
+                        {runOutput.errorDetails.suggestion && (
                           <div className="bg-brand-50 dark:bg-brand-950/40 rounded-lg p-2.5 border border-brand-200 dark:border-brand-800/40 text-[11px] space-y-1">
                             <div className="text-brand-800 dark:text-brand-300 font-semibold flex items-center gap-1">
                               <Lightbulb className="w-3.5 h-3.5" /> How to fix:
@@ -1656,27 +2067,6 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
                             <p className="text-neutral-800 dark:text-neutral-200 leading-relaxed pl-4 font-sans text-xs">
                               {runOutput.errorDetails.suggestion}
                             </p>
-                          </div>
-                        )}
-
-                        {/* Failed Test Case Comparison (if Wrong Answer) */}
-                        {runOutput.errorDetails?.testCase && (
-                          <div className="bg-white dark:bg-[#0d1117] rounded-lg p-3 border border-neutral-200 dark:border-neutral-800 text-[11px] space-y-1.5">
-                            <div className="text-neutral-500 dark:text-neutral-400 font-bold text-xs uppercase tracking-wider mb-1">
-                              Test Case Evaluation
-                            </div>
-                            <div className="text-neutral-700 dark:text-neutral-300">
-                              <span className="text-neutral-500">Input: </span>
-                              <span className="text-neutral-800 dark:text-neutral-200">{runOutput.errorDetails.testCase.input}</span>
-                            </div>
-                            <div className="text-emerald-600 dark:text-emerald-400">
-                              <span className="text-neutral-500">Expected: </span>
-                              <span>{runOutput.errorDetails.testCase.expected}</span>
-                            </div>
-                            <div className="text-rose-600 dark:text-rose-400">
-                              <span className="text-neutral-500">Actual Output: </span>
-                              <span>{runOutput.errorDetails.testCase.actual}</span>
-                            </div>
                           </div>
                         )}
                       </div>
@@ -1688,36 +2078,170 @@ function getProblemStarterCode(problem: Problem, lang: SupportedLanguage): strin
                 <div className="p-3 bg-neutral-50 dark:bg-[#161b22] border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between shrink-0 flex-wrap gap-2">
                   <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-mono">
                     <Terminal className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
-                    <span className="hidden sm:inline">Sandboxed Judge</span>
+                    <span className="hidden sm:inline">Real Judge (Run = Sample Only • Submit = Visible + Hidden)</span>
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
-                    {/* Run Tests button */}
+                    {/* Run Sample Tests Only */}
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={handleRunCode}
                       loading={isRunning}
+                      disabled={isSubmittingInApp || isSubmittingPlatform}
                       className="bg-white dark:bg-[#21262d] hover:bg-neutral-100 dark:hover:bg-[#303030] text-neutral-800 dark:text-neutral-200 border-neutral-300 dark:border-neutral-700 shadow-xs"
                       icon={<Play className="w-3.5 h-3.5 text-amber-500" />}
                     >
                       Run Tests
                     </Button>
 
-                    {/* Submit directly to LeetCode / Official Platform */}
+                    {/* In-App Submit (Visible + Hidden Cases) */}
                     <Button
                       size="sm"
+                      onClick={handleInAppSubmit}
+                      loading={isSubmittingInApp}
+                      disabled={isRunning || isSubmittingPlatform}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-md"
+                      icon={<ShieldCheck className="w-3.5 h-3.5 text-white" />}
+                    >
+                      Submit Solution
+                    </Button>
+
+                    {/* Direct Transfer & Submit to External Platform (No Manual Pasting) */}
+                    <Button
+                      size="sm"
+                      variant="outline"
                       onClick={handleSubmitToPlatform}
                       loading={isSubmittingPlatform}
-                      className="bg-brand-600 hover:bg-brand-700 text-white font-semibold shadow-md"
-                      icon={<ExternalLink className="w-3.5 h-3.5 text-white" />}
+                      disabled={isRunning || isSubmittingInApp}
+                      className="bg-brand-600 hover:bg-brand-700 text-white border-brand-600 font-semibold shadow-sm"
+                      icon={<Send className="w-3.5 h-3.5 text-white" />}
                     >
-                      Submit to {activeProblem.platform}
+                      Transfer to {activeProblem.platform}
                     </Button>
+
+                    {/* Direct Push to GitHub */}
+                    {githubToken && githubRepo && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleSubmitAndCommit}
+                        loading={isCommitting}
+                        className="bg-white dark:bg-[#21262d] border-neutral-300 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200"
+                        icon={<GitCommit className="w-3.5 h-3.5 text-brand-500" />}
+                      >
+                        Push GitHub
+                      </Button>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Platform Sync & Direct Code Transfer Modal */}
+      {showSyncConfig && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#1e1e1e] rounded-2xl shadow-2xl max-w-lg w-full border border-neutral-200 dark:border-[#383838] overflow-hidden">
+            <div className="px-5 py-4 border-b border-neutral-200 dark:border-[#383838] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-brand-600" />
+                <h3 className="text-base font-bold text-neutral-900 dark:text-white">
+                  Direct Code Transfer &amp; Sync Settings
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSyncConfig(false)}
+                className="p-1 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSyncSettings} className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-brand-50 dark:bg-brand-950/30 border border-brand-200 dark:border-brand-800/40 text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                <strong className="text-brand-700 dark:text-brand-300">Zero-Paste Direct Transfer:</strong>{' '}
+                Add your LeetCode session cookies below so pressing <em>Transfer to LeetCode</em> submits your typed code directly to LeetCode&apos;s judge without opening tabs or manually pasting.
+              </div>
+
+              <div className="space-y-3">
+                <Input
+                  label="LeetCode Session Cookie (LEETCODE_SESSION)"
+                  type="password"
+                  placeholder="Paste LEETCODE_SESSION cookie value"
+                  value={leetcodeSession}
+                  onChange={(e) => setLeetcodeSession(e.target.value)}
+                />
+                <Input
+                  label="LeetCode CSRF Token (csrftoken)"
+                  type="text"
+                  placeholder="Paste csrftoken cookie value"
+                  value={leetcodeCsrf}
+                  onChange={(e) => setLeetcodeCsrf(e.target.value)}
+                />
+              </div>
+
+              <div className="pt-2 border-t border-neutral-200 dark:border-[#383838] space-y-3">
+                <p className="font-semibold text-neutral-800 dark:text-neutral-200">
+                  Optional: Direct GitHub Solutions Sync
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    label="GitHub Username"
+                    type="text"
+                    placeholder="octocat"
+                    value={githubUser}
+                    onChange={(e) => setGithubUser(e.target.value)}
+                  />
+                  <Input
+                    label="Repository Name"
+                    type="text"
+                    placeholder="leetcode-solutions"
+                    value={githubRepo}
+                    onChange={(e) => setGithubRepo(e.target.value)}
+                  />
+                </div>
+                <Input
+                  label="GitHub Personal Access Token (repo scope)"
+                  type="password"
+                  placeholder="ghp_..."
+                  value={githubToken}
+                  onChange={(e) => setGithubToken(e.target.value)}
+                />
+              </div>
+
+              {activeProblem && (
+                <div className="pt-2 border-t border-neutral-200 dark:border-[#383838] flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-neutral-500">
+                    Prefer browser tab? Auto-copy &amp; open {activeProblem.platform} (does not auto-mark solved):
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      await copyCodeToClipboard();
+                      window.open(activeProblem.platformUrl, '_blank');
+                      setShowSyncConfig(false);
+                    }}
+                  >
+                    Copy &amp; Open {activeProblem.platform}
+                  </Button>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowSyncConfig(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm">
+                  Save Transfer Settings
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -46,8 +46,10 @@ import {
   computeAssessmentScorecard,
   detectTapTapOrAutoTyper,
   AssessmentScorecard,
+  ProblemEvaluationResult,
   TestCaseResult,
 } from '@/lib/assessment-engine';
+import { getProblemStarterCode, JudgeResponse, SupportedLanguage } from '@/lib/judge-specs';
 import { UserAssessmentRecord, ProctorIncident } from '@/lib/types';
 
 export interface GroupMember {
@@ -416,7 +418,7 @@ export default function ContestsPage() {
     // Initial starter code for each problem
     const initialCodeMap: Record<number, string> = {};
     problems.forEach((p, idx) => {
-      initialCodeMap[idx] = `// Solution for: ${p.title} (${p.difficulty})\n// Language: C++20 / Assessment Standard\n\n#include <iostream>\n#include <vector>\n#include <unordered_map>\n#include <string>\nusing namespace std;\n\nclass Solution {\npublic:\n    // Implement your algorithmic solution below\n};\n`;
+      initialCodeMap[idx] = getProblemStarterCode(p, assessmentLanguage as SupportedLanguage);
     });
     setAssessmentCode(initialCodeMap);
   };
@@ -485,40 +487,87 @@ export default function ContestsPage() {
     };
   }, [activeOAContest, assessmentFinished, assessmentQuestions, assessmentCode, assessmentLanguage, tabViolations, aiViolations]);
 
-  // Run Real Sandboxed Evaluation on 2 Visible Test Cases
-  const handleRunVisibleTests = () => {
+  // Run Real Sandboxed Evaluation on Visible Test Cases via /api/judge
+  const handleRunVisibleTests = async () => {
     const currentQ = assessmentQuestions[currentQuestionIndex];
     if (!currentQ) return;
     setIsEvaluatingSample(true);
 
-    setTimeout(() => {
+    try {
       const code = assessmentCode[currentQuestionIndex] || '';
-      const evalResult = evaluateProblemInAssessment(currentQ, code, assessmentLanguage);
+      const res = await fetch('/api/judge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          problemSlug: currentQ.slug,
+          problemTitle: currentQ.title,
+          language: assessmentLanguage,
+          code,
+          mode: 'run',
+          examples: currentQ.examples,
+        }),
+      });
+      const judgeRes: JudgeResponse = await res.json();
 
-      const visibleResults = evalResult.results.filter((r) => r.testCase.isVisible);
+      const mappedVisible: TestCaseResult[] = (judgeRes.testResults || [])
+        .filter((r) => r.isVisible)
+        .map((r) => ({
+          testCase: {
+            id: r.id,
+            name: r.name,
+            input: r.input || '',
+            expectedOutput: r.expected || '',
+            isVisible: true,
+          },
+          passed: r.passed,
+          actualOutput: r.actual || (judgeRes.errorDetails?.message ?? 'Error'),
+          executionTimeMs: r.runtimeMs,
+          error: r.error || judgeRes.errorDetails?.message,
+        }));
+
+      // If compilation/syntax error prevented per-case execution, map visible slots with the compiler error
+      const finalVisible =
+        mappedVisible.length > 0
+          ? mappedVisible
+          : getAssessmentTestCases(currentQ)
+              .filter((t) => t.isVisible)
+              .map((t) => ({
+                testCase: t,
+                passed: false,
+                actualOutput: judgeRes.verdict || 'Compilation Error',
+                executionTimeMs: 0,
+                error: judgeRes.errorDetails?.message || 'Compilation Error',
+              }));
+
       setVisibleResultsMap((prev) => ({
         ...prev,
-        [currentQuestionIndex]: visibleResults,
+        [currentQuestionIndex]: finalVisible,
       }));
-
-      setIsEvaluatingSample(false);
       setWorkbenchViewTab('test_cases');
 
-      const passedVisible = visibleResults.filter((r) => r.passed).length;
-      if (passedVisible === visibleResults.length) {
+      const passedVisible = finalVisible.filter((r) => r.passed).length;
+      if (judgeRes.status === 'success' && passedVisible === finalVisible.length) {
         toast({
           type: 'success',
           title: 'Visible Tests Passed! ✅',
-          message: `All ${passedVisible}/${visibleResults.length} visible test cases executed successfully.`,
+          message: `All ${passedVisible}/${finalVisible.length} visible test cases executed successfully.`,
         });
       } else {
         toast({
           type: 'error',
-          title: `${passedVisible}/${visibleResults.length} Visible Tests Passed`,
-          message: evalResult.error || 'Review the outputs and constraints below.',
+          title: `${passedVisible}/${finalVisible.length} Visible Tests Passed`,
+          message: judgeRes.errorDetails?.message || 'Review the outputs and constraints below.',
         });
       }
-    }, 400);
+    } catch {
+      toast({
+        type: 'error',
+        title: 'Evaluation Error',
+        message: 'Could not reach the judge service.',
+      });
+    } finally {
+      setIsEvaluatingSample(false);
+    }
   };
 
   // Helper to record proctoring incident & mark profile when stopped
@@ -609,16 +658,64 @@ export default function ContestsPage() {
     handleSubmitAssessment(true, true, reason);
   };
 
-  // Submit Final Assessment (Evaluates 2 Visible + 10 Hidden test cases across all questions; 100 pts per question)
-  const handleSubmitAssessment = (
+  // Submit Final Assessment (Evaluates Visible + Hidden test cases via /api/judge; 100 pts per question)
+  const handleSubmitAssessment = async (
     isAuto: boolean = false,
     wasTerminatedForCheating: boolean = false,
     terminationReason: string = ''
   ) => {
-    const questionEvaluations = assessmentQuestions.map((q, idx) => {
-      const code = assessmentCode[idx] || '';
-      return evaluateProblemInAssessment(q, code, assessmentLanguage);
-    });
+    const questionEvaluations: ProblemEvaluationResult[] = await Promise.all(
+      assessmentQuestions.map(async (q, idx) => {
+        const code = assessmentCode[idx] || '';
+        try {
+          const res = await fetch('/api/judge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              problemSlug: q.slug,
+              problemTitle: q.title,
+              language: assessmentLanguage,
+              code,
+              mode: 'submit',
+              examples: q.examples,
+            }),
+          });
+          const judgeRes: JudgeResponse = await res.json();
+          const total = Math.max(judgeRes.totalCount, 1);
+          const passed = judgeRes.passedCount || 0;
+          const qScore =
+            judgeRes.status === 'success' && passed === total
+              ? 100
+              : Math.round((passed / total) * 100);
+
+          return {
+            problemId: q.id,
+            problemTitle: q.title,
+            passedCount: passed,
+            totalCount: judgeRes.totalCount,
+            isAllPassed: judgeRes.status === 'success' && passed === judgeRes.totalCount,
+            score: qScore,
+            maxScore: 100,
+            error: judgeRes.errorDetails?.message,
+            results: (judgeRes.testResults || []).map((r) => ({
+              testCase: {
+                id: r.id,
+                name: r.name,
+                input: r.input || '[Hidden]',
+                expectedOutput: r.expected || '[Hidden]',
+                isVisible: r.isVisible,
+              },
+              passed: r.passed,
+              actualOutput: r.actual || '',
+              executionTimeMs: r.runtimeMs,
+              error: r.error,
+            })),
+          };
+        } catch {
+          return evaluateProblemInAssessment(q, code, assessmentLanguage);
+        }
+      })
+    );
 
     const scorecard = computeAssessmentScorecard(
       questionEvaluations,
@@ -1505,14 +1602,31 @@ export default function ContestsPage() {
                     <span className="text-neutral-400">Language:</span>
                     <select
                       value={assessmentLanguage}
-                      onChange={(e) => setAssessmentLanguage(e.target.value)}
+                      onChange={(e) => {
+                        const nextLang = e.target.value as SupportedLanguage;
+                        const prevLang = assessmentLanguage as SupportedLanguage;
+                        setAssessmentLanguage(nextLang);
+                        setAssessmentCode((prev) => {
+                          const updated = { ...prev };
+                          assessmentQuestions.forEach((q, idx) => {
+                            const prevStub = getProblemStarterCode(q, prevLang);
+                            if (!updated[idx] || updated[idx].trim() === prevStub.trim()) {
+                              updated[idx] = getProblemStarterCode(q, nextLang);
+                            }
+                          });
+                          return updated;
+                        });
+                      }}
                       className="bg-[#21262d] text-white border border-neutral-700 rounded px-2 py-1 text-xs"
                     >
-                      <option value="cpp">C++ 20 (g++)</option>
-                      <option value="java">Java 21 (OpenJDK)</option>
-                      <option value="python">Python 3.12</option>
+                      <option value="typescript">TypeScript 5.9</option>
                       <option value="javascript">JavaScript (Node.js)</option>
-                      <option value="typescript">TypeScript 5</option>
+                      <option value="java">Java 25 (OpenJDK)</option>
+                      <option value="python">Python 3</option>
+                      <option value="cpp">C++ 17 (g++)</option>
+                      <option value="c">C (gcc)</option>
+                      <option value="go">Go</option>
+                      <option value="rust">Rust</option>
                     </select>
                   </div>
 

@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import { useRouter } from 'next/navigation';
 import { SidebarProvider } from './sidebar';
 import { Topbar } from './topbar';
 import { createClient } from '@/lib/supabase/client';
@@ -18,7 +17,6 @@ interface DashboardShellProps {
 }
 
 export function DashboardShell({ children, user }: DashboardShellProps) {
-  const router = useRouter();
   const { toast } = useToast();
 
   const handleSignOut = async () => {
@@ -32,8 +30,7 @@ export function DashboardShell({ children, user }: DashboardShellProps) {
     document.cookie = 'mergegrid_demo_session=; path=/; max-age=0';
 
     toast({ type: 'info', title: 'Signed out successfully' });
-    router.push('/login');
-    router.refresh();
+    window.location.assign('/login');
   };
 
   return (

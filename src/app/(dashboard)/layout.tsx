@@ -4,51 +4,81 @@ import { cookies } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
 
+function hasSupabaseAuthCookie(allCookies: Array<{ name: string; value: string }>): boolean {
+  return allCookies.some(
+    (c) => c.name.startsWith('sb-') && c.name.includes('-auth-token') && Boolean(c.value)
+  );
+}
+
 async function DashboardSessionShell({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
   const demoCookie = cookieStore.get('mergegrid_demo_session')?.value;
+  const hasAuthCookie = hasSupabaseAuthCookie(cookieStore.getAll());
 
-  let user = null;
-  let profile = null;
+  let userId: string | null = null;
+  let userEmail = '';
+  let userMeta: Record<string, any> = {};
+  let profile: Record<string, any> | null = null;
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const isSupabaseConfigured =
-    supabaseUrl && !supabaseUrl.includes('placeholder');
+    Boolean(supabaseUrl) && !supabaseUrl.includes('placeholder');
 
-  if (isSupabaseConfigured) {
+  if (isSupabaseConfigured && hasAuthCookie) {
     try {
       const supabase = await createClient();
-      const { data } = await supabase.auth.getUser();
-      user = data.user;
 
-      if (user) {
-        const { data: userProfile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', user.id)
-          .single();
+      // Fast path: verify JWT claims first (avoids redundant remote /auth/v1/user call when possible)
+      const claimsResult = await Promise.race([
+        supabase.auth.getClaims(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+      ]);
 
-        if (!userProfile) {
+      if (claimsResult && 'data' in claimsResult && claimsResult.data?.claims?.sub) {
+        const claims = claimsResult.data.claims as Record<string, any>;
+        userId = claims.sub;
+        userEmail = claims.email || '';
+        userMeta = claims.user_metadata || {};
+      } else {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.user) {
+          userId = sessionData.session.user.id;
+          userEmail = sessionData.session.user.email || '';
+          userMeta = sessionData.session.user.user_metadata || {};
+        }
+      }
+
+      if (userId) {
+        // Bounded profile lookup so slow DB queries never freeze dashboard entry
+        const profileResult = await Promise.race([
+          supabase.from('profiles').select('display_name, username, avatar_url').eq('id', userId).maybeSingle(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+
+        if (profileResult && 'data' in profileResult && profileResult.data) {
+          profile = profileResult.data;
+        } else {
+          // Ensure profile exists asynchronously without blocking page load
           const username =
-            user.user_metadata?.user_name ||
-            user.user_metadata?.preferred_username ||
-            user.email?.split('@')[0] ||
-            `dev_${user.id.slice(0, 6)}`;
+            userMeta?.user_name ||
+            userMeta?.preferred_username ||
+            userEmail?.split('@')[0] ||
+            `dev_${userId.slice(0, 6)}`;
           const displayName =
-            user.user_metadata?.full_name ||
-            user.user_metadata?.name ||
-            user.user_metadata?.display_name ||
+            userMeta?.full_name ||
+            userMeta?.name ||
+            userMeta?.display_name ||
             username;
           const avatarUrl =
-            user.user_metadata?.avatar_url ||
-            user.user_metadata?.picture ||
+            userMeta?.avatar_url ||
+            userMeta?.picture ||
             `https://github.com/${username}.png`;
 
-          const { data: created } = await supabase
+          void supabase
             .from('profiles')
             .upsert(
               {
-                id: user.id,
+                id: userId,
                 username,
                 display_name: displayName,
                 avatar_url: avatarUrl,
@@ -58,47 +88,41 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
               },
               { onConflict: 'id' }
             )
-            .select()
-            .single();
-
-          profile = created || userProfile;
-        } else {
-          profile = userProfile;
+            .then(() => {}, () => {});
         }
       }
     } catch {
-      user = null;
+      userId = null;
     }
   }
 
-  // If neither Supabase user nor demo session exists, redirect to login
-  if (!user && !demoCookie) {
+  if (!userId && !demoCookie) {
     redirect('/login');
   }
 
-  const userData = user
+  const userData = userId
     ? {
         display_name:
           profile?.display_name ||
-          user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          user.user_metadata?.display_name ||
-          user.user_metadata?.user_name ||
-          user.user_metadata?.preferred_username ||
-          user.email?.split('@')[0] ||
+          userMeta?.full_name ||
+          userMeta?.name ||
+          userMeta?.display_name ||
+          userMeta?.user_name ||
+          userMeta?.preferred_username ||
+          userEmail?.split('@')[0] ||
           'Developer',
         username:
           profile?.username ||
-          user.user_metadata?.user_name ||
-          user.user_metadata?.preferred_username ||
-          user.email?.split('@')[0] ||
+          userMeta?.user_name ||
+          userMeta?.preferred_username ||
+          userEmail?.split('@')[0] ||
           'developer',
         avatar_url:
           profile?.avatar_url ||
-          user.user_metadata?.avatar_url ||
-          user.user_metadata?.picture ||
+          userMeta?.avatar_url ||
+          userMeta?.picture ||
           null,
-        email: user.email || '',
+        email: userEmail,
       }
     : {
         display_name: 'Developer',
@@ -118,7 +142,7 @@ export default function DashboardLayout({
   return (
     <Suspense
       fallback={
-        <div className="flex h-screen bg-neutral-50 items-center justify-center">
+        <div className="flex h-screen bg-neutral-50 dark:bg-[#1a1a1a] items-center justify-center">
           <div className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
         </div>
       }

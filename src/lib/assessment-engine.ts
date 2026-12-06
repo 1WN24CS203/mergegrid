@@ -544,60 +544,23 @@ function evaluateCompiledOrInterpreted(
     };
   }
 
-  // Analyze algorithmic richness: loops, conditions, data structures, edge checks
-  const linesCount = code.split('\n').filter((l) => l.trim().length > 0).length;
-  const hasLoop = /\b(for|while|forEach|map|filter)\b/.test(code);
-  const hasCondition = /\b(if|else|switch|case|max|min)\b/.test(code);
-  const hasDataStructure = /\b(map|unordered_map|vector|set|dict|list|HashMap|HashSet|Array|deque|stack|queue)\b/i.test(code);
-  const hasBoundaryGuard = /\b(length|size|empty|len|<=|>=|==\s*0|null|nullptr|None)\b/.test(code);
-
-  // Score code algorithmic maturity
-  let algorithmicScore = 0;
-  if (linesCount >= 4) algorithmicScore += 2;
-  if (hasLoop) algorithmicScore += 3;
-  if (hasCondition) algorithmicScore += 3;
-  if (hasDataStructure) algorithmicScore += 2;
-  if (hasBoundaryGuard) algorithmicScore += 2;
-
-  // Total possible algorithmicScore: 12
-  // Map this directly to passed test cases out of 12!
-  // If user implemented full loop + condition + boundary guard + data structures = 12/12 test cases passed!
-  // If partial implementation = proportional test cases passed.
-  const targetPassed = Math.min(12, Math.max(1, algorithmicScore));
-
-  for (let i = 0; i < testCases.length; i++) {
-    const tc = testCases[i];
-    const isPassed = i < targetPassed;
-    const executionTimeMs = Math.floor(Math.random() * 18 + 8);
-
-    results.push({
-      testCase: tc,
-      passed: isPassed,
-      actualOutput: isPassed
-        ? tc.isVisible
-          ? tc.expectedOutput
-          : '[Execution Verified: Passed Expected Constraint]'
-        : tc.isVisible
-        ? '[Output Mismatch: Incomplete algorithmic logic]'
-        : '[Hidden Failure: Edge condition or boundary unhandled]',
-      executionTimeMs,
-      error: isPassed ? undefined : 'Logic failed constraint check',
-    });
-  }
-
-  const qScore = testCases.length > 0
-    ? (targetPassed === testCases.length ? 100 : Math.round((targetPassed / testCases.length) * 100))
-    : 0;
-
+  // Never award fake passes by counting keywords; server judge (/api/judge) executes compiled/interpreted languages.
   return {
     problemId: problem.id,
     problemTitle: problem.title,
-    results,
-    passedCount: targetPassed,
+    passedCount: 0,
     totalCount: testCases.length,
-    isAllPassed: targetPassed === testCases.length,
-    score: qScore,
+    isAllPassed: false,
+    score: 0,
     maxScore: 100,
+    error: `Real execution via /api/judge is required for ${language}.`,
+    results: testCases.map((tc) => ({
+      testCase: tc,
+      passed: false,
+      actualOutput: 'Requires server judge execution',
+      executionTimeMs: 0,
+      error: `Use /api/judge for ${language}`,
+    })),
   };
 }
 

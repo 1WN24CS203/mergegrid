@@ -1,34 +1,68 @@
 import { NextResponse } from 'next/server';
 
+async function resolveLeetCodeQuestionId(slug: string): Promise<string | null> {
+  try {
+    const res = await fetch('https://leetcode.com/graphql', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Referer: `https://leetcode.com/problems/${slug}/`,
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      },
+      body: JSON.stringify({
+        query: 'query qid($titleSlug: String!) { question(titleSlug: $titleSlug) { questionId } }',
+        variables: { titleSlug: slug },
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.data?.question?.questionId || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { slug, questionId, lang, code, sessionToken, csrfToken } = body;
 
-    if (!slug || !code) {
+    if (!slug || !code || !String(code).trim()) {
       return NextResponse.json(
-        { error: 'Problem slug and code are required' },
+        { success: false, error: 'Problem slug and non-empty code are required' },
         { status: 400 }
       );
     }
 
-    // If no credentials provided, notify client to use direct web clipboard submission
     if (!sessionToken) {
       return NextResponse.json({
         success: false,
         requiresSession: true,
         message:
-          'No LEETCODE_SESSION configured. Use 1-click web submission with copied code.',
+          'Connect your LeetCode session in Platform Sync Settings (or install the 1-Click Auto-Fill Bookmarklet) to transfer & submit directly without pasting.',
       });
     }
 
     const leetCodeLangMap: Record<string, string> = {
-      typescript: 'typescript',
-      python: 'python3',
+      c: 'c',
       cpp: 'cpp',
       java: 'java',
+      python: 'python3',
+      typescript: 'typescript',
+      javascript: 'javascript',
+      go: 'golang',
+      rust: 'rust',
     };
     const leetLang = leetCodeLangMap[lang] || 'typescript';
+
+    // LeetCode's /submit/ endpoint strictly requires the numeric question_id
+    let resolvedQuestionId =
+      questionId && /^\d+$/.test(String(questionId)) ? String(questionId) : null;
+    if (!resolvedQuestionId) {
+      resolvedQuestionId = await resolveLeetCodeQuestionId(slug);
+    }
 
     const submitUrl = `https://leetcode.com/problems/${slug}/submit/`;
     const headers: Record<string, string> = {
@@ -49,9 +83,10 @@ export async function POST(request: Request) {
       headers,
       body: JSON.stringify({
         lang: leetLang,
-        question_id: questionId ? String(questionId) : undefined,
+        question_id: resolvedQuestionId || undefined,
         typed_code: code,
       }),
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!submitRes.ok) {
@@ -62,7 +97,7 @@ export async function POST(request: Request) {
           requiresSession: submitRes.status === 403 || submitRes.status === 401,
           message:
             submitRes.status === 403 || submitRes.status === 401
-              ? 'LeetCode session token expired or invalid CSRF token.'
+              ? 'LeetCode session token expired or invalid CSRF token. Update them in Platform Sync Settings.'
               : `LeetCode submit returned HTTP ${submitRes.status}`,
           details: errText.slice(0, 300),
         },
@@ -81,13 +116,12 @@ export async function POST(request: Request) {
       });
     }
 
-    // Poll for judge result (up to 6 attempts)
     let checkResult: any = null;
-    for (let i = 0; i < 6; i++) {
-      await new Promise((r) => setTimeout(r, 1200));
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, 1100));
       const checkRes = await fetch(
         `https://leetcode.com/submissions/detail/${submissionId}/check/`,
-        { headers }
+        { headers, signal: AbortSignal.timeout(5000) }
       );
       if (checkRes.ok) {
         checkResult = await checkRes.json();
@@ -104,7 +138,7 @@ export async function POST(request: Request) {
     });
   } catch (error: any) {
     return NextResponse.json(
-      { error: error?.message || 'Server error communicating with LeetCode' },
+      { success: false, error: error?.message || 'Server error communicating with LeetCode' },
       { status: 500 }
     );
   }
