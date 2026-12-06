@@ -32,6 +32,12 @@ import {
   EyeOff,
   Activity,
   Layers,
+  RefreshCw,
+  Sliders,
+  Shuffle,
+  Award,
+  Globe,
+  UserCheck,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -45,12 +51,19 @@ import {
   evaluateProblemInAssessment,
   computeAssessmentScorecard,
   detectTapTapOrAutoTyper,
+  pickRandomQuestionsByLevels,
   AssessmentScorecard,
   ProblemEvaluationResult,
   TestCaseResult,
 } from '@/lib/assessment-engine';
 import { getProblemStarterCode, JudgeResponse, SupportedLanguage } from '@/lib/judge-specs';
 import { UserAssessmentRecord, ProctorIncident } from '@/lib/types';
+import {
+  ContestMetaPayload,
+  GroupMetaPayload,
+  packMetaDescription,
+  unpackMetaDescription,
+} from '@/lib/sync-metadata';
 
 export interface GroupMember {
   id: string;
@@ -80,12 +93,18 @@ export interface Contest {
   title: string;
   description: string;
   presetLevel?: string;
+  mode?: 'preset' | 'manual';
+  questionLevels?: Array<'Easy' | 'Medium' | 'Hard'>;
+  marksPerQuestion?: number;
+  penaltyPerViolation?: number;
+  randomizePerCandidate?: boolean;
   groupId?: string;
   groupName?: string;
   groupType?: 'friends' | 'official' | 'open';
   createdBy: string;
   createdByName: string;
   targetType: 'all' | 'selected_friends' | 'open_arena';
+  invitedUserIds?: string[];
   invitedMembers: string[];
   durationMinutes: number;
   startTime: string;
@@ -150,13 +169,38 @@ export default function ContestsPage() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('current-user-id');
   const [currentUserName, setCurrentUserName] = useState<string>('Developer');
+  const [currentUserHandle, setCurrentUserHandle] = useState<string>('developer');
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   // Modal States
   const [showHostContestModal, setShowHostContestModal] = useState(false);
   const [showLeaderRestrictedModal, setShowLeaderRestrictedModal] = useState(false);
   const [restrictedGroupInfo, setRestrictedGroupInfo] = useState<Group | null>(null);
 
-  // Form State
+  // Results / Leaderboard Modal State
+  const [resultsContest, setResultsContest] = useState<Contest | null>(null);
+  const [contestResultsList, setContestResultsList] = useState<
+    Array<{
+      id: string;
+      userId: string;
+      candidateName: string;
+      score: number;
+      maxScore: number;
+      baseScore: number;
+      penaltyPoints: number;
+      passedCases: number;
+      totalCases: number;
+      tabViolations: number;
+      aiViolations: number;
+      integrityPercent: number;
+      status: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [isLoadingResults, setIsLoadingResults] = useState(false);
+
+  // Form State (Preset Mode + Manual Mode)
+  const [creationMode, setCreationMode] = useState<'preset' | 'manual'>('preset');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('sde1_fullstack');
   const [contestTitle, setContestTitle] = useState('');
   const [contestDuration, setContestDuration] = useState<number>(75);
@@ -165,6 +209,14 @@ export default function ContestsPage() {
   const [contestTargetType, setContestTargetType] = useState<'all' | 'selected_friends'>('all');
   const [selectedTargetFriends, setSelectedTargetFriends] = useState<string[]>([]);
   const [selectedProblemCount, setSelectedProblemCount] = useState<number>(3);
+  const [manualLevels, setManualLevels] = useState<Array<'Easy' | 'Medium' | 'Hard'>>([
+    'Easy',
+    'Medium',
+    'Hard',
+  ]);
+  const [marksPerQuestion, setMarksPerQuestion] = useState<number>(100);
+  const [penaltyPerViolation, setPenaltyPerViolation] = useState<number>(10);
+  const [randomizePerCandidate, setRandomizePerCandidate] = useState<boolean>(true);
 
   // Proctored Assessment Execution Environment States
   const [activeOAContest, setActiveOAContest] = useState<Contest | null>(null);
@@ -196,13 +248,195 @@ export default function ContestsPage() {
 
   const { toast } = useToast();
 
-  // Load real profile, groups, and contests
+  // Sync real profile, groups, memberships, and contests from Supabase + local cache
+  const syncArenaData = async (showFeedback = false) => {
+    if (showFeedback) setIsSyncing(true);
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      let uid = currentUserId;
+      let dname = currentUserName;
+      let uname = currentUserHandle;
+
+      if (user) {
+        uid = user.id;
+        setCurrentUserId(user.id);
+        dname =
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          user.user_metadata?.display_name ||
+          user.email?.split('@')[0] ||
+          'Developer';
+        uname =
+          user.user_metadata?.user_name ||
+          user.user_metadata?.preferred_username ||
+          user.email?.split('@')[0] ||
+          'developer';
+        setCurrentUserName(dname);
+        setCurrentUserHandle(uname);
+      }
+
+      const [
+        { data: dbProfiles },
+        { data: dbGroups },
+        { data: dbMembers },
+        { data: dbContests },
+      ] = await Promise.all([
+        supabase.from('profiles').select('id, display_name, username'),
+        supabase.from('groups').select('*').order('created_at', { ascending: false }),
+        supabase.from('group_members').select('*'),
+        supabase.from('contests').select('*').order('created_at', { ascending: false }),
+      ]);
+
+      const profileMap = new Map<string, { name: string; username: string }>();
+      (dbProfiles || []).forEach((p: any) => {
+        profileMap.set(p.id, {
+          name: p.display_name || p.username || 'Developer',
+          username: p.username || 'dev',
+        });
+      });
+
+      const membersByGroup = new Map<string, any[]>();
+      (dbMembers || []).forEach((m: any) => {
+        const list = membersByGroup.get(m.group_id) || [];
+        list.push(m);
+        membersByGroup.set(m.group_id, list);
+      });
+
+      let syncedGroups: Group[] = [];
+      if (dbGroups && dbGroups.length > 0) {
+        syncedGroups = dbGroups.map((g: any) => {
+          const { description: cleanDesc, meta } = unpackMetaDescription<GroupMetaPayload>(
+            g.description
+          );
+          const rawMembers = membersByGroup.get(g.id) || [];
+          const activeIds = new Set<string>(rawMembers.map((m: any) => m.user_id));
+          if (g.leader_id) activeIds.add(g.leader_id);
+
+          const members: GroupMember[] = Array.from(activeIds).map((memberId) => {
+            const prof = profileMap.get(memberId);
+            const gmRow = rawMembers.find((m: any) => m.user_id === memberId);
+            const isLeader = g.leader_id === memberId || gmRow?.role === 'leader';
+            return {
+              id: memberId,
+              name: prof?.name || (memberId === uid ? dname : 'Member'),
+              username: prof?.username || (memberId === uid ? uname : 'member'),
+              role: isLeader ? 'leader' : 'member',
+              status: 'online',
+              solvedCount: 0,
+              membershipStatus: 'active',
+            };
+          });
+
+          const leaderProf = g.leader_id ? profileMap.get(g.leader_id) : undefined;
+          return {
+            id: g.id,
+            name: g.name,
+            slug: g.slug || g.name.toLowerCase().replace(/\s+/g, '-'),
+            description: cleanDesc,
+            type: (g.group_type === 'official' || g.group_type === 'guild' ? 'official' : 'friends') as 'friends' | 'official',
+            leaderId: g.leader_id || '',
+            leaderName: leaderProf?.name || meta.leaderName || (g.leader_id === uid ? dname : 'Group Leader'),
+            topics: g.practice_topics || ['Algorithms'],
+            members,
+            createdAt: g.created_at,
+          };
+        });
+        setGroups(syncedGroups);
+        try {
+          localStorage.setItem('mergegrid_groups', JSON.stringify(syncedGroups));
+        } catch {
+          // Ignore
+        }
+      }
+
+      const groupById = new Map<string, Group>(syncedGroups.map((g) => [g.id, g]));
+
+      if (dbContests) {
+        const mappedContests: Contest[] = dbContests.map((c: any) => {
+          const { description: cleanDesc, meta } = unpackMetaDescription<ContestMetaPayload>(
+            c.description
+          );
+          const grp = c.group_id ? groupById.get(c.group_id) : undefined;
+          const creatorProf = c.created_by ? profileMap.get(c.created_by) : undefined;
+          const pIds: string[] = Array.isArray(c.problem_ids) && c.problem_ids.length > 0 ? c.problem_ids : ['1', '2', '3'];
+          const pTitles = pIds
+            .map((id) => curatedProblemsCatalog.find((p) => p.id === id)?.title)
+            .filter((t): t is string => Boolean(t));
+
+          return {
+            id: c.id,
+            title: c.title,
+            description: cleanDesc || 'Online Assessment with proctored integrity & test-case evaluation.',
+            presetLevel: meta.presetLevel || (meta.mode === 'manual' ? 'Manual Custom' : 'Online Assessment'),
+            mode: meta.mode || 'preset',
+            questionLevels: meta.questionLevels,
+            marksPerQuestion: meta.marksPerQuestion || 100,
+            penaltyPerViolation: meta.penaltyPerViolation ?? 10,
+            randomizePerCandidate: meta.randomizePerCandidate !== false,
+            groupId: c.group_id || undefined,
+            groupName: grp?.name || meta.groupName,
+            groupType: c.group_id ? (grp?.type || meta.groupType || 'friends') : 'open',
+            createdBy: c.created_by || '',
+            createdByName: creatorProf?.name || meta.createdByName || 'Organizer',
+            targetType: !c.group_id && c.target_type === 'all' ? 'open_arena' : (c.target_type || 'all'),
+            invitedUserIds: Array.isArray(c.invited_user_ids) ? c.invited_user_ids : [],
+            invitedMembers: meta.invitedMemberNames || [],
+            durationMinutes: c.duration_minutes || 60,
+            startTime: c.start_time || c.created_at,
+            status: (c.status as 'upcoming' | 'live' | 'ended') || 'live',
+            problemIds: pIds,
+            problemTitles: pTitles,
+            participantsCount:
+              c.target_type === 'selected_friends'
+                ? (c.invited_user_ids?.length || meta.invitedMemberNames?.length || 1)
+                : grp
+                ? Math.max(1, grp.members.length)
+                : 1,
+          };
+        });
+
+        // Merge with any local-only contests created in offline/demo mode
+        let localOnly: Contest[] = [];
+        try {
+          const rawLocal = localStorage.getItem('mergegrid_contests');
+          if (rawLocal) {
+            const parsedLocal: Contest[] = JSON.parse(rawLocal);
+            const remoteIds = new Set(mappedContests.map((mc) => mc.id));
+            localOnly = parsedLocal.filter(
+              (lc) => lc.id.startsWith('contest-') && !remoteIds.has(lc.id)
+            );
+          }
+        } catch {
+          // Ignore
+        }
+
+        const merged = [...localOnly, ...mappedContests];
+        setContests(merged);
+        try {
+          localStorage.setItem('mergegrid_contests', JSON.stringify(merged));
+        } catch {
+          // Ignore
+        }
+      }
+
+      if (showFeedback) {
+        toast({ type: 'success', title: 'Tests Synced', message: 'Latest assessments and group memberships loaded.' });
+      }
+    } catch {
+      // Fallback to local cache
+    } finally {
+      if (showFeedback) setIsSyncing(false);
+    }
+  };
+
   useEffect(() => {
     try {
       const savedProfile = localStorage.getItem('mergegrid_user_profile');
       if (savedProfile) {
         const p = JSON.parse(savedProfile);
         if (p.displayName) setCurrentUserName(p.displayName);
+        if (p.username) setCurrentUserHandle(p.username);
       }
 
       const savedContests = localStorage.getItem('mergegrid_contests');
@@ -220,55 +454,103 @@ export default function ContestsPage() {
       // Ignore
     }
 
-    async function fetchSupabaseData() {
-      try {
-        const supabase = createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          setCurrentUserId(user.id);
-          const name =
-            user.user_metadata?.full_name ||
-            user.user_metadata?.name ||
-            user.user_metadata?.display_name ||
-            user.email?.split('@')[0] ||
-            'Developer';
-          setCurrentUserName(name);
-        }
+    syncArenaData(false);
 
-        // Fetch groups
-        const { data: dbGroups } = await supabase
-          .from('groups')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (dbGroups && dbGroups.length > 0) {
-          const mappedGroups: Group[] = dbGroups.map((g: any) => ({
-            id: g.id,
-            name: g.name,
-            slug: g.slug || g.name.toLowerCase().replace(/\s+/g, '-'),
-            description: g.description || '',
-            type: g.group_type || 'friends',
-            leaderId: g.leader_id || '',
-            leaderName: g.leader_id === user?.id ? currentUserName : 'Group Leader',
-            topics: g.practice_topics || ['Algorithms'],
-            members: [],
-            createdAt: g.created_at,
-          }));
-          setGroups(mappedGroups);
+    // Live sync when another user creates/updates an assessment
+    const supabase = createClient();
+    const channel = supabase
+      .channel('contests-live-sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'contests' },
+        () => {
+          syncArenaData(false);
         }
-      } catch {
-        // Fallback
-      }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  // Groups the current user belongs to (leader or active member)
+  const myGroups = groups.filter(
+    (g) =>
+      g.leaderId === currentUserId ||
+      g.members.some(
+        (m) =>
+          (m.id === currentUserId || m.username.toLowerCase() === currentUserHandle.toLowerCase()) &&
+          m.membershipStatus !== 'pending'
+      )
+  );
+
+  // Determine whether the current user is allowed to see and enter a contest
+  const canAccessContest = (contest: Contest): boolean => {
+    // Open to all users
+    if (!contest.groupId && (contest.targetType === 'open_arena' || contest.targetType === 'all')) {
+      return true;
     }
+    // Creator always has access
+    if (contest.createdBy && contest.createdBy === currentUserId) {
+      return true;
+    }
+    // Group-scoped assessment: user must belong to the group
+    if (contest.groupId) {
+      const grp = groups.find((g) => g.id === contest.groupId);
+      const belongsToGroup =
+        grp &&
+        (grp.leaderId === currentUserId ||
+          grp.members.some(
+            (m) =>
+              (m.id === currentUserId ||
+                m.username.toLowerCase() === currentUserHandle.toLowerCase()) &&
+              m.membershipStatus !== 'pending'
+          ));
+      if (!belongsToGroup) return false;
 
-    fetchSupabaseData();
-  }, [currentUserName]);
+      // If specific members inside the group were selected, verify user is invited
+      if (contest.targetType === 'selected_friends') {
+        const inUserIds = contest.invitedUserIds?.includes(currentUserId);
+        const inNames = contest.invitedMembers?.some(
+          (name) =>
+            name.toLowerCase() === currentUserName.toLowerCase() ||
+            name.toLowerCase() === currentUserHandle.toLowerCase()
+        );
+        return Boolean(inUserIds || inNames);
+      }
+      return true;
+    }
+    return false;
+  };
+
+  // Sync manual problem count with manual difficulty array
+  const handleProblemCountChange = (count: number) => {
+    const clamped = Math.max(1, Math.min(8, count || 1));
+    setSelectedProblemCount(clamped);
+    setManualLevels((prev) => {
+      const next = [...prev];
+      while (next.length < clamped) {
+        const idx = next.length;
+        next.push(idx === 0 ? 'Easy' : idx >= clamped - 1 && clamped >= 3 ? 'Hard' : 'Medium');
+      }
+      return next.slice(0, clamped);
+    });
+  };
 
   // Handle Preset Change
   const handleSelectPreset = (preset: OAPreset) => {
     setSelectedPresetId(preset.id);
+    if (preset.id === 'custom') {
+      setCreationMode('manual');
+      return;
+    }
+    setCreationMode('preset');
     setContestDuration(preset.durationMinutes);
     setSelectedProblemCount(preset.problemsCount);
+    setManualLevels([...preset.difficultyMix]);
+    setMarksPerQuestion(100);
+    setPenaltyPerViolation(10);
     if (!contestTitle.trim() || contestTitle.startsWith('Online Assessment')) {
       setContestTitle(`Online Assessment • ${preset.name}`);
     }
@@ -284,13 +566,21 @@ export default function ContestsPage() {
   };
 
   // Delete Contest
-  const handleDeleteContest = (contestId: string, title: string) => {
+  const handleDeleteContest = async (contestId: string, title: string) => {
     if (!window.confirm(`Are you sure you want to delete "${title}"?`)) {
       return;
     }
 
     const updated = contests.filter((c) => c.id !== contestId);
     saveContests(updated);
+
+    try {
+      const supabase = createClient();
+      await supabase.from('contests').delete().eq('id', contestId);
+    } catch {
+      // Ignore
+    }
+
     toast({
       type: 'info',
       title: 'Assessment Deleted',
@@ -298,9 +588,9 @@ export default function ContestsPage() {
     });
   };
 
-  // Select Group handler
+  // Select Group handler (must belong to group; official guilds require leader)
   const handleSelectGroup = (groupId: string) => {
-    const selectedGroup = groups.find((g) => g.id === groupId);
+    const selectedGroup = myGroups.find((g) => g.id === groupId);
     if (!selectedGroup) return;
 
     if (selectedGroup.type === 'official' && selectedGroup.leaderId !== currentUserId) {
@@ -311,58 +601,147 @@ export default function ContestsPage() {
     }
 
     setSelectedGroupId(groupId);
+    setSelectedTargetFriends(
+      selectedGroup.members
+        .filter((m) => m.id !== currentUserId && m.membershipStatus !== 'pending')
+        .map((m) => m.name)
+    );
   };
 
-  // Submit Host Contest Form
-  const handleHostContestSubmit = (e: React.FormEvent) => {
+  // Submit Host Contest Form (Preset or Manual Mode; Synced to Supabase for all accessible members)
+  const handleHostContestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!contestTitle.trim()) {
       toast({ type: 'error', title: 'Assessment title required' });
       return;
     }
 
-    const selectedGroup = contestScope === 'group' ? groups.find((g) => g.id === selectedGroupId) : null;
+    const selectedGroup = contestScope === 'group' ? myGroups.find((g) => g.id === selectedGroupId) : null;
     if (contestScope === 'group' && !selectedGroup) {
-      toast({ type: 'error', title: 'Please select a valid group' });
+      toast({
+        type: 'error',
+        title: 'Select a group you belong to',
+        message: 'To test specific people, create a group with them first and select it here.',
+      });
+      return;
+    }
+
+    if (
+      contestScope === 'group' &&
+      contestTargetType === 'selected_friends' &&
+      selectedTargetFriends.length === 0
+    ) {
+      toast({
+        type: 'error',
+        title: 'Select at least one group member',
+        message: 'Choose specific members from the group or switch to All Group Members.',
+      });
       return;
     }
 
     const preset = OA_PRESETS.find((p) => p.id === selectedPresetId) || OA_PRESETS[1];
+    const effectiveLevels: Array<'Easy' | 'Medium' | 'Hard'> =
+      creationMode === 'manual'
+        ? manualLevels.slice(0, selectedProblemCount)
+        : Array.from({ length: selectedProblemCount }, (_, idx) =>
+            preset.difficultyMix[idx % preset.difficultyMix.length]
+          );
 
-    // Select questions automatically based on preset constraints
-    const easyProblems = curatedProblemsCatalog.filter((p) => p.difficulty === 'Easy');
-    const mediumProblems = curatedProblemsCatalog.filter((p) => p.difficulty === 'Medium');
-    const hardProblems = curatedProblemsCatalog.filter((p) => p.difficulty === 'Hard');
+    // Random question selection matching configured difficulty levels
+    const pickedProblems = pickRandomQuestionsByLevels(effectiveLevels, curatedProblemsCatalog);
 
-    const pickedProblems: Problem[] = [];
+    const invitedUserIds =
+      contestScope === 'group' && selectedGroup
+        ? contestTargetType === 'selected_friends'
+          ? selectedGroup.members
+              .filter((m) => selectedTargetFriends.includes(m.name))
+              .map((m) => m.id)
+          : selectedGroup.members.map((m) => m.id)
+        : [];
 
-    preset.difficultyMix.forEach((diff) => {
-      let pool = diff === 'Easy' ? easyProblems : diff === 'Medium' ? mediumProblems : hardProblems;
-      const unpicked = pool.filter((p) => !pickedProblems.some((picked) => picked.id === p.id));
-      if (unpicked.length > 0) {
-        pickedProblems.push(unpicked[Math.floor(Math.random() * unpicked.length)]);
-      } else {
-        pickedProblems.push(curatedProblemsCatalog[Math.floor(Math.random() * curatedProblemsCatalog.length)]);
+    const invitedNames =
+      contestScope === 'group' && selectedGroup
+        ? contestTargetType === 'selected_friends'
+          ? selectedTargetFriends
+          : selectedGroup.members.map((m) => m.name)
+        : [];
+
+    const visibleDesc =
+      creationMode === 'manual'
+        ? `Manual Assessment (${effectiveLevels.join(' • ')}) • ${marksPerQuestion} pts/Q • Random questions per candidate.`
+        : `Standard Online Assessment (${preset.name}) • Random questions matching ${effectiveLevels.join(', ')}.`;
+
+    const metaPayload: ContestMetaPayload = {
+      presetLevel: creationMode === 'manual' ? 'Manual Custom' : preset.name,
+      mode: creationMode,
+      questionCount: selectedProblemCount,
+      questionLevels: effectiveLevels,
+      marksPerQuestion,
+      penaltyPerViolation,
+      randomizePerCandidate,
+      invitedMemberNames: invitedNames,
+      createdByName: currentUserName,
+      groupName: selectedGroup?.name,
+      groupType: selectedGroup ? selectedGroup.type : 'open',
+    };
+
+    const startIso = new Date().toISOString();
+    const endIso = new Date(Date.now() + contestDuration * 60 * 1000).toISOString();
+    let contestId = `contest-${Date.now()}`;
+
+    // Persist to Supabase public.contests so ALL accessible members see it!
+    try {
+      const supabase = createClient();
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const validGroupId = selectedGroup && uuidPattern.test(selectedGroup.id) ? selectedGroup.id : null;
+      const validCreatorId = uuidPattern.test(currentUserId) ? currentUserId : null;
+      const validInvitedUuids = invitedUserIds.filter((id) => uuidPattern.test(id));
+
+      const { data: inserted, error } = await supabase
+        .from('contests')
+        .insert({
+          title: contestTitle.trim(),
+          description: packMetaDescription(visibleDesc, metaPayload),
+          group_id: validGroupId,
+          created_by: validCreatorId,
+          start_time: startIso,
+          end_time: endIso,
+          duration_minutes: contestDuration,
+          status: 'live',
+          target_type: contestScope === 'open' ? 'all' : contestTargetType,
+          invited_user_ids: validInvitedUuids,
+          problem_ids: pickedProblems.map((p) => p.id),
+        })
+        .select()
+        .single();
+
+      if (!error && inserted?.id) {
+        contestId = inserted.id;
       }
-    });
+    } catch {
+      // Offline / demo fallback
+    }
 
     const newContest: Contest = {
-      id: `contest-${Date.now()}`,
+      id: contestId,
       title: contestTitle.trim(),
-      description: `Standard Online Assessment format (${preset.name}) with strict anti-cheat proctoring.`,
-      presetLevel: preset.name,
+      description: visibleDesc,
+      presetLevel: metaPayload.presetLevel,
+      mode: creationMode,
+      questionLevels: effectiveLevels,
+      marksPerQuestion,
+      penaltyPerViolation,
+      randomizePerCandidate,
       groupId: selectedGroup?.id,
       groupName: selectedGroup?.name,
       groupType: selectedGroup ? selectedGroup.type : 'open',
       createdBy: currentUserId,
       createdByName: currentUserName,
       targetType: contestScope === 'open' ? 'open_arena' : contestTargetType,
-      invitedMembers:
-        contestTargetType === 'selected_friends'
-          ? selectedTargetFriends
-          : selectedGroup?.members.map((m) => m.name) || [],
+      invitedUserIds,
+      invitedMembers: invitedNames,
       durationMinutes: contestDuration,
-      startTime: new Date().toISOString(),
+      startTime: startIso,
       status: 'live',
       problemIds: pickedProblems.map((p) => p.id),
       problemTitles: pickedProblems.map((p) => p.title),
@@ -371,7 +750,7 @@ export default function ContestsPage() {
           ? 1
           : contestTargetType === 'selected_friends'
           ? selectedTargetFriends.length + 1
-          : (selectedGroup?.members.length || 0) + 1,
+          : Math.max(1, selectedGroup?.members.length || 1),
     };
 
     const updated = [newContest, ...contests];
@@ -382,16 +761,36 @@ export default function ContestsPage() {
 
     toast({
       type: 'success',
-      title: 'Assessment Launched! 🚀',
-      message: `"${newContest.title}" is now live with proctored test constraints.`,
+      title: 'Assessment Published & Synced! 🚀',
+      message:
+        contestScope === 'open'
+          ? `"${newContest.title}" is now live for ALL users.`
+          : `"${newContest.title}" is now synced for ${selectedGroup?.name}.`,
     });
   };
 
-  // Start Assessment (Proctored Test Mode)
+  // Start Assessment (Randomizes questions matching configured levels!)
   const handleStartOA = (contest: Contest) => {
-    const problems = contest.problemIds
-      .map((id) => curatedProblemsCatalog.find((p) => p.id === id))
-      .filter((p): p is Problem => !!p);
+    if (!canAccessContest(contest)) {
+      toast({
+        type: 'error',
+        title: 'Access Restricted',
+        message: 'You must be an invited member of the target group to enter this assessment.',
+      });
+      return;
+    }
+
+    let problems: Problem[] = [];
+    if (contest.questionLevels && contest.questionLevels.length > 0 && contest.randomizePerCandidate !== false) {
+      // Fresh random selection per candidate matching the creator's specified difficulty levels
+      problems = pickRandomQuestionsByLevels(contest.questionLevels, curatedProblemsCatalog);
+    } else {
+      const base = contest.problemIds
+        .map((id) => curatedProblemsCatalog.find((p) => p.id === id))
+        .filter((p): p is Problem => !!p);
+      // Shuffle order randomly
+      problems = [...base].sort(() => Math.random() - 0.5);
+    }
 
     if (problems.length === 0) {
       toast({ type: 'error', title: 'Problems not found', message: 'Unable to load contest problems.' });
@@ -415,12 +814,89 @@ export default function ContestsPage() {
     setVisibleResultsMap({});
     setWorkbenchViewTab('description');
 
-    // Initial starter code for each problem
     const initialCodeMap: Record<number, string> = {};
     problems.forEach((p, idx) => {
       initialCodeMap[idx] = getProblemStarterCode(p, assessmentLanguage as SupportedLanguage);
     });
     setAssessmentCode(initialCodeMap);
+  };
+
+  // View Synced Results & Integrity Breakdown for a Contest
+  const handleViewResults = async (contest: Contest) => {
+    setResultsContest(contest);
+    setIsLoadingResults(true);
+    setContestResultsList([]);
+
+    try {
+      const supabase = createClient();
+      const [{ data: dbResults }, { data: dbProfiles }] = await Promise.all([
+        supabase
+          .from('user_assessment_results')
+          .select('*')
+          .eq('contest_id', contest.id)
+          .order('score', { ascending: false }),
+        supabase.from('profiles').select('id, display_name, username'),
+      ]);
+
+      const profMap = new Map<string, string>();
+      (dbProfiles || []).forEach((p: any) => {
+        profMap.set(p.id, p.display_name || p.username || 'Developer');
+      });
+
+      const rows = (dbResults || []).map((r: any) => {
+        const integrityPct =
+          r.status === 'terminated_for_ai'
+            ? 0
+            : Math.max(0, 100 - ((r.tab_violations || 0) * 15 + (r.ai_violations || 0) * 25));
+        return {
+          id: r.id,
+          userId: r.user_id,
+          candidateName: profMap.get(r.user_id) || (r.user_id === currentUserId ? currentUserName : 'Participant'),
+          score: r.score,
+          maxScore: r.max_score,
+          baseScore: r.base_score,
+          penaltyPoints: r.penalty_points || 0,
+          passedCases: r.passed_cases,
+          totalCases: r.total_cases,
+          tabViolations: r.tab_violations || 0,
+          aiViolations: r.ai_violations || 0,
+          integrityPercent: integrityPct,
+          status: r.status || 'completed',
+          createdAt: r.created_at,
+        };
+      });
+
+      // Include matching local results if offline/demo
+      if (rows.length === 0) {
+        const localRaw = localStorage.getItem('mergegrid_assessment_history');
+        const localList: UserAssessmentRecord[] = localRaw ? JSON.parse(localRaw) : [];
+        const matching = localList
+          .filter((item) => item.contestId === contest.id)
+          .map((item) => ({
+            id: item.id,
+            userId: currentUserId,
+            candidateName: currentUserName,
+            score: item.finalScore,
+            maxScore: item.maxScore,
+            baseScore: item.baseScore,
+            penaltyPoints: item.penaltyPoints,
+            passedCases: item.passedCases,
+            totalCases: item.totalCases,
+            tabViolations: item.tabViolations,
+            aiViolations: item.aiViolations,
+            integrityPercent: item.integrityScore ?? 100,
+            status: item.status,
+            createdAt: item.date,
+          }));
+        setContestResultsList(matching);
+      } else {
+        setContestResultsList(rows);
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setIsLoadingResults(false);
+    }
   };
 
   // Timer & Tab Switch Detection (Anti-Cheat Proctoring: -10 pts per tab switch)
@@ -658,12 +1134,15 @@ export default function ContestsPage() {
     handleSubmitAssessment(true, true, reason);
   };
 
-  // Submit Final Assessment (Evaluates Visible + Hidden test cases via /api/judge; 100 pts per question)
+  // Submit Final Assessment (Evaluates Visible + Hidden test cases via /api/judge; marks based on test cases passed + integrity)
   const handleSubmitAssessment = async (
     isAuto: boolean = false,
     wasTerminatedForCheating: boolean = false,
     terminationReason: string = ''
   ) => {
+    const qMaxScore = activeOAContest?.marksPerQuestion || 100;
+    const qPenalty = activeOAContest?.penaltyPerViolation ?? 10;
+
     const questionEvaluations: ProblemEvaluationResult[] = await Promise.all(
       assessmentQuestions.map(async (q, idx) => {
         const code = assessmentCode[idx] || '';
@@ -685,8 +1164,8 @@ export default function ContestsPage() {
           const passed = judgeRes.passedCount || 0;
           const qScore =
             judgeRes.status === 'success' && passed === total
-              ? 100
-              : Math.round((passed / total) * 100);
+              ? qMaxScore
+              : Math.round((passed / total) * qMaxScore);
 
           return {
             problemId: q.id,
@@ -695,7 +1174,7 @@ export default function ContestsPage() {
             totalCount: judgeRes.totalCount,
             isAllPassed: judgeRes.status === 'success' && passed === judgeRes.totalCount,
             score: qScore,
-            maxScore: 100,
+            maxScore: qMaxScore,
             error: judgeRes.errorDetails?.message,
             results: (judgeRes.testResults || []).map((r) => ({
               testCase: {
@@ -712,7 +1191,12 @@ export default function ContestsPage() {
             })),
           };
         } catch {
-          return evaluateProblemInAssessment(q, code, assessmentLanguage);
+          const fallback = evaluateProblemInAssessment(q, code, assessmentLanguage);
+          return {
+            ...fallback,
+            maxScore: qMaxScore,
+            score: Math.round((fallback.score / 100) * qMaxScore),
+          };
         }
       })
     );
@@ -722,12 +1206,14 @@ export default function ContestsPage() {
       tabViolations,
       aiViolations,
       tapTapViolations,
-      wasTerminatedForCheating
+      wasTerminatedForCheating,
+      qMaxScore,
+      qPenalty
     );
     setFinalScorecard(scorecard);
     setAssessmentFinished(true);
 
-    // Persist assessment result record so it reflects on Profile
+    // Persist assessment result record so it reflects on Profile & Contest Results
     const assessmentRecord: UserAssessmentRecord = {
       id: `assessment-${Date.now()}`,
       contestId: activeOAContest?.id || 'contest-oa',
@@ -735,7 +1221,7 @@ export default function ContestsPage() {
       date: new Date().toISOString(),
       durationMinutes: activeOAContest?.durationMinutes || 60,
       questionsCount: assessmentQuestions.length,
-      maxScore: scorecard.maxPossibleScore, // Each question is 100 points
+      maxScore: scorecard.maxPossibleScore,
       baseScore: scorecard.baseScore,
       penaltyPoints: scorecard.penaltyPoints,
       finalScore: scorecard.finalScore,
@@ -745,6 +1231,8 @@ export default function ContestsPage() {
       tabViolations,
       aiViolations,
       tapTapViolations,
+      integrityScore: scorecard.integrityScore,
+      integrityGrade: scorecard.integrityGrade,
       status: wasTerminatedForCheating
         ? 'terminated_for_ai'
         : scorecard.totalViolations > 0
@@ -757,8 +1245,8 @@ export default function ContestsPage() {
           problemId: q.problemId,
           title: q.problemTitle,
           difficulty: found?.difficulty || 'Medium',
-          score: q.score, // 0 to 100 points for this question
-          maxScore: 100,
+          score: q.score,
+          maxScore: q.maxScore || qMaxScore,
           passedCases: q.passedCount,
           totalCases: q.totalCount,
         };
@@ -825,15 +1313,18 @@ export default function ContestsPage() {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Live Score Calculation during Assessment (100 Points for EACH question)
+  // Live Score Calculation during Assessment
+  const activeQMax = activeOAContest?.marksPerQuestion || 100;
+  const activeQPenalty = activeOAContest?.penaltyPerViolation ?? 10;
   const totalViolationsCount = tabViolations + aiViolations + tapTapViolations;
-  const currentPenaltyPoints = totalViolationsCount * 10;
-  const maxPossibleContestScore = assessmentQuestions.length * 100;
+  const currentPenaltyPoints = totalViolationsCount * activeQPenalty;
+  const maxPossibleContestScore = assessmentQuestions.length * activeQMax;
   const projectedMaxScore = Math.max(0, maxPossibleContestScore - currentPenaltyPoints);
 
-  const liveContests = contests.filter((c) => c.status === 'live');
-  const upcomingContests = contests.filter((c) => c.status === 'upcoming');
-  const pastContests = contests.filter((c) => c.status === 'ended');
+  const accessibleContests = contests.filter(canAccessContest);
+  const liveContests = accessibleContests.filter((c) => c.status === 'live');
+  const upcomingContests = accessibleContests.filter((c) => c.status === 'upcoming');
+  const pastContests = accessibleContests.filter((c) => c.status === 'ended');
 
   const displayedContests =
     activeTab === 'live' ? liveContests : activeTab === 'upcoming' ? upcomingContests : pastContests;
@@ -863,6 +1354,16 @@ export default function ContestsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            onClick={() => syncArenaData(true)}
+            loading={isSyncing}
+            className="text-xs font-semibold dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300"
+            icon={<RefreshCw className="w-3.5 h-3.5 text-brand-600" />}
+          >
+            Sync Tests
+          </Button>
+
           <Link href="/groups">
             <Button
               variant="outline"
@@ -1010,30 +1511,59 @@ export default function ContestsPage() {
                       </span>
                     )}
                     <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-950/40 dark:text-brand-300 border border-brand-200 dark:border-brand-900/40">
-                      {c.presetLevel || 'Online Assessment'}
+                      {c.mode === 'manual' ? 'Manual Custom' : c.presetLevel || 'Online Assessment'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded bg-neutral-100 text-neutral-700 dark:bg-[#202020] dark:text-neutral-300 border border-neutral-200 dark:border-[#383838]">
+                      {c.groupName ? (
+                        <>
+                          <Users className="w-3 h-3 text-brand-500" />
+                          {c.targetType === 'selected_friends'
+                            ? `Selected in ${c.groupName}`
+                            : `Group: ${c.groupName}`}
+                        </>
+                      ) : (
+                        <>
+                          <Globe className="w-3 h-3 text-emerald-500" /> Open to All Users
+                        </>
+                      )}
                     </span>
                   </div>
 
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
                     {c.description}
+                    {c.createdByName ? ` • Hosted by ${c.createdByName}` : ''}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400 pt-1 font-mono">
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400 pt-1 font-mono">
                     <span className="flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5" /> {c.durationMinutes} Mins
                     </span>
                     <span>•</span>
                     <span className="flex items-center gap-1">
-                      <Code2 className="w-3.5 h-3.5" /> {c.problemIds?.length || 3} Questions (12 Tests Each)
+                      <Shuffle className="w-3.5 h-3.5 text-brand-500" />{' '}
+                      {c.questionLevels?.length || c.problemIds?.length || 3} Random Questions
+                      {c.questionLevels && c.questionLevels.length > 0
+                        ? ` (${c.questionLevels.join(', ')})`
+                        : ''}
                     </span>
                     <span>•</span>
                     <span className="text-amber-500 dark:text-amber-400 flex items-center gap-1">
-                      <ShieldAlert className="w-3 h-3 text-amber-500" /> 100 Pts Base (-10/Violation)
+                      <ShieldAlert className="w-3 h-3 text-amber-500" />{' '}
+                      {c.marksPerQuestion || 100} Pts/Q • Integrity + Test-Case Scored
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleViewResults(c)}
+                    className="text-xs dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300"
+                    icon={<Award className="w-3.5 h-3.5 text-amber-500" />}
+                  >
+                    Results
+                  </Button>
                   {c.status === 'live' && (
                     <Button
                       onClick={() => handleStartOA(c)}
@@ -1046,7 +1576,7 @@ export default function ContestsPage() {
                   {c.createdBy === currentUserId && (
                     <button
                       onClick={() => handleDeleteContest(c.id, c.title)}
-                      className="p-2 text-neutral-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/20"
+                      className="p-2 text-neutral-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/20 cursor-pointer"
                       title="Delete assessment"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1086,38 +1616,69 @@ export default function ContestsPage() {
             </div>
 
             <form onSubmit={handleHostContestSubmit} className="space-y-4">
-              <div>
-                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1.5">
-                  Select Assessment Tier / Preset Constraints
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {OA_PRESETS.map((preset) => {
-                    const isSelected = selectedPresetId === preset.id;
-                    return (
-                      <div
-                        key={preset.id}
-                        onClick={() => handleSelectPreset(preset)}
-                        className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${
-                          isSelected
-                            ? 'border-brand-600 bg-brand-50/50 dark:bg-brand-950/30 ring-2 ring-brand-500/20'
-                            : 'border-neutral-200 dark:border-[#383838] hover:bg-neutral-50 dark:hover:bg-[#303030]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="font-bold text-xs text-neutral-900 dark:text-[#eff1f6]">{preset.name}</span>
-                          {isSelected && <Check className="w-3.5 h-3.5 text-brand-600" />}
-                        </div>
-                        <div className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 mb-1">
-                          {preset.tagline}
-                        </div>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-tight">
-                          {preset.description}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
+              {/* Preset Mode vs Manual Mode Switcher */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-neutral-100 dark:bg-[#202020] border border-neutral-200 dark:border-[#383838]">
+                <button
+                  type="button"
+                  onClick={() => setCreationMode('preset')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    creationMode === 'preset'
+                      ? 'bg-white dark:bg-[#2e2e2e] text-brand-600 dark:text-brand-400 shadow-xs'
+                      : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Preset Templates
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreationMode('manual');
+                    setSelectedPresetId('custom');
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    creationMode === 'manual'
+                      ? 'bg-white dark:bg-[#2e2e2e] text-brand-600 dark:text-brand-400 shadow-xs'
+                      : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
+                  <Sliders className="w-3.5 h-3.5" /> Manual Mode
+                </button>
               </div>
+
+              {creationMode === 'preset' && (
+                <div>
+                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1.5">
+                    Select Assessment Tier / Preset Constraints
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {OA_PRESETS.map((preset) => {
+                      const isSelected = selectedPresetId === preset.id;
+                      return (
+                        <div
+                          key={preset.id}
+                          onClick={() => handleSelectPreset(preset)}
+                          className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${
+                            isSelected
+                              ? 'border-brand-600 bg-brand-50/50 dark:bg-brand-950/30 ring-2 ring-brand-500/20'
+                              : 'border-neutral-200 dark:border-[#383838] hover:bg-neutral-50 dark:hover:bg-[#303030]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="font-bold text-xs text-neutral-900 dark:text-[#eff1f6]">{preset.name}</span>
+                            {isSelected && <Check className="w-3.5 h-3.5 text-brand-600" />}
+                          </div>
+                          <div className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 mb-1">
+                            {preset.tagline}
+                          </div>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-tight">
+                            {preset.description}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
@@ -1131,15 +1692,15 @@ export default function ContestsPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
-                    Duration (Minutes)
+                    Time (Mins)
                   </label>
                   <Input
                     type="number"
-                    min={15}
-                    max={180}
+                    min={10}
+                    max={240}
                     value={contestDuration}
                     onChange={(e) => setContestDuration(Number(e.target.value))}
                     required
@@ -1148,22 +1709,153 @@ export default function ContestsPage() {
 
                 <div>
                   <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
-                    Problem Count
+                    Questions
                   </label>
                   <Input
                     type="number"
                     min={1}
-                    max={5}
+                    max={8}
                     value={selectedProblemCount}
-                    onChange={(e) => setSelectedProblemCount(Number(e.target.value))}
+                    onChange={(e) => handleProblemCountChange(Number(e.target.value))}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                    Marks / Q
+                  </label>
+                  <Input
+                    type="number"
+                    min={10}
+                    max={500}
+                    step={5}
+                    value={marksPerQuestion}
+                    onChange={(e) => setMarksPerQuestion(Math.max(10, Number(e.target.value)))}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                    Penalty / Flag
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={penaltyPerViolation}
+                    onChange={(e) => setPenaltyPerViolation(Math.max(0, Number(e.target.value)))}
                     required
                   />
                 </div>
               </div>
 
+              {/* Per-Question Difficulty Levels (Editable in Manual Mode & previewed in Preset Mode) */}
+              {creationMode === 'manual' && (
+                <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#202020] border border-neutral-200 dark:border-[#383838] space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="text-xs font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
+                      <Shuffle className="w-3.5 h-3.5 text-brand-500" />
+                      Set Level for Each Question (Picked Randomly)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setManualLevels(Array(selectedProblemCount).fill('Easy'))}
+                        className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                      >
+                        All Easy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setManualLevels(
+                            Array.from({ length: selectedProblemCount }, (_, i) =>
+                              i === 0 ? 'Easy' : i === selectedProblemCount - 1 && selectedProblemCount >= 3 ? 'Hard' : 'Medium'
+                            )
+                          )
+                        }
+                        className="px-2 py-0.5 rounded text-[10px] font-semibold bg-brand-500/15 text-brand-700 dark:text-brand-400 cursor-pointer"
+                      >
+                        Balanced
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setManualLevels(Array(selectedProblemCount).fill('Hard'))}
+                        className="px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
+                      >
+                        All Hard
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {Array.from({ length: selectedProblemCount }, (_, qIdx) => {
+                      const currentLevel = manualLevels[qIdx] || 'Medium';
+                      return (
+                        <div
+                          key={qIdx}
+                          className="flex items-center justify-between px-3 py-2 rounded-lg bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838] text-xs"
+                        >
+                          <span className="font-semibold text-neutral-700 dark:text-neutral-300">
+                            Question {qIdx + 1}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {(['Easy', 'Medium', 'Hard'] as const).map((lvl) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() =>
+                                  setManualLevels((prev) => {
+                                    const next = [...prev];
+                                    next[qIdx] = lvl;
+                                    return next;
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer transition-colors ${
+                                  currentLevel === lvl
+                                    ? lvl === 'Easy'
+                                      ? 'bg-emerald-600 text-white'
+                                      : lvl === 'Medium'
+                                      ? 'bg-amber-500 text-white'
+                                      : 'bg-rose-600 text-white'
+                                    : 'bg-neutral-100 dark:bg-[#202020] text-neutral-500 dark:text-neutral-400'
+                                }`}
+                              >
+                                {lvl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Randomize per candidate toggle */}
+              <label className="flex items-center justify-between p-3 rounded-xl bg-neutral-50 dark:bg-[#202020] border border-neutral-200 dark:border-[#383838] cursor-pointer">
+                <div className="text-xs">
+                  <span className="font-bold text-neutral-800 dark:text-neutral-200 block">
+                    Randomize Questions Per Participant
+                  </span>
+                  <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Each participant gets randomly drawn questions matching the specified difficulty levels.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={randomizePerCandidate}
+                  onChange={(e) => setRandomizePerCandidate(e.target.checked)}
+                  className="w-4 h-4 rounded text-brand-600 focus:ring-brand-500"
+                />
+              </label>
+
               <div>
                 <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
-                  Target Candidate Cohort
+                  Accessible Members / Target Audience
                 </label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -1175,9 +1867,9 @@ export default function ContestsPage() {
                         : 'border-neutral-200 dark:border-[#383838] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#333333]'
                     }`}
                   >
-                    <span className="text-xs font-bold block">Open Arena</span>
+                    <span className="text-xs font-bold block">All Users (Open)</span>
                     <span className="text-[11px] text-neutral-500 dark:text-neutral-400 block mt-0.5">
-                      All registered engineers.
+                      Synced for everyone in the app.
                     </span>
                   </button>
 
@@ -1190,44 +1882,133 @@ export default function ContestsPage() {
                         : 'border-neutral-200 dark:border-[#383838] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#333333]'
                     }`}
                   >
-                    <span className="text-xs font-bold block">Specific Group / Guild</span>
+                    <span className="text-xs font-bold block">Specific Group I Belong To</span>
                     <span className="text-[11px] text-neutral-500 dark:text-neutral-400 block mt-0.5">
-                      Select from your circles.
+                      For a circle or selected members.
                     </span>
                   </button>
                 </div>
               </div>
 
               {contestScope === 'group' && (
-                <div>
-                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
-                    Select Group
-                  </label>
-                  <select
-                    value={selectedGroupId}
-                    onChange={(e) => handleSelectGroup(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg border text-xs bg-white dark:bg-[#202020] text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-[#383838]"
-                    required
-                  >
-                    <option value="">Choose a practice circle...</option>
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} ({g.type === 'friends' ? 'Friends Group' : 'Official Guild'})
+                <div className="space-y-3 p-3.5 rounded-xl bg-neutral-50 dark:bg-[#202020] border border-neutral-200 dark:border-[#383838]">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                        Select Group (Only groups you belong to)
+                      </label>
+                      <Link
+                        href="/groups"
+                        className="text-[11px] font-semibold text-brand-600 hover:text-brand-700"
+                      >
+                        + Create Group for Specific People
+                      </Link>
+                    </div>
+                    <select
+                      value={selectedGroupId}
+                      onChange={(e) => handleSelectGroup(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border text-xs bg-white dark:bg-[#282828] text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-[#383838]"
+                      required
+                    >
+                      <option value="">
+                        {myGroups.length === 0
+                          ? 'No groups found — create a group first'
+                          : 'Choose one of your groups...'}
                       </option>
-                    ))}
-                  </select>
+                      {myGroups.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} ({g.type === 'friends' ? 'Friends Group' : 'Official Guild'} • {g.members.length} members)
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
+                      Want to test specific individuals? Create a group with them in{' '}
+                      <Link href="/groups" className="text-brand-600 underline">
+                        Groups
+                      </Link>{' '}
+                      first, then select that group here.
+                    </p>
+                  </div>
+
+                  {selectedGroupId && (() => {
+                    const grp = myGroups.find((g) => g.id === selectedGroupId);
+                    if (!grp) return null;
+                    const otherMembers = grp.members.filter((m) => m.id !== currentUserId);
+                    return (
+                      <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-[#383838]">
+                        <div className="flex items-center gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setContestTargetType('all')}
+                            className={`flex-1 py-1.5 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                              contestTargetType === 'all'
+                                ? 'bg-brand-600 text-white border-brand-600'
+                                : 'bg-white dark:bg-[#282828] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-[#383838]'
+                            }`}
+                          >
+                            All Group Members ({grp.members.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setContestTargetType('selected_friends')}
+                            className={`flex-1 py-1.5 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                              contestTargetType === 'selected_friends'
+                                ? 'bg-brand-600 text-white border-brand-600'
+                                : 'bg-white dark:bg-[#282828] text-neutral-700 dark:text-neutral-300 border-neutral-200 dark:border-[#383838]'
+                            }`}
+                          >
+                            Specific Members in Group
+                          </button>
+                        </div>
+
+                        {contestTargetType === 'selected_friends' && (
+                          <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                            {otherMembers.length === 0 ? (
+                              <p className="text-[11px] text-neutral-500">
+                                No other active members in this group yet. Invite members on the Groups page.
+                              </p>
+                            ) : (
+                              otherMembers.map((m) => {
+                                const checked = selectedTargetFriends.includes(m.name);
+                                return (
+                                  <label
+                                    key={m.id}
+                                    className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838] text-xs cursor-pointer"
+                                  >
+                                    <span className="text-neutral-800 dark:text-neutral-200">
+                                      {m.name} <span className="text-neutral-400">@{m.username}</span>
+                                    </span>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setSelectedTargetFriends((prev) => [...prev, m.name]);
+                                        } else {
+                                          setSelectedTargetFriends((prev) => prev.filter((n) => n !== m.name));
+                                        }
+                                      }}
+                                    />
+                                  </label>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
               {/* Proctoring Notice */}
               <div className="p-3 rounded-xl bg-neutral-100 dark:bg-[#202020] border border-neutral-200 dark:border-[#383838] text-[11px] text-neutral-600 dark:text-neutral-400 space-y-1">
                 <div className="font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-500" /> 100-Point Scoring Rules:
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-500" /> Integrity + Test-Case Marking Rules:
                 </div>
-                <div>• Perfect Solution = 100 points. Partial score proportional to test cases passed.</div>
-                <div>• Tab Switch Detected = -10 points per occurrence.</div>
-                <div>• External Copy-Paste / AI assistance = -10 points per occurrence.</div>
-                <div>• Each question includes 2 visible test cases and 10 hidden edge-case tests.</div>
+                <div>• Marks per question = {marksPerQuestion} pts, awarded proportionally by visible + hidden test cases passed.</div>
+                <div>• Final Score combines earned test-case marks with Candidate Integrity % (tab switches, copy-paste &amp; AI injection checks; -{penaltyPerViolation} pts/flag).</div>
+                <div>• Questions are picked randomly matching each specified difficulty level.</div>
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2.5">
@@ -1244,7 +2025,7 @@ export default function ContestsPage() {
                   className="bg-brand-600 hover:bg-brand-700 text-white font-semibold text-xs shadow-sm"
                   icon={<Swords className="w-3.5 h-3.5" />}
                 >
-                  Schedule Assessment
+                  Publish &amp; Sync Assessment
                 </Button>
               </div>
             </form>
@@ -1845,11 +2626,24 @@ export default function ContestsPage() {
                   </div>
                 )}
 
-                {/* BIG 100-POINT PER QUESTION SCORE DISPLAY */}
-                <div className="p-4 rounded-2xl bg-[#0d1117] border border-neutral-800 text-center space-y-1">
-                  <span className="text-xs uppercase tracking-wider font-mono text-neutral-400 block">
-                    Final Assessment Score (100 Pts Per Question)
-                  </span>
+                {/* BIG INTEGRITY + TEST-CASE SCORE DISPLAY */}
+                <div className="p-4 rounded-2xl bg-[#0d1117] border border-neutral-800 text-center space-y-1.5">
+                  <div className="flex items-center justify-center gap-2">
+                    <span className="text-xs uppercase tracking-wider font-mono text-neutral-400">
+                      Final Allotted Marks
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        finalScorecard.integrityScore === 100
+                          ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                          : finalScorecard.integrityScore >= 80
+                          ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                          : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                      }`}
+                    >
+                      Integrity: {finalScorecard.integrityScore}% ({finalScorecard.integrityGrade})
+                    </span>
+                  </div>
                   <div className="text-4xl font-extrabold text-white font-mono">
                     <span className={finalScorecard.finalScore >= finalScorecard.maxPossibleScore * 0.7 ? 'text-emerald-400' : 'text-amber-400'}>
                       {finalScorecard.finalScore}
@@ -1858,35 +2652,35 @@ export default function ContestsPage() {
                   </div>
                   <p className="text-[11px] text-neutral-400">
                     {finalScorecard.finalScore === finalScorecard.maxPossibleScore
-                      ? '🌟 Perfect score: 100/100 on every question with zero proctoring infractions.'
+                      ? '🌟 Perfect score: 100% test cases passed with 100% integrity.'
                       : finalScorecard.wasStoppedFromTest
-                      ? '⚠️ Assessment stopped early for academic dishonesty.'
-                      : 'Points computed at 100 points per question based on test cases passed minus proctoring deductions.'}
+                      ? '⚠️ Assessment stopped early for academic dishonesty (0 marks allotted).'
+                      : `Marks computed from ${finalScorecard.passedCases}/${finalScorecard.totalCases} test cases passed (${finalScorecard.baseScore} base pts) × ${finalScorecard.integrityScore}% integrity.`}
                   </p>
                 </div>
 
                 {/* SCORE BREAKDOWN GRID */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-left font-mono">
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[10px] text-neutral-400 block">Base Points</span>
+                    <span className="text-[10px] text-neutral-400 block">Test-Case Marks</span>
                     <span className="text-base font-bold text-brand-400">
                       {finalScorecard.baseScore} / {finalScorecard.maxPossibleScore}
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[10px] text-neutral-400 block">Total Cases</span>
+                    <span className="text-[10px] text-neutral-400 block">Cases Passed</span>
                     <span className="text-base font-bold text-emerald-400">
                       {finalScorecard.passedCases} / {finalScorecard.totalCases}
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[10px] text-neutral-400 block">Violations</span>
-                    <span className={`text-base font-bold ${finalScorecard.totalViolations > 0 ? 'text-rose-400' : 'text-neutral-300'}`}>
-                      {finalScorecard.totalViolations} flags
+                    <span className="text-[10px] text-neutral-400 block">Integrity Score</span>
+                    <span className={`text-base font-bold ${finalScorecard.integrityScore === 100 ? 'text-emerald-400' : finalScorecard.integrityScore >= 80 ? 'text-amber-400' : 'text-rose-400'}`}>
+                      {finalScorecard.integrityScore}%
                     </span>
                   </div>
                   <div className="p-3 rounded-xl bg-[#0d1117] border border-neutral-800">
-                    <span className="text-[10px] text-neutral-400 block">Penalty</span>
+                    <span className="text-[10px] text-neutral-400 block">Integrity Deduct</span>
                     <span className={`text-base font-bold ${finalScorecard.penaltyPoints > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
                       -{finalScorecard.penaltyPoints} pts
                     </span>
@@ -1948,6 +2742,93 @@ export default function ContestsPage() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* CONTEST RESULTS & INTEGRITY LEADERBOARD MODAL */}
+      {resultsContest && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#282828] rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-neutral-200 dark:border-[#383838] max-h-[88vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b border-neutral-100 dark:border-[#383838] pb-3">
+              <div>
+                <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base flex items-center gap-2">
+                  <Award className="w-4 h-4 text-amber-500" />
+                  Results &amp; Integrity Standings
+                </h3>
+                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  {resultsContest.title} — Allotted marks combine test cases passed and candidate integrity.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResultsContest(null)}
+                className="text-neutral-400 hover:text-neutral-700 dark:hover:text-white p-1 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {isLoadingResults ? (
+              <div className="py-10 text-center text-xs text-neutral-500">
+                Loading synced submissions...
+              </div>
+            ) : contestResultsList.length === 0 ? (
+              <div className="py-10 text-center space-y-2 border border-dashed border-neutral-200 dark:border-[#383838] rounded-xl">
+                <Trophy className="w-8 h-8 text-neutral-400 mx-auto" />
+                <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
+                  No submissions recorded yet
+                </p>
+                <p className="text-xs text-neutral-500">
+                  Once participants complete the assessment, their test-case marks and integrity scores appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-neutral-200 dark:border-[#383838] rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-neutral-50 dark:bg-[#202020] text-neutral-500 dark:text-neutral-400 border-b border-neutral-200 dark:border-[#383838]">
+                    <tr>
+                      <th className="py-2.5 px-3">#</th>
+                      <th className="py-2.5 px-3">Candidate</th>
+                      <th className="py-2.5 px-3">Cases Passed</th>
+                      <th className="py-2.5 px-3">Integrity</th>
+                      <th className="py-2.5 px-3 text-right">Allotted Marks</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100 dark:divide-[#383838]">
+                    {contestResultsList.map((row, idx) => (
+                      <tr key={row.id} className="hover:bg-neutral-50 dark:hover:bg-[#303030]">
+                        <td className="py-2.5 px-3 font-mono font-bold text-neutral-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-neutral-900 dark:text-white">
+                          {row.candidateName}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-emerald-600 dark:text-emerald-400">
+                          {row.passedCases} / {row.totalCases}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              row.integrityPercent === 100
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : row.integrityPercent >= 80
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {row.integrityPercent}% ({row.tabViolations + row.aiViolations} flags)
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-neutral-900 dark:text-white">
+                          {row.score} / {row.maxScore}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

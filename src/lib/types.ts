@@ -69,6 +69,8 @@ export interface UserAssessmentRecord {
   tabViolations: number;
   aiViolations: number;
   tapTapViolations: number;
+  integrityScore?: number;
+  integrityGrade?: 'Exemplary' | 'Good' | 'Flagged' | 'Compromised';
   status: 'completed' | 'flagged' | 'terminated_for_ai';
   wasStoppedFromTest: boolean;
   questionScores: Array<{

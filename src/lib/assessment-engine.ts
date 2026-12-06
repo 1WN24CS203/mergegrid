@@ -39,16 +39,19 @@ export interface ProblemEvaluationResult {
 
 export interface AssessmentScorecard {
   totalQuestions: number;
-  maxPossibleScore: number; // totalQuestions * 100 points
+  maxPossibleScore: number;
   totalCases: number;
   passedCases: number;
-  baseScore: number; // Sum of scores for each question (e.g. up to totalQuestions * 100)
+  baseScore: number; // Marks earned from test cases passed before integrity adjustment
   tabViolations: number;
   aiViolations: number;
   tapTapViolations: number;
   totalViolations: number;
-  penaltyPoints: number; // violations * 10
-  finalScore: number; // max(0, baseScore - penaltyPoints)
+  penaltyPoints: number;
+  integrityScore: number; // 0 to 100%
+  integrityGrade: 'Exemplary' | 'Good' | 'Flagged' | 'Compromised';
+  integrityMultiplier: number; // 0.0 to 1.0
+  finalScore: number; // Final allotted marks factoring in test cases passed + integrity
   scorePercentage: number;
   isPerfect: boolean;
   passedAllCases: boolean;
@@ -565,38 +568,105 @@ function evaluateCompiledOrInterpreted(
 }
 
 /**
- * Calculates Final Assessment Scorecard
- * Rules:
- * - 100 points are for EACH question (Max score = questions * 100)
- * - If answer for a question is correct (all 12 test cases pass): award 100 for that question
- * - If answer is partially correct: marks awarded according to amount of test cases passed for that question
- * - Tab switches, clipboard pasting, or Tap Tap AI auto-typers: reduce 10 points per detected activity
- * - Score cannot drop below 0
+ * Fisher-Yates random selection of problems matching each requested difficulty level without duplicates.
+ */
+export function pickRandomQuestionsByLevels(
+  levels: Array<'Easy' | 'Medium' | 'Hard'>,
+  catalog: Problem[]
+): Problem[] {
+  const shuffle = <T,>(arr: T[]): T[] => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const pools: Record<'Easy' | 'Medium' | 'Hard', Problem[]> = {
+    Easy: shuffle(catalog.filter((p) => p.difficulty === 'Easy')),
+    Medium: shuffle(catalog.filter((p) => p.difficulty === 'Medium')),
+    Hard: shuffle(catalog.filter((p) => p.difficulty === 'Hard')),
+  };
+  const fallbackPool = shuffle(catalog);
+  const pickedIds = new Set<string>();
+  const result: Problem[] = [];
+
+  for (const level of levels) {
+    const candidate = pools[level].find((p) => !pickedIds.has(p.id));
+    if (candidate) {
+      pickedIds.add(candidate.id);
+      result.push(candidate);
+    } else {
+      const anyCandidate = fallbackPool.find((p) => !pickedIds.has(p.id));
+      if (anyCandidate) {
+        pickedIds.add(anyCandidate.id);
+        result.push(anyCandidate);
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Calculates Final Assessment Scorecard based on BOTH:
+ * 1. Number of visible + hidden test cases passed per question
+ * 2. Candidate Integrity Score (tab switches, clipboard paste, Tap Tap / AI injection)
  */
 export function computeAssessmentScorecard(
   evaluations: ProblemEvaluationResult[],
   tabViolations: number,
   aiViolations: number,
   tapTapViolations: number = 0,
-  wasStoppedFromTest: boolean = false
+  wasStoppedFromTest: boolean = false,
+  marksPerQuestion: number = 100,
+  penaltyPerViolation: number = 10
 ): AssessmentScorecard {
   const totalQuestions = evaluations.length;
   let totalCases = 0;
   let passedCases = 0;
-
-  // Sum up base scores for each question (each out of 100)
   let baseScore = 0;
+
   evaluations.forEach((ev) => {
     totalCases += ev.totalCount;
     passedCases += ev.passedCount;
     baseScore += ev.score;
   });
 
-  const maxPossibleScore = totalQuestions * 100;
+  const maxPossibleScore = evaluations.reduce(
+    (sum, ev) => sum + (ev.maxScore || marksPerQuestion),
+    0
+  ) || totalQuestions * marksPerQuestion;
+
   const totalViolations = tabViolations + aiViolations + tapTapViolations;
-  const penaltyPoints = totalViolations * 10;
-  const finalScore = Math.max(0, baseScore - penaltyPoints);
-  const scorePercentage = maxPossibleScore > 0 ? Math.round((finalScore / maxPossibleScore) * 100) : 0;
+
+  // Compute candidate integrity percentage (0% - 100%)
+  const rawIntegrity = wasStoppedFromTest
+    ? 0
+    : Math.max(0, 100 - (tabViolations * 15 + aiViolations * 25 + tapTapViolations * 40));
+  const integrityMultiplier = rawIntegrity / 100;
+  const integrityGrade: AssessmentScorecard['integrityGrade'] =
+    rawIntegrity === 100
+      ? 'Exemplary'
+      : rawIntegrity >= 80
+      ? 'Good'
+      : rawIntegrity >= 50
+      ? 'Flagged'
+      : 'Compromised';
+
+  // Integrity-weighted + penalty-adjusted marks
+  const flatPenaltyScore = Math.max(0, baseScore - totalViolations * penaltyPerViolation);
+  const integrityWeightedScore = Math.round(baseScore * integrityMultiplier);
+  const finalScore = wasStoppedFromTest
+    ? 0
+    : totalViolations === 0
+    ? baseScore
+    : Math.max(0, Math.min(flatPenaltyScore, integrityWeightedScore));
+
+  const penaltyPoints = Math.max(0, baseScore - finalScore);
+  const scorePercentage =
+    maxPossibleScore > 0 ? Math.round((finalScore / maxPossibleScore) * 100) : 0;
   const passedAllCases = totalCases > 0 && passedCases === totalCases;
   const isPerfect = passedAllCases && totalViolations === 0 && finalScore === maxPossibleScore;
 
@@ -611,6 +681,9 @@ export function computeAssessmentScorecard(
     tapTapViolations,
     totalViolations,
     penaltyPoints,
+    integrityScore: rawIntegrity,
+    integrityGrade,
+    integrityMultiplier,
     finalScore,
     scorePercentage,
     isPerfect,

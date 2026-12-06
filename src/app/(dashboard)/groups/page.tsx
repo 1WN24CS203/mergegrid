@@ -31,6 +31,13 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { curatedProblemsCatalog } from '@/lib/problems-data';
 import { createClient } from '@/lib/supabase/client';
+import { pickRandomQuestionsByLevels } from '@/lib/assessment-engine';
+import {
+  ContestMetaPayload,
+  GroupMetaPayload,
+  packMetaDescription,
+  unpackMetaDescription,
+} from '@/lib/sync-metadata';
 
 export interface GroupMember {
   id: string;
@@ -151,8 +158,11 @@ export default function GroupsPage() {
           .select('id, display_name, username, college, avatar_url')
           .order('display_name', { ascending: true });
 
+        let mappedUsers: RegisteredUser[] = [
+          { id: uid, name: dname, username: uname, college: 'Engineering Institute' },
+        ];
         if (dbProfiles && dbProfiles.length > 0) {
-          const mappedUsers: RegisteredUser[] = dbProfiles.map((p) => ({
+          mappedUsers = dbProfiles.map((p: any) => ({
             id: p.id,
             name: p.display_name || p.username || 'Developer',
             username: p.username || 'dev',
@@ -161,41 +171,83 @@ export default function GroupsPage() {
           }));
           setRegisteredUsers(mappedUsers);
         } else {
-          // Fallback initial registered accounts
-          setRegisteredUsers([
-            { id: uid, name: dname, username: uname, college: 'Engineering Institute' },
-          ]);
+          setRegisteredUsers(mappedUsers);
         }
 
-        // Fetch groups
-        const { data: dbGroups, error } = await supabase
-          .from('groups')
-          .select('*')
-          .order('created_at', { ascending: false });
+        const profileMap = new Map<string, RegisteredUser>(
+          mappedUsers.map((u) => [u.id, u])
+        );
 
-        if (!error && dbGroups && dbGroups.length > 0) {
-          const mapped: Group[] = dbGroups.map((g: any) => ({
-            id: g.id,
-            name: g.name,
-            slug: g.slug || g.name.toLowerCase().replace(/\s+/g, '-'),
-            description: g.description || '',
-            type: g.group_type || 'friends',
-            leaderId: g.leader_id || '',
-            leaderName: g.leader_id === uid ? dname : 'Group Leader',
-            topics: g.practice_topics || ['Algorithms'],
-            members: [
-              {
-                id: uid,
-                name: dname,
-                username: uname,
-                role: g.leader_id === uid ? 'leader' : 'member',
+        // Fetch groups and group_members together so memberships sync across all accounts
+        const [{ data: dbGroups, error }, { data: dbMembers }] = await Promise.all([
+          supabase.from('groups').select('*').order('created_at', { ascending: false }),
+          supabase.from('group_members').select('*'),
+        ]);
+
+        if (!error && dbGroups) {
+          const membersByGroup = new Map<string, any[]>();
+          (dbMembers || []).forEach((m: any) => {
+            const list = membersByGroup.get(m.group_id) || [];
+            list.push(m);
+            membersByGroup.set(m.group_id, list);
+          });
+
+          const mapped: Group[] = dbGroups.map((g: any) => {
+            const { description: cleanDesc, meta } = unpackMetaDescription<GroupMetaPayload>(
+              g.description
+            );
+            const rawMembers = membersByGroup.get(g.id) || [];
+            const activeIds = new Set<string>(rawMembers.map((m: any) => m.user_id));
+            if (g.leader_id) activeIds.add(g.leader_id);
+
+            const members: GroupMember[] = Array.from(activeIds).map((memberId) => {
+              const prof = profileMap.get(memberId);
+              const gmRow = rawMembers.find((m: any) => m.user_id === memberId);
+              const isLeader = g.leader_id === memberId || gmRow?.role === 'leader';
+              return {
+                id: memberId,
+                name: prof?.name || (memberId === uid ? dname : 'Member'),
+                username: prof?.username || (memberId === uid ? uname : 'member'),
+                avatarUrl: prof?.avatarUrl || undefined,
+                role: isLeader ? 'leader' : 'member',
                 status: 'online',
                 solvedCount: 0,
                 membershipStatus: 'active',
-              },
-            ],
-            createdAt: g.created_at,
-          }));
+              };
+            });
+
+            // Include pending invited users stored in metadata who haven't joined yet
+            (meta.pendingUserIds || []).forEach((pendingId) => {
+              if (!activeIds.has(pendingId)) {
+                const prof = profileMap.get(pendingId);
+                members.push({
+                  id: pendingId,
+                  name: prof?.name || 'Invited Developer',
+                  username: prof?.username || 'invited',
+                  avatarUrl: prof?.avatarUrl || undefined,
+                  role: 'member',
+                  status: 'offline',
+                  solvedCount: 0,
+                  membershipStatus: 'pending',
+                });
+              }
+            });
+
+            const leaderProf = g.leader_id ? profileMap.get(g.leader_id) : undefined;
+            return {
+              id: g.id,
+              name: g.name,
+              slug: g.slug || g.name.toLowerCase().replace(/\s+/g, '-'),
+              description: cleanDesc,
+              type: (g.group_type === 'official' || g.group_type === 'guild' ? 'official' : 'friends') as 'friends' | 'official',
+              leaderId: g.leader_id || '',
+              leaderName: leaderProf?.name || meta.leaderName || (g.leader_id === uid ? dname : 'Group Leader'),
+              topics: g.practice_topics || ['Algorithms'],
+              members,
+              createdAt: g.created_at,
+            };
+          });
+
           setGroups(mapped);
           localStorage.setItem('mergegrid_groups', JSON.stringify(mapped));
         }
@@ -232,11 +284,55 @@ export default function GroupsPage() {
         membershipStatus: 'pending', // Requires approval
       }));
 
+    const visibleDescription =
+      newGroupDescription.trim() || 'A circle for collaborative algorithmic practice.';
+    const pendingUserIds = invitedMembersList.map((m) => m.id);
+
+    let persistedGroupId = `grp-${Date.now()}`;
+    const slug = `${newGroupName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`;
+
+    // Save to Supabase first so real UUID & group_members sync to all members
+    try {
+      const supabase = createClient();
+      const { data: insertedGroup, error: grpErr } = await supabase
+        .from('groups')
+        .insert({
+          name: newGroupName.trim(),
+          slug,
+          description: packMetaDescription<GroupMetaPayload>(visibleDescription, {
+            pendingUserIds,
+            leaderName: currentUserName,
+          }),
+          group_type: newGroupType,
+          leader_id: currentUserId.includes('-') && currentUserId !== 'current-user-id' ? currentUserId : null,
+          practice_topics: newGroupTopics.length > 0 ? newGroupTopics : ['Algorithms'],
+          member_count: 1 + invitedMembersList.length,
+        })
+        .select()
+        .single();
+
+      if (!grpErr && insertedGroup?.id) {
+        persistedGroupId = insertedGroup.id;
+        if (currentUserId && currentUserId !== 'current-user-id') {
+          await supabase.from('group_members').upsert(
+            {
+              group_id: insertedGroup.id,
+              user_id: currentUserId,
+              role: 'leader',
+            },
+            { onConflict: 'group_id,user_id' }
+          );
+        }
+      }
+    } catch {
+      // Offline / demo fallback
+    }
+
     const newGroup: Group = {
-      id: `grp-${Date.now()}`,
+      id: persistedGroupId,
       name: newGroupName.trim(),
-      slug: newGroupName.trim().toLowerCase().replace(/\s+/g, '-'),
-      description: newGroupDescription.trim() || 'A circle for collaborative algorithmic practice.',
+      slug,
+      description: visibleDescription,
       type: newGroupType,
       leaderId: currentUserId,
       leaderName: currentUserName,
@@ -259,21 +355,6 @@ export default function GroupsPage() {
     const updated = [newGroup, ...groups];
     saveGroups(updated);
 
-    // Save to Supabase if connected
-    try {
-      const supabase = createClient();
-      await supabase.from('groups').insert({
-        name: newGroup.name,
-        slug: newGroup.slug,
-        description: newGroup.description,
-        group_type: newGroup.type,
-        leader_id: currentUserId,
-        practice_topics: newGroup.topics,
-      });
-    } catch {
-      // Ignore
-    }
-
     setShowCreateGroupModal(false);
     setNewGroupName('');
     setNewGroupDescription('');
@@ -287,7 +368,7 @@ export default function GroupsPage() {
   };
 
   // Invite Existing Member (Approval Workflow)
-  const handleInviteSubmit = (e: React.FormEvent) => {
+  const handleInviteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedGroupForInvite || !selectedUserToInvite) {
       toast({ type: 'error', title: 'Please select an existing registered user' });
@@ -313,17 +394,38 @@ export default function GroupsPage() {
       membershipStatus: 'pending', // Requires member's approval
     };
 
+    const updatedGroupMembers = [...selectedGroupForInvite.members, newMember];
+    const pendingIds = updatedGroupMembers
+      .filter((m) => m.membershipStatus === 'pending')
+      .map((m) => m.id);
+
     const updated = groups.map((g) => {
       if (g.id === selectedGroupForInvite.id) {
         return {
           ...g,
-          members: [...g.members, newMember],
+          members: updatedGroupMembers,
         };
       }
       return g;
     });
 
     saveGroups(updated);
+
+    try {
+      const supabase = createClient();
+      await supabase
+        .from('groups')
+        .update({
+          description: packMetaDescription<GroupMetaPayload>(selectedGroupForInvite.description, {
+            pendingUserIds: pendingIds,
+            leaderName: selectedGroupForInvite.leaderName,
+          }),
+        })
+        .eq('id', selectedGroupForInvite.id);
+    } catch {
+      // Ignore
+    }
+
     setShowInviteModal(false);
     setSelectedUserToInvite(null);
     setInviteSearch('');
@@ -336,7 +438,7 @@ export default function GroupsPage() {
   };
 
   // Approve / Accept Invitation
-  const handleAcceptInvite = (groupId: string) => {
+  const handleAcceptInvite = async (groupId: string) => {
     const updated = groups.map((g) => {
       if (g.id === groupId) {
         return {
@@ -352,10 +454,27 @@ export default function GroupsPage() {
     });
 
     saveGroups(updated);
+
+    try {
+      const supabase = createClient();
+      if (currentUserId && currentUserId !== 'current-user-id') {
+        await supabase.from('group_members').upsert(
+          {
+            group_id: groupId,
+            user_id: currentUserId,
+            role: 'member',
+          },
+          { onConflict: 'group_id,user_id' }
+        );
+      }
+    } catch {
+      // Ignore
+    }
+
     toast({
       type: 'success',
       title: 'Invitation Accepted! 🎉',
-      message: 'You have joined the group. You can now access practice rooms and clashes.',
+      message: 'You have joined the group. You can now access practice rooms and assessments.',
     });
   };
 
@@ -405,7 +524,7 @@ export default function GroupsPage() {
   };
 
   // Exit / Leave Group
-  const handleExitGroup = (groupId: string, groupName: string) => {
+  const handleExitGroup = async (groupId: string, groupName: string) => {
     if (!window.confirm(`Are you sure you want to leave "${groupName}"?`)) {
       return;
     }
@@ -423,6 +542,20 @@ export default function GroupsPage() {
     });
 
     saveGroups(updated);
+
+    try {
+      const supabase = createClient();
+      if (currentUserId && currentUserId !== 'current-user-id') {
+        await supabase
+          .from('group_members')
+          .delete()
+          .eq('group_id', groupId)
+          .eq('user_id', currentUserId);
+      }
+    } catch {
+      // Ignore
+    }
+
     toast({
       type: 'info',
       title: 'Left Group',
@@ -452,29 +585,99 @@ export default function GroupsPage() {
     setShowCallContestModal(true);
   };
 
-  const handleCallContestSubmit = (e: React.FormEvent) => {
+  const handleCallContestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedGroupForContest || !contestTitle.trim()) return;
 
-    const shuffled = [...curatedProblemsCatalog].sort(() => 0.5 - Math.random());
-    const pickedProblems = shuffled.slice(0, selectedProblemCount);
+    const levels: Array<'Easy' | 'Medium' | 'Hard'> = Array.from(
+      { length: selectedProblemCount },
+      (_, idx) => (idx === 0 ? 'Easy' : idx === selectedProblemCount - 1 && selectedProblemCount >= 3 ? 'Hard' : 'Medium')
+    );
+    const pickedProblems = pickRandomQuestionsByLevels(levels, curatedProblemsCatalog);
+    const invitedIds =
+      contestTargetType === 'selected_friends'
+        ? selectedGroupForContest.members
+            .filter((m) => selectedTargetFriends.includes(m.name))
+            .map((m) => m.id)
+        : selectedGroupForContest.members.map((m) => m.id);
+    const invitedNames =
+      contestTargetType === 'selected_friends'
+        ? selectedTargetFriends
+        : selectedGroupForContest.members.map((m) => m.name);
+
+    const visibleDesc = `Targeted challenge called in ${selectedGroupForContest.name}.`;
+    const metaPayload: ContestMetaPayload = {
+      presetLevel: `${selectedGroupForContest.name} Clash`,
+      mode: 'manual',
+      questionCount: selectedProblemCount,
+      questionLevels: levels,
+      marksPerQuestion: 100,
+      penaltyPerViolation: 10,
+      randomizePerCandidate: true,
+      invitedMemberNames: invitedNames,
+      createdByName: currentUserName,
+      groupName: selectedGroupForContest.name,
+      groupType: selectedGroupForContest.type,
+    };
+
+    let contestId = `contest-${Date.now()}`;
+    const startIso = new Date().toISOString();
+    const endIso = new Date(Date.now() + contestDuration * 60 * 1000).toISOString();
+
+    try {
+      const supabase = createClient();
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const validGroupId = uuidPattern.test(selectedGroupForContest.id)
+        ? selectedGroupForContest.id
+        : null;
+      const validCreatorId = uuidPattern.test(currentUserId) ? currentUserId : null;
+      const validInvitedUuids = invitedIds.filter((id) => uuidPattern.test(id));
+
+      const { data: inserted, error } = await supabase
+        .from('contests')
+        .insert({
+          title: contestTitle.trim(),
+          description: packMetaDescription(visibleDesc, metaPayload),
+          group_id: validGroupId,
+          created_by: validCreatorId,
+          start_time: startIso,
+          end_time: endIso,
+          duration_minutes: contestDuration,
+          status: 'live',
+          target_type: contestTargetType,
+          invited_user_ids: validInvitedUuids,
+          problem_ids: pickedProblems.map((p) => p.id),
+        })
+        .select()
+        .single();
+
+      if (!error && inserted?.id) {
+        contestId = inserted.id;
+      }
+    } catch {
+      // Offline fallback
+    }
 
     const newContest = {
-      id: `contest-${Date.now()}`,
+      id: contestId,
       title: contestTitle.trim(),
-      description: `Targeted challenge called in ${selectedGroupForContest.name}.`,
+      description: visibleDesc,
+      presetLevel: metaPayload.presetLevel,
+      mode: 'manual' as const,
+      questionLevels: levels,
+      marksPerQuestion: 100,
+      penaltyPerViolation: 10,
+      randomizePerCandidate: true,
       groupId: selectedGroupForContest.id,
       groupName: selectedGroupForContest.name,
       groupType: selectedGroupForContest.type,
       createdBy: currentUserId,
       createdByName: currentUserName,
       targetType: contestTargetType,
-      invitedMembers:
-        contestTargetType === 'selected_friends'
-          ? selectedTargetFriends
-          : selectedGroupForContest.members.map((m) => m.name),
+      invitedUserIds: invitedIds,
+      invitedMembers: invitedNames,
       durationMinutes: contestDuration,
-      startTime: new Date().toISOString(),
+      startTime: startIso,
       status: 'live' as const,
       problemIds: pickedProblems.map((p) => p.id),
       problemTitles: pickedProblems.map((p) => p.title),
@@ -495,8 +698,8 @@ export default function GroupsPage() {
     setShowCallContestModal(false);
     toast({
       type: 'success',
-      title: 'Contest Launched! 🏆',
-      message: `"${newContest.title}" is now active in Contests Arena.`,
+      title: 'Contest Launched & Synced! 🏆',
+      message: `"${newContest.title}" is now synced for all accessible members in Contests Arena.`,
     });
   };
 

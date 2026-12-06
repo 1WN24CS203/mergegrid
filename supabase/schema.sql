@@ -392,6 +392,24 @@ CREATE POLICY "Contest creation RLS"
   ON public.contests FOR INSERT
   WITH CHECK (auth.uid() IS NOT NULL);
 
+DROP POLICY IF EXISTS "Creators can delete their contests" ON public.contests;
+CREATE POLICY "Creators can delete their contests"
+  ON public.contests FOR DELETE
+  USING (auth.uid() = created_by);
+
+-- Assessment Results Policies
+ALTER TABLE public.user_assessment_results ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Assessment results are viewable by everyone" ON public.user_assessment_results;
+CREATE POLICY "Assessment results are viewable by everyone"
+  ON public.user_assessment_results FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Users can record their own assessment results" ON public.user_assessment_results;
+CREATE POLICY "Users can record their own assessment results"
+  ON public.user_assessment_results FOR INSERT
+  WITH CHECK (auth.uid() = user_id);
+
 -- ====================================================================
 -- CONTEST CREATION PERMISSION ENFORCEMENT TRIGGER
 -- Rule 1: In friends group, ANY member can call for contest (even by selecting some people).
