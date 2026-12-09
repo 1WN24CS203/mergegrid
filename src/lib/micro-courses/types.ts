@@ -1,20 +1,4 @@
-export type IterationTrackId =
-  | 'linear-scans'
-  | 'index-shift-mutation'
-  | 'frequency-cyclic-index'
-  | 'two-pointers'
-  | 'sliding-window'
-  | 'prefix-kadane-diff'
-  | 'monotonic-binary-search'
-  | 'nested-matrix-intervals'
-  | 'linear-jump-exponential'
-  | 'binary-search-bounds'
-  | 'bitonic-peak-parity'
-  | 'rotated-circular-search'
-  | 'answer-space-binary-search-1'
-  | 'answer-space-binary-search-2'
-  | 'multi-array-order-search'
-  | 'matrix-2d-search';
+export type IterationTrackId = string;
 
 export interface CourseProblem {
   id: string;
@@ -31,6 +15,7 @@ export interface CourseProblem {
     explanation?: string;
   }>;
   constraints: string[];
+  starterCode?: Record<string, string>;
 }
 
 export interface CourseModule {
@@ -46,6 +31,10 @@ export interface MicroCourse {
   slug: string;
   title: string;
   subtitle: string;
+  kind?: 'series' | 'challenge' | 'java-special';
+  subCourseId?: 'data-structures';
+  subCourseTitle?: string;
+  topicsCovered?: string[];
   totalProblems: number;
   modules: CourseModule[];
   problems: CourseProblem[];
