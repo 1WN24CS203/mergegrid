@@ -2,10 +2,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Code2,
+  Flame,
   Layers,
   Loader2,
   Maximize2,
@@ -16,6 +19,7 @@ import {
   Send,
   Sparkles,
   Terminal,
+  Trophy,
   X,
   AlertCircle,
   Wand2,
@@ -58,7 +62,7 @@ const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
 
 export default function MicroCoursesPage() {
   const { toast } = useToast();
-  const [selectedCourseSlug, setSelectedCourseSlug] = useState<string>(MICRO_COURSES[0].slug);
+  const [selectedCourseSlug, setSelectedCourseSlug] = useState<string | null>(null);
   const course = useMemo(
     () => MICRO_COURSES.find((c) => c.slug === selectedCourseSlug) || MICRO_COURSES[0],
     [selectedCourseSlug]
@@ -99,11 +103,13 @@ export default function MicroCoursesPage() {
       }
       const savedActiveId = localStorage.getItem(ACTIVE_PROBLEM_STORAGE_KEY);
       if (savedActiveId) {
-        const targetCourse =
-          MICRO_COURSES.find((c) => c.slug === savedSlug) || MICRO_COURSES[0];
-        const found = targetCourse.problems.find((p) => p.id === savedActiveId);
-        if (found) {
-          setActiveProblem(found);
+        for (const c of MICRO_COURSES) {
+          const found = c.problems.find((p) => p.id === savedActiveId);
+          if (found) {
+            setSelectedCourseSlug(c.slug);
+            setActiveProblem(found);
+            break;
+          }
         }
       }
     } catch {
@@ -262,14 +268,19 @@ export default function MicroCoursesPage() {
     }
   };
 
-  const handleCourseSelect = (slug: string) => {
+  const handleCourseSelect = (slug: string | null) => {
     setSelectedCourseSlug(slug);
     setSelectedModuleId('ALL');
     setDifficultyFilter('ALL');
     setStatusFilter('ALL');
     setSearchQuery('');
     try {
-      localStorage.setItem(COURSE_SLUG_STORAGE_KEY, slug);
+      if (slug) {
+        localStorage.setItem(COURSE_SLUG_STORAGE_KEY, slug);
+      } else {
+        localStorage.removeItem(COURSE_SLUG_STORAGE_KEY);
+        localStorage.removeItem(ACTIVE_PROBLEM_STORAGE_KEY);
+      }
     } catch {
       // Ignore
     }
@@ -958,48 +969,251 @@ export default function MicroCoursesPage() {
   }
 
   // =========================================================================
-  // COURSE OVERVIEW & 64-PROBLEM ITERATION ROADMAP
+  // LEVEL 1: SERIES HUB TILES ("DSA: From Root to High")
   // =========================================================================
+  const totalSeriesProblems = useMemo(
+    () => MICRO_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
+    []
+  );
+  const totalSeriesSolved = useMemo(
+    () =>
+      MICRO_COURSES.reduce(
+        (acc, mc) => acc + mc.problems.filter((p) => solvedIds.has(p.id)).length,
+        0
+      ),
+    [solvedIds]
+  );
+
+  if (!selectedCourseSlug) {
+    const overallPct =
+      totalSeriesProblems > 0 ? Math.round((totalSeriesSolved / totalSeriesProblems) * 100) : 0;
+
+    return (
+      <div className="dark space-y-6">
+        {/* Catchy Series Hero Banner */}
+        <Card className="relative overflow-hidden border-[#30363D] bg-gradient-to-br from-[#161B22] via-[#101826] to-[#0D1117] p-6 sm:p-8">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="max-w-3xl space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 gap-1.5">
+                  <Flame className="h-3.5 w-3.5" />
+                  DSA: Root to High Series
+                </Badge>
+                <Badge className="border-violet-500/30 bg-violet-500/15 text-violet-300 gap-1">
+                  <Sparkles className="h-3 w-3" />
+                  Zero Theory • 100% Code
+                </Badge>
+                <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300">
+                  {MICRO_COURSES.length} Active Modules • {totalSeriesProblems} Problems
+                </Badge>
+              </div>
+
+              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-4xl">
+                DSA From Root to High
+              </h1>
+              <p className="text-sm sm:text-base text-[#8B949E] leading-relaxed">
+                Every core DSA topic broken down into hands-on coding progressions — click any series tile below to inspect its tracks, practice patterns, and conquer every problem.
+              </p>
+            </div>
+
+            <div className="min-w-[260px] rounded-2xl border border-[#30363D] bg-[#0D1117]/90 p-5 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="flex items-center gap-1.5 font-semibold text-[#C9D1D9]">
+                  <Trophy className="h-4 w-4 text-amber-400" />
+                  Series Mastery
+                </span>
+                <span className="font-mono font-bold text-emerald-400">
+                  {totalSeriesSolved}/{totalSeriesProblems} ({overallPct}%)
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-500 via-violet-500 to-emerald-500 transition-all duration-500"
+                  style={{ width: `${overallPct}%` }}
+                />
+              </div>
+              <Button
+                size="sm"
+                onClick={() => {
+                  for (const mc of MICRO_COURSES) {
+                    const todo = mc.problems.find((p) => !solvedIds.has(p.id));
+                    if (todo) {
+                      handleCourseSelect(mc.slug);
+                      openProblem(todo);
+                      return;
+                    }
+                  }
+                  handleCourseSelect(MICRO_COURSES[0].slug);
+                  openProblem(MICRO_COURSES[0].problems[0]);
+                }}
+                className="w-full bg-sky-600 text-white hover:bg-sky-500 text-xs font-semibold gap-1.5"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {totalSeriesSolved === 0 ? 'Start DSA Journey' : 'Resume Next Unsolved'}
+              </Button>
+            </div>
+          </div>
+        </Card>
+
+        {/* Series Tiles Grid */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#8B949E]">
+              Choose a Micro Course Tile ({MICRO_COURSES.length} Available)
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            {MICRO_COURSES.map((mc, idx) => {
+              const mcSolved = mc.problems.filter((p) => solvedIds.has(p.id)).length;
+              const mcPct = Math.round((mcSolved / mc.totalProblems) * 100);
+              const easyCount = mc.problems.filter((p) => p.difficulty === 'Easy').length;
+              const medCount = mc.problems.filter((p) => p.difficulty === 'Medium').length;
+              const hardCount = mc.problems.filter((p) => p.difficulty === 'Hard').length;
+
+              return (
+                <button
+                  key={mc.id}
+                  onClick={() => handleCourseSelect(mc.slug)}
+                  className="group relative flex flex-col justify-between rounded-2xl border border-[#30363D] bg-[#161B22] p-6 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-500/70 hover:bg-[#19202B] hover:shadow-lg hover:shadow-sky-500/10 cursor-pointer"
+                >
+                  <div className="space-y-4">
+                    {/* Top Row */}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-lg border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 font-mono text-xs font-bold text-sky-300">
+                          SERIES {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="text-xs font-medium text-[#8B949E]">
+                          {mc.modules.length} Tracks • {mc.totalProblems} Problems
+                        </span>
+                      </div>
+
+                      <Badge
+                        className={`font-mono text-xs ${
+                          mcSolved === mc.totalProblems
+                            ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                            : 'border-[#30363D] bg-[#0D1117] text-[#C9D1D9]'
+                        }`}
+                      >
+                        {mcSolved}/{mc.totalProblems}
+                      </Badge>
+                    </div>
+
+                    {/* Title + Subtitle */}
+                    <div className="space-y-1.5">
+                      <h3 className="text-xl font-bold text-white group-hover:text-sky-300 transition-colors">
+                        {mc.title}
+                      </h3>
+                      <p className="text-sm text-[#8B949E] line-clamp-2 leading-relaxed">
+                        {mc.subtitle}
+                      </p>
+                    </div>
+
+                    {/* Topic Preview Pills */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {mc.modules.slice(0, 4).map((m) => (
+                        <span
+                          key={m.id}
+                          className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[11px] text-[#C9D1D9]"
+                        >
+                          {m.order}. {m.title}
+                        </span>
+                      ))}
+                      {mc.modules.length > 4 && (
+                        <span className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[11px] text-[#8B949E]">
+                          +{mc.modules.length - 4} more tracks
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bottom Stats & CTA */}
+                  <div className="mt-6 pt-4 border-t border-[#30363D] space-y-3">
+                    <div className="flex items-center justify-between text-[11px] font-mono">
+                      <div className="flex items-center gap-3">
+                        <span className="text-emerald-400">{easyCount} Easy</span>
+                        <span className="text-amber-400">{medCount} Medium</span>
+                        <span className="text-rose-400">{hardCount} Hard</span>
+                      </div>
+                      <span className="text-[#8B949E]">{mcPct}% Complete</span>
+                    </div>
+
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all duration-300"
+                        style={{ width: `${mcPct}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 text-xs font-semibold text-sky-400">
+                      <span>Open Module Details &amp; Practice</span>
+                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // LEVEL 2: SELECTED SERIES DETAIL & MODULE TILES (64 PROBLEMS)
+  // =========================================================================
+  const activeModule =
+    selectedModuleId !== 'ALL'
+      ? course.modules.find((m) => m.id === selectedModuleId) || null
+      : null;
+  const activeModuleProblems = activeModule
+    ? course.problems.filter((p) => p.moduleId === activeModule.id)
+    : [];
+  const activeModuleSolved = activeModuleProblems.filter((p) => solvedIds.has(p.id)).length;
+
   return (
-    <div className="space-y-6">
-      {/* Course Track Selector */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {MICRO_COURSES.map((mc, idx) => {
-          const mcSolved = mc.problems.filter((p) => solvedIds.has(p.id)).length;
-          const active = mc.slug === course.slug;
-          return (
+    <div className="dark space-y-6">
+      {/* Top Breadcrumb Back to Series Hub */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleCourseSelect(null)}
+            className="h-8 border-[#30363D] bg-[#161B22] text-[#E6EDF3] hover:bg-[#21262D] gap-1.5 text-xs cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All DSA Series
+          </Button>
+          <ChevronRight className="h-3.5 w-3.5 text-[#8B949E]" />
+          <span className="font-semibold text-white">{course.title}</span>
+          {activeModule && (
+            <>
+              <ChevronRight className="h-3.5 w-3.5 text-[#8B949E]" />
+              <span className="text-sky-300 font-medium">
+                Track {String(activeModule.order).padStart(2, '0')}: {activeModule.title}
+              </span>
+            </>
+          )}
+        </div>
+
+        {/* Quick Switch Pill Between Series */}
+        <div className="flex items-center gap-1.5">
+          {MICRO_COURSES.map((mc, idx) => (
             <button
               key={mc.id}
               onClick={() => handleCourseSelect(mc.slug)}
-              className={`flex items-center justify-between gap-4 rounded-xl border p-4 text-left transition-all ${
-                active
-                  ? 'border-sky-500 bg-sky-500/10 shadow-sm shadow-sky-500/10'
-                  : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                mc.slug === course.slug
+                  ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+                  : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
               }`}
             >
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-sky-400">
-                    Course #{String(idx + 1).padStart(2, '0')}
-                  </span>
-                  <span className="text-[11px] text-[#8B949E]">
-                    {mc.modules.length} Tracks • {mc.totalProblems} Problems
-                  </span>
-                </div>
-                <div className="truncate text-sm font-semibold text-white">{mc.title}</div>
-              </div>
-              <Badge
-                className={`shrink-0 font-mono text-xs ${
-                  mcSolved === mc.totalProblems
-                    ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                    : 'border-[#30363D] bg-[#0D1117] text-[#C9D1D9]'
-                }`}
-              >
-                {mcSolved}/{mc.totalProblems}
-              </Badge>
+              #{String(idx + 1).padStart(2, '0')} {mc.title.split(':')[0]}
             </button>
-          );
-        })}
+          ))}
+        </div>
       </div>
 
       {/* Header Card */}
@@ -1009,14 +1223,14 @@ export default function MicroCoursesPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 gap-1">
                 <Layers className="h-3 w-3" />
-                Micro Course #{courseNumber}
+                Series #{String(courseNumber).padStart(2, '0')}
               </Badge>
               <Badge className="border-violet-500/30 bg-violet-500/15 text-violet-300 gap-1">
                 <Sparkles className="h-3 w-3" />
                 Zero Theory • 100% Code
               </Badge>
               <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
-                Purely Arrays ({course.totalProblems} Problems)
+                {course.totalProblems} Problems
               </Badge>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
@@ -1028,7 +1242,7 @@ export default function MicroCoursesPage() {
           {/* Progress Widget */}
           <div className="min-w-[240px] rounded-xl border border-[#30363D] bg-[#0D1117]/80 p-4 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[#8B949E]">Mastery Progress</span>
+              <span className="font-medium text-[#8B949E]">Series Progress</span>
               <span className="font-mono font-semibold text-emerald-400">
                 {solvedCourseCount}/{course.totalProblems} ({progressPct}%)
               </span>
@@ -1042,8 +1256,8 @@ export default function MicroCoursesPage() {
             <Button
               size="sm"
               onClick={() => {
-                const nextTodo =
-                  course.problems.find((p) => !solvedIds.has(p.id)) || course.problems[0];
+                const pool = activeModule ? activeModuleProblems : course.problems;
+                const nextTodo = pool.find((p) => !solvedIds.has(p.id)) || pool[0];
                 openProblem(nextTodo);
               }}
               className="w-full bg-sky-600 text-white hover:bg-sky-500 text-xs gap-1.5"
@@ -1059,18 +1273,18 @@ export default function MicroCoursesPage() {
         </div>
       </Card>
 
-      {/* 8 Iteration Tracks */}
+      {/* 8 Sub-Module Tiles */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-[#8B949E]">
-            Iteration Patterns (8 Tracks × 8 Problems)
+            Modules in This Series (Click Any Tile to Inspect Detail)
           </h2>
           {selectedModuleId !== 'ALL' && (
             <button
               onClick={() => setSelectedModuleId('ALL')}
-              className="text-xs text-sky-400 hover:underline"
+              className="text-xs text-sky-400 hover:underline cursor-pointer"
             >
-              Show All 64 Problems
+              Show All {course.totalProblems} Problems
             </button>
           )}
         </div>
@@ -1087,7 +1301,7 @@ export default function MicroCoursesPage() {
                 onClick={() =>
                   setSelectedModuleId((prev) => (prev === mod.id ? 'ALL' : mod.id))
                 }
-                className={`text-left rounded-xl border p-3.5 transition-all ${
+                className={`text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
                   isSelected
                     ? 'border-sky-500 bg-sky-500/10 shadow-sm shadow-sky-500/10'
                     : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
@@ -1095,7 +1309,7 @@ export default function MicroCoursesPage() {
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className="font-mono text-[11px] font-semibold text-sky-400">
-                    TRACK {String(mod.order).padStart(2, '0')}
+                    MODULE {String(mod.order).padStart(2, '0')}
                   </span>
                   <span
                     className={`font-mono text-[11px] font-medium ${
@@ -1116,6 +1330,58 @@ export default function MicroCoursesPage() {
           })}
         </div>
       </div>
+
+      {/* Selected Module Detail Banner */}
+      {activeModule && (
+        <Card className="border-sky-500/40 bg-[#131A24] p-5">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 font-mono text-[11px]">
+                  Module {String(activeModule.order).padStart(2, '0')} Detail
+                </Badge>
+                <span className="font-mono text-xs text-emerald-400 font-semibold">
+                  {activeModuleSolved}/{activeModule.problemCount} Completed
+                </span>
+              </div>
+              <h3 className="text-lg font-bold text-white">{activeModule.title}</h3>
+              <p className="text-xs sm:text-sm text-[#9CA3AF]">
+                <span className="text-violet-300 font-medium">Focus: </span>
+                {activeModule.iterationFocus}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={activeModule.order <= 1}
+                onClick={() => {
+                  const prevMod = course.modules.find((m) => m.order === activeModule.order - 1);
+                  if (prevMod) setSelectedModuleId(prevMod.id);
+                }}
+                className="h-8 border-[#30363D] bg-[#0D1117] text-xs text-[#E6EDF3]"
+              >
+                <ChevronLeft className="h-3.5 w-3.5 mr-1" />
+                Prev Module
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={activeModule.order >= course.modules.length}
+                onClick={() => {
+                  const nextMod = course.modules.find((m) => m.order === activeModule.order + 1);
+                  if (nextMod) setSelectedModuleId(nextMod.id);
+                }}
+                className="h-8 border-[#30363D] bg-[#0D1117] text-xs text-[#E6EDF3]"
+              >
+                Next Module
+                <ChevronRight className="h-3.5 w-3.5 ml-1" />
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Filters Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
