@@ -4,11 +4,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Code2,
   Flame,
+  GraduationCap,
   Layers,
   Loader2,
   Maximize2,
@@ -23,6 +26,7 @@ import {
   X,
   AlertCircle,
   Wand2,
+  Zap,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -34,6 +38,10 @@ import { createClient } from '@/lib/supabase/client';
 import {
   CourseModule,
   CourseProblem,
+  DSA_DATA_STRUCTURES_COURSES,
+  GATE_2027_COURSES,
+  GATE_CSE_2027_COURSE,
+  GATE_CSE_2027_START_ISO,
   IterationTrackId,
   MICRO_COURSES,
 } from '@/lib/micro-courses';
@@ -53,6 +61,8 @@ const COURSE_SLUG_STORAGE_KEY = 'mergegrid_course_selected_slug';
 const COURSE_LANG_STORAGE_KEY = 'mergegrid_course_lang';
 const CUSTOM_INPUTS_STORAGE_KEY = 'mergegrid_course_custom_inputs';
 const ACTIVE_PROBLEM_STORAGE_KEY = 'mergegrid_course_active_problem';
+const GATE_EXAM_DATE_STORAGE_KEY = 'mergegrid_gate_2027_exam_date';
+const DEFAULT_GATE_EXAM_DATE = '2027-02-06';
 
 const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
   Easy: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
@@ -62,6 +72,16 @@ const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
 
 export default function MicroCoursesPage() {
   const { toast } = useToast();
+  const [selectedProgram, setSelectedProgram] = useState<'dsa-root-to-high' | 'gate-cse-2027'>('dsa-root-to-high');
+  const [dsaCategoryFilter, setDsaCategoryFilter] = useState<'ALL' | 'SERIES' | 'JAVA' | 'CHALLENGE'>('ALL');
+  const [gateExamDate, setGateExamDate] = useState(DEFAULT_GATE_EXAM_DATE);
+  const [isEditingGateDate, setIsEditingGateDate] = useState(false);
+  const [nowTs, setNowTs] = useState<number>(() => new Date('2026-12-09T17:00:00+05:30').getTime());
+  const [savedResume, setSavedResume] = useState<{
+    courseSlug: string;
+    courseTitle: string;
+    problem?: CourseProblem;
+  } | null>(null);
   const [selectedCourseSlug, setSelectedCourseSlug] = useState<string | null>(null);
   const course = useMemo(
     () => MICRO_COURSES.find((c) => c.slug === selectedCourseSlug) || MICRO_COURSES[0],
@@ -90,27 +110,49 @@ export default function MicroCoursesPage() {
   const [consoleTab, setConsoleTab] = useState<'closed' | 'custom' | 'result'>('closed');
   const [customInputText, setCustomInputText] = useState('');
 
-  // Load solved state, saved language, & selected course from localStorage + Supabase
+  // Live 60s clock tick + saved GATE 2027 target exam date
+  useEffect(() => {
+    setNowTs(Date.now());
+    try {
+      const savedDate = localStorage.getItem(GATE_EXAM_DATE_STORAGE_KEY);
+      if (savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate)) {
+        setGateExamDate(savedDate);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    const timer = setInterval(() => setNowTs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Load solved state, saved language, & resume shortcut from localStorage + Supabase
   useEffect(() => {
     try {
       const savedSlug = localStorage.getItem(COURSE_SLUG_STORAGE_KEY);
-      if (savedSlug && MICRO_COURSES.some((c) => c.slug === savedSlug)) {
-        setSelectedCourseSlug(savedSlug);
-      }
+      const savedCourse = savedSlug ? MICRO_COURSES.find((c) => c.slug === savedSlug) : undefined;
       const savedLang = localStorage.getItem(COURSE_LANG_STORAGE_KEY) as SupportedLanguage | null;
       if (savedLang && JUDGE_LANGUAGE_OPTIONS.some((o) => o.id === savedLang)) {
         setSelectedLang(savedLang);
       }
       const savedActiveId = localStorage.getItem(ACTIVE_PROBLEM_STORAGE_KEY);
+      let resumeProb: CourseProblem | undefined;
+      let resumeCourse = savedCourse;
       if (savedActiveId) {
         for (const c of MICRO_COURSES) {
           const found = c.problems.find((p) => p.id === savedActiveId);
           if (found) {
-            setSelectedCourseSlug(c.slug);
-            setActiveProblem(found);
+            resumeProb = found;
+            resumeCourse = c;
             break;
           }
         }
+      }
+      if (resumeCourse) {
+        setSavedResume({
+          courseSlug: resumeCourse.slug,
+          courseTitle: resumeCourse.title,
+          problem: resumeProb,
+        });
       }
     } catch {
       // Ignore storage errors
@@ -240,7 +282,7 @@ export default function MicroCoursesPage() {
     }
 
     const starter = getProblemStarterCode(
-      { slug: activeProblem.slug, title: activeProblem.title },
+      { slug: activeProblem.slug, title: activeProblem.title, starterCode: activeProblem.starterCode },
       selectedLang
     );
     setUserCode(starter);
@@ -268,12 +310,20 @@ export default function MicroCoursesPage() {
     }
   };
 
-  const handleCourseSelect = (slug: string | null) => {
+  const handleCourseSelect = (slug: string | null, initialModuleId: IterationTrackId | 'ALL' = 'ALL') => {
     setSelectedCourseSlug(slug);
-    setSelectedModuleId('ALL');
+    setSelectedModuleId(initialModuleId);
     setDifficultyFilter('ALL');
     setStatusFilter('ALL');
     setSearchQuery('');
+    if (slug) {
+      const target = MICRO_COURSES.find((c) => c.slug === slug);
+      if (target?.programId === 'gate-cse-2027') {
+        setSelectedProgram('gate-cse-2027');
+      } else if (target?.programId === 'dsa-root-to-high') {
+        setSelectedProgram('dsa-root-to-high');
+      }
+    }
     try {
       if (slug) {
         localStorage.setItem(COURSE_SLUG_STORAGE_KEY, slug);
@@ -281,6 +331,17 @@ export default function MicroCoursesPage() {
         localStorage.removeItem(COURSE_SLUG_STORAGE_KEY);
         localStorage.removeItem(ACTIVE_PROBLEM_STORAGE_KEY);
       }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleGateExamDateChange = (nextDate: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
+    setGateExamDate(nextDate);
+    setIsEditingGateDate(false);
+    try {
+      localStorage.setItem(GATE_EXAM_DATE_STORAGE_KEY, nextDate);
     } catch {
       // Ignore
     }
@@ -315,7 +376,7 @@ export default function MicroCoursesPage() {
   const handleResetCode = () => {
     if (!activeProblem) return;
     const starter = getProblemStarterCode(
-      { slug: activeProblem.slug, title: activeProblem.title },
+      { slug: activeProblem.slug, title: activeProblem.title, starterCode: activeProblem.starterCode },
       selectedLang
     );
     setUserCode(starter);
@@ -514,6 +575,22 @@ export default function MicroCoursesPage() {
     }
   };
 
+  const gateCountdown = useMemo(() => {
+    const examTargetMs = new Date(`${gateExamDate}T09:30:00+05:30`).getTime();
+    const startMs = new Date(`${GATE_CSE_2027_START_ISO}T00:00:00+05:30`).getTime();
+    const msLeft = Math.max(0, examTargetMs - nowTs);
+    const daysLeft = Math.floor(msLeft / 86400000);
+    const hoursLeft = Math.floor((msLeft % 86400000) / 3600000);
+    const minsLeft = Math.floor((msLeft % 3600000) / 60000);
+    const elapsedDays = Math.max(1, Math.floor(Math.max(0, nowTs - startMs) / 86400000) + 1);
+    const gateTotal = GATE_CSE_2027_COURSE.totalProblems;
+    const gateSolved = GATE_CSE_2027_COURSE.problems.filter((p) => solvedIds.has(p.id)).length;
+    const gateRemaining = Math.max(0, gateTotal - gateSolved);
+    const dailyPace = daysLeft > 0 ? Math.max(1, Math.ceil(gateRemaining / daysLeft)) : gateRemaining;
+    const pct = gateTotal > 0 ? Math.round((gateSolved / gateTotal) * 100) : 0;
+    return { daysLeft, hoursLeft, minsLeft, elapsedDays, gateTotal, gateSolved, gateRemaining, dailyPace, pct };
+  }, [gateExamDate, nowTs, solvedIds]);
+
   // =========================================================================
   // WORKBENCH VIEW (ACTIVE PROBLEM)
   // =========================================================================
@@ -566,6 +643,12 @@ export default function MicroCoursesPage() {
               <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-400 gap-1 text-[11px]">
                 <CheckCircle2 className="h-3 w-3" />
                 Solved
+              </Badge>
+            )}
+            {course.programId === 'gate-cse-2027' && (
+              <Badge className="border-rose-500/30 bg-rose-500/15 text-rose-300 font-mono text-[11px] gap-1">
+                <Clock className="h-3 w-3" />
+                {gateCountdown.daysLeft}d {gateCountdown.hoursLeft}h to GATE 2027
               </Badge>
             )}
           </div>
@@ -686,6 +769,14 @@ export default function MicroCoursesPage() {
                     </option>
                   ))}
                 </select>
+                {course.kind === 'java-special' && selectedLang !== 'java' && (
+                  <button
+                    onClick={() => handleLanguageChange('java')}
+                    className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                  >
+                    Switch to Java (Recommended)
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -969,200 +1060,572 @@ export default function MicroCoursesPage() {
   }
 
   // =========================================================================
-  // LEVEL 1: SERIES HUB TILES ("DSA: From Root to High")
+  // LEVEL 1: COURSES & SUB-COURSES HUB
   // =========================================================================
-  const totalSeriesProblems = useMemo(
-    () => MICRO_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
+  const totalDsaProblems = useMemo(
+    () => DSA_DATA_STRUCTURES_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
     []
   );
-  const totalSeriesSolved = useMemo(
+  const totalDsaSolved = useMemo(
     () =>
-      MICRO_COURSES.reduce(
+      DSA_DATA_STRUCTURES_COURSES.reduce(
         (acc, mc) => acc + mc.problems.filter((p) => solvedIds.has(p.id)).length,
         0
       ),
     [solvedIds]
   );
 
+  const filteredDsaCourses = useMemo(() => {
+    if (dsaCategoryFilter === 'ALL') return DSA_DATA_STRUCTURES_COURSES;
+    if (dsaCategoryFilter === 'CHALLENGE') return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind === 'challenge');
+    if (dsaCategoryFilter === 'JAVA') return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind === 'java-special');
+    return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind !== 'challenge' && c.kind !== 'java-special');
+  }, [dsaCategoryFilter]);
+
   if (!selectedCourseSlug) {
-    const overallPct =
-      totalSeriesProblems > 0 ? Math.round((totalSeriesSolved / totalSeriesProblems) * 100) : 0;
+    const dsaPct = totalDsaProblems > 0 ? Math.round((totalDsaSolved / totalDsaProblems) * 100) : 0;
 
     return (
       <div className="dark space-y-6">
-        {/* Catchy Series Hero Banner */}
-        <Card className="relative overflow-hidden border-[#30363D] bg-gradient-to-br from-[#161B22] via-[#101826] to-[#0D1117] p-6 sm:p-8">
-          <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-            <div className="max-w-3xl space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 gap-1.5">
-                  <Flame className="h-3.5 w-3.5" />
-                  DSA: Root to High Series
-                </Badge>
-                <Badge className="border-violet-500/30 bg-violet-500/15 text-violet-300 gap-1">
-                  <Sparkles className="h-3 w-3" />
-                  Zero Theory • 100% Code
-                </Badge>
-                <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300">
-                  {MICRO_COURSES.length} Active Modules • {totalSeriesProblems} Problems
-                </Badge>
+        {/* Live Persistent GATE CSE 2027 Countdown Reminder Banner */}
+        <Card className="border-rose-500/40 bg-gradient-to-r from-[#221218] via-[#1B1424] to-[#121822] px-5 py-3.5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5">
+                <Clock className="h-4 w-4 text-rose-300 animate-pulse" />
+                <span className="font-mono text-sm font-bold text-white">
+                  {gateCountdown.daysLeft}d {gateCountdown.hoursLeft}h {gateCountdown.minsLeft}m left
+                </span>
               </div>
-
-              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-4xl">
-                DSA From Root to High
-              </h1>
-              <p className="text-sm sm:text-base text-[#8B949E] leading-relaxed">
-                Every core DSA topic broken down into hands-on coding progressions — click any series tile below to inspect its tracks, practice patterns, and conquer every problem.
-              </p>
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-white">
+                  <span>GATE CSE 2027 Countdown Reminder</span>
+                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[10px]">
+                    Day {gateCountdown.elapsedDays} Since Dec 9, 2026
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#C9D1D9]">
+                  <span>
+                    Target Exam: <strong className="text-white">{gateExamDate}</strong>
+                  </span>
+                  <span>•</span>
+                  <span>
+                    Solved: <strong className="text-emerald-400">{gateCountdown.gateSolved}/{gateCountdown.gateTotal}</strong>
+                  </span>
+                  <span>•</span>
+                  <span>
+                    Daily Pace Needed: <strong className="text-amber-300">{gateCountdown.dailyPace} problems/day</strong>
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className="min-w-[260px] rounded-2xl border border-[#30363D] bg-[#0D1117]/90 p-5 space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 font-semibold text-[#C9D1D9]">
-                  <Trophy className="h-4 w-4 text-amber-400" />
-                  Series Mastery
-                </span>
-                <span className="font-mono font-bold text-emerald-400">
-                  {totalSeriesSolved}/{totalSeriesProblems} ({overallPct}%)
-                </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#21262D]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-sky-500 via-violet-500 to-emerald-500 transition-all duration-500"
-                  style={{ width: `${overallPct}%` }}
-                />
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isEditingGateDate ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    defaultValue={gateExamDate}
+                    min="2026-12-10"
+                    max="2027-04-30"
+                    onChange={(e) => handleGateExamDateChange(e.target.value)}
+                    className="h-8 rounded-md border border-[#30363D] bg-[#0D1117] px-2 text-xs text-white"
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setIsEditingGateDate(false)}
+                    className="h-8 px-2 text-xs text-[#8B949E]"
+                  >
+                    Done
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setIsEditingGateDate(true)}
+                  className="h-8 border-[#30363D] bg-[#0D1117]/80 text-xs text-[#C9D1D9] hover:text-white gap-1"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-rose-300" />
+                  Set Exam Date
+                </Button>
+              )}
               <Button
                 size="sm"
                 onClick={() => {
-                  for (const mc of MICRO_COURSES) {
-                    const todo = mc.problems.find((p) => !solvedIds.has(p.id));
-                    if (todo) {
-                      handleCourseSelect(mc.slug);
-                      openProblem(todo);
-                      return;
-                    }
-                  }
-                  handleCourseSelect(MICRO_COURSES[0].slug);
-                  openProblem(MICRO_COURSES[0].problems[0]);
+                  setSelectedProgram('gate-cse-2027');
+                  const nextGate =
+                    GATE_CSE_2027_COURSE.problems.find((p) => !solvedIds.has(p.id)) ||
+                    GATE_CSE_2027_COURSE.problems[0];
+                  handleCourseSelect(GATE_CSE_2027_COURSE.slug);
+                  openProblem(nextGate);
                 }}
-                className="w-full bg-sky-600 text-white hover:bg-sky-500 text-xs font-semibold gap-1.5"
+                className="h-8 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
               >
-                <Play className="h-3.5 w-3.5" />
-                {totalSeriesSolved === 0 ? 'Start DSA Journey' : 'Resume Next Unsolved'}
+                <Zap className="h-3.5 w-3.5" />
+                Practice GATE 2027
               </Button>
             </div>
           </div>
         </Card>
 
-        {/* Series Tiles Grid */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-[#8B949E]">
-              Choose a Micro Course Tile ({MICRO_COURSES.length} Available)
-            </h2>
-          </div>
+        {/* Top-Level Master Course Cards */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* Master Course 1: DSA From Root to High */}
+          <button
+            onClick={() => setSelectedProgram('dsa-root-to-high')}
+            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+              selectedProgram === 'dsa-root-to-high'
+                ? 'border-sky-500 bg-gradient-to-br from-[#132030] via-[#161B22] to-[#0D1117] shadow-lg shadow-sky-500/10'
+                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 gap-1">
+                    <Flame className="h-3.5 w-3.5" />
+                    COURSE 01 · DSA SERIES
+                  </Badge>
+                  <Badge className="border-violet-500/30 bg-violet-500/15 text-violet-300 text-[11px]">
+                    Sub-Course: Data Structures
+                  </Badge>
+                </div>
+                <h2 className="text-xl font-extrabold text-white">DSA From Root to High</h2>
+                <p className="text-xs text-[#8B949E] leading-relaxed">
+                  Zero theory roadmap grouped under Data Structures: Arrays, Searching, Strings, HashMap, Java Lists &amp; HashMap Special, Stack, Queue, Linked Lists, Trees, Heap &amp; Trie, Graphs &amp; Challenges.
+                </p>
+              </div>
+              <Badge className="shrink-0 border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-mono">
+                {totalDsaSolved}/{totalDsaProblems}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
+                <span>{DSA_DATA_STRUCTURES_COURSES.length} Modules (incl. 4 Challenges + Java Special)</span>
+                <span className="text-emerald-400 font-semibold">{dsaPct}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500"
+                  style={{ width: `${dsaPct}%` }}
+                />
+              </div>
+            </div>
+          </button>
 
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {MICRO_COURSES.map((mc, idx) => {
-              const mcSolved = mc.problems.filter((p) => solvedIds.has(p.id)).length;
-              const mcPct = Math.round((mcSolved / mc.totalProblems) * 100);
-              const easyCount = mc.problems.filter((p) => p.difficulty === 'Easy').length;
-              const medCount = mc.problems.filter((p) => p.difficulty === 'Medium').length;
-              const hardCount = mc.problems.filter((p) => p.difficulty === 'Hard').length;
+          {/* Master Course 2: GATE CSE 2027 Prep */}
+          <button
+            onClick={() => setSelectedProgram('gate-cse-2027')}
+            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+              selectedProgram === 'gate-cse-2027'
+                ? 'border-rose-500 bg-gradient-to-br from-[#28141E] via-[#161B22] to-[#0D1117] shadow-lg shadow-rose-500/10'
+                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="border-rose-500/30 bg-rose-500/15 text-rose-300 gap-1">
+                    <GraduationCap className="h-3.5 w-3.5" />
+                    COURSE 02 · GATE CSE 2027 PREP
+                  </Badge>
+                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[11px]">
+                    {gateCountdown.daysLeft} Days Left
+                  </Badge>
+                </div>
+                <h2 className="text-xl font-extrabold text-white">GATE CSE 2027 Prep</h2>
+                <p className="text-xs text-[#8B949E] leading-relaxed">
+                  High-yield GATE CSE 2027 algorithmic &amp; systems drills: C Recursion Traces, Greedy/D&amp;C, Matrix Chain &amp; Graph DP, OS Scheduling/Paging &amp; DBMS/COA Cache/CN — paced to your countdown.
+                </p>
+              </div>
+              <Badge className="shrink-0 border-rose-500/30 bg-rose-500/15 text-rose-300 font-mono">
+                {gateCountdown.gateSolved}/{gateCountdown.gateTotal}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
+                <span>{GATE_CSE_2027_COURSE.modules.length} Core Subjects • {gateCountdown.dailyPace}/day Target Pace</span>
+                <span className="text-rose-300 font-semibold">{gateCountdown.pct}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500"
+                  style={{ width: `${gateCountdown.pct}%` }}
+                />
+              </div>
+            </div>
+          </button>
+        </div>
 
-              return (
-                <button
-                  key={mc.id}
-                  onClick={() => handleCourseSelect(mc.slug)}
-                  className="group relative flex flex-col justify-between rounded-2xl border border-[#30363D] bg-[#161B22] p-6 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-500/70 hover:bg-[#19202B] hover:shadow-lg hover:shadow-sky-500/10 cursor-pointer"
+        {/* ACTIVE PROGRAM VIEW */}
+        {selectedProgram === 'dsa-root-to-high' ? (
+          <div className="space-y-4 rounded-2xl border border-[#30363D] bg-[#0F141B] p-5 sm:p-6">
+            {/* Sub-Course: Data Structures Header */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-[#30363D] pb-5">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 gap-1">
+                    <Layers className="h-3.5 w-3.5" />
+                    Sub-Course: Data Structures
+                  </Badge>
+                  <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300 text-[11px]">
+                    Zero Theory • 100% Code
+                  </Badge>
+                  <Badge className="border-[#30363D] bg-[#161B22] text-[#C9D1D9] font-mono text-[11px]">
+                    {DSA_DATA_STRUCTURES_COURSES.length} Modules • {totalDsaProblems} Problems
+                  </Badge>
+                </div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-white">
+                  Data Structures Progressive Path (Arrays to Graphs + Java Special)
+                </h1>
+                <p className="text-sm text-[#8B949E]">
+                  Grouped progressively under Data Structures with interleaved multi-topic Coding Challenges every 2–3 subjects plus Java Special List &amp; HashMap drills.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {savedResume && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      handleCourseSelect(savedResume.courseSlug);
+                      if (savedResume.problem) openProblem(savedResume.problem);
+                    }}
+                    className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs font-semibold gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Resume: {savedResume.problem ? savedResume.problem.title : savedResume.courseTitle}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    for (const mc of DSA_DATA_STRUCTURES_COURSES) {
+                      const todo = mc.problems.find((p) => !solvedIds.has(p.id));
+                      if (todo) {
+                        handleCourseSelect(mc.slug);
+                        openProblem(todo);
+                        return;
+                      }
+                    }
+                    handleCourseSelect(DSA_DATA_STRUCTURES_COURSES[0].slug);
+                    openProblem(DSA_DATA_STRUCTURES_COURSES[0].problems[0]);
+                  }}
+                  className="bg-sky-600 text-white hover:bg-sky-500 text-xs font-semibold gap-1.5 cursor-pointer"
                 >
-                  <div className="space-y-4">
-                    {/* Top Row */}
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded-lg border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 font-mono text-xs font-bold text-sky-300">
-                          SERIES {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <span className="text-xs font-medium text-[#8B949E]">
-                          {mc.modules.length} Tracks • {mc.totalProblems} Problems
-                        </span>
+                  <Play className="h-3.5 w-3.5" />
+                  {totalDsaSolved === 0 ? 'Start Data Structures' : 'Resume Next Unsolved'}
+                </Button>
+              </div>
+            </div>
+
+            {/* Sub-Course Category Filter Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'ALL', label: `All Modules (${DSA_DATA_STRUCTURES_COURSES.length})` },
+                    { id: 'SERIES', label: 'Core Data Structures (10)' },
+                    { id: 'JAVA', label: 'Java Special: Lists & HashMap (1)' },
+                    { id: 'CHALLENGE', label: 'Coding Challenges (4)' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setDsaCategoryFilter(tab.id)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      dsaCategoryFilter === tab.id
+                        ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+                        : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Data Structures Series + Challenge + Java Special Tiles Grid */}
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              {filteredDsaCourses.map((mc) => {
+                const overallIdx = DSA_DATA_STRUCTURES_COURSES.findIndex((c) => c.id === mc.id);
+                const isChallenge = mc.kind === 'challenge';
+                const isJavaSpecial = mc.kind === 'java-special';
+                const mcSolved = mc.problems.filter((p) => solvedIds.has(p.id)).length;
+                const mcPct = Math.round((mcSolved / mc.totalProblems) * 100);
+                const easyCount = mc.problems.filter((p) => p.difficulty === 'Easy').length;
+                const medCount = mc.problems.filter((p) => p.difficulty === 'Medium').length;
+                const hardCount = mc.problems.filter((p) => p.difficulty === 'Hard').length;
+
+                const cardTheme = isChallenge
+                  ? 'border-amber-500/40 bg-gradient-to-br from-[#1F1912] via-[#161B22] to-[#1A1318] hover:border-amber-400 hover:shadow-amber-500/10'
+                  : isJavaSpecial
+                  ? 'border-emerald-500/40 bg-gradient-to-br from-[#10201A] via-[#161B22] to-[#11191D] hover:border-emerald-400 hover:shadow-emerald-500/10'
+                  : 'border-[#30363D] bg-[#161B22] hover:border-sky-500/70 hover:bg-[#19202B] hover:shadow-sky-500/10';
+
+                const badgeTheme = isChallenge
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                  : isJavaSpecial
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-sky-500/30 bg-sky-500/15 text-sky-300';
+
+                const pillLabel = isChallenge
+                  ? mc.slug.includes('challenge-4')
+                    ? 'FINAL CHALLENGE IV'
+                    : `CODING CHALLENGE`
+                  : isJavaSpecial
+                  ? 'JAVA SPECIAL'
+                  : `DS MODULE ${String(overallIdx + 1).padStart(2, '0')}`;
+
+                return (
+                  <button
+                    key={mc.id}
+                    onClick={() => handleCourseSelect(mc.slug)}
+                    className={`group relative flex flex-col justify-between rounded-2xl border p-6 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg cursor-pointer ${cardTheme}`}
+                  >
+                    <div className="space-y-4">
+                      {/* Top Row */}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <span className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-xs font-bold ${badgeTheme}`}>
+                            {isChallenge && <Zap className="h-3 w-3" />}
+                            {isJavaSpecial && <Code2 className="h-3 w-3" />}
+                            {pillLabel}
+                          </span>
+                          <span className="text-xs font-medium text-[#8B949E]">
+                            {mc.modules.length} Tracks • {mc.totalProblems} Problems
+                          </span>
+                        </div>
+
+                        <Badge
+                          className={`font-mono text-xs ${
+                            mcSolved === mc.totalProblems
+                              ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                              : 'border-[#30363D] bg-[#0D1117] text-[#C9D1D9]'
+                          }`}
+                        >
+                          {mcSolved}/{mc.totalProblems}
+                        </Badge>
                       </div>
 
-                      <Badge
-                        className={`font-mono text-xs ${
-                          mcSolved === mc.totalProblems
-                            ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                            : 'border-[#30363D] bg-[#0D1117] text-[#C9D1D9]'
-                        }`}
-                      >
-                        {mcSolved}/{mc.totalProblems}
-                      </Badge>
-                    </div>
-
-                    {/* Title + Subtitle */}
-                    <div className="space-y-1.5">
-                      <h3 className="text-xl font-bold text-white group-hover:text-sky-300 transition-colors">
-                        {mc.title}
-                      </h3>
-                      <p className="text-sm text-[#8B949E] line-clamp-2 leading-relaxed">
-                        {mc.subtitle}
-                      </p>
-                    </div>
-
-                    {/* Topic Preview Pills */}
-                    <div className="flex flex-wrap gap-1.5">
-                      {mc.modules.slice(0, 4).map((m) => (
-                        <span
-                          key={m.id}
-                          className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[11px] text-[#C9D1D9]"
+                      {/* Title + Subtitle */}
+                      <div className="space-y-1.5">
+                        <h3
+                          className={`text-xl font-bold text-white transition-colors ${
+                            isChallenge
+                              ? 'group-hover:text-amber-300'
+                              : isJavaSpecial
+                              ? 'group-hover:text-emerald-300'
+                              : 'group-hover:text-sky-300'
+                          }`}
                         >
-                          {m.order}. {m.title}
-                        </span>
-                      ))}
-                      {mc.modules.length > 4 && (
-                        <span className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[11px] text-[#8B949E]">
-                          +{mc.modules.length - 4} more tracks
-                        </span>
+                          {mc.title}
+                        </h3>
+                        <p className="text-sm text-[#8B949E] line-clamp-2 leading-relaxed">
+                          {mc.subtitle}
+                        </p>
+                      </div>
+
+                      {/* Topic Coverage or Track Pills */}
+                      {isChallenge && mc.topicsCovered && mc.topicsCovered.length > 0 ? (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-amber-300/80">
+                            Topics Merged:
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {mc.topicsCovered.map((topic) => (
+                              <span
+                                key={topic}
+                                className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-200"
+                              >
+                                {topic}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {mc.modules.slice(0, 4).map((m) => (
+                            <span
+                              key={m.id}
+                              className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[11px] text-[#C9D1D9]"
+                            >
+                              {m.order}. {m.title}
+                            </span>
+                          ))}
+                          {mc.modules.length > 4 && (
+                            <span className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[11px] text-[#8B949E]">
+                              +{mc.modules.length - 4} more tracks
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
-                  </div>
 
-                  {/* Bottom Stats & CTA */}
-                  <div className="mt-6 pt-4 border-t border-[#30363D] space-y-3">
-                    <div className="flex items-center justify-between text-[11px] font-mono">
-                      <div className="flex items-center gap-3">
-                        <span className="text-emerald-400">{easyCount} Easy</span>
-                        <span className="text-amber-400">{medCount} Medium</span>
-                        <span className="text-rose-400">{hardCount} Hard</span>
+                    {/* Bottom Stats & CTA */}
+                    <div className="mt-6 pt-4 border-t border-[#30363D] space-y-3">
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <div className="flex items-center gap-3">
+                          <span className="text-emerald-400">{easyCount} Easy</span>
+                          <span className="text-amber-400">{medCount} Medium</span>
+                          <span className="text-rose-400">{hardCount} Hard</span>
+                        </div>
+                        <span className="text-[#8B949E]">{mcPct}% Complete</span>
                       </div>
-                      <span className="text-[#8B949E]">{mcPct}% Complete</span>
-                    </div>
 
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isChallenge
+                              ? 'bg-gradient-to-r from-amber-500 to-rose-500'
+                              : isJavaSpecial
+                              ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                              : 'bg-gradient-to-r from-sky-500 to-emerald-500'
+                          }`}
+                          style={{ width: `${mcPct}%` }}
+                        />
+                      </div>
+
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all duration-300"
-                        style={{ width: `${mcPct}%` }}
-                      />
+                        className={`flex items-center justify-between pt-1 text-xs font-semibold ${
+                          isChallenge ? 'text-amber-400' : isJavaSpecial ? 'text-emerald-400' : 'text-sky-400'
+                        }`}
+                      >
+                        <span>
+                          {isChallenge
+                            ? 'Enter Checkpoint Challenge'
+                            : isJavaSpecial
+                            ? 'Practice Java List & HashMap APIs'
+                            : 'Open Module Details & Practice'}
+                        </span>
+                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                      </div>
                     </div>
-
-                    <div className="flex items-center justify-between pt-1 text-xs font-semibold text-sky-400">
-                      <span>Open Module Details &amp; Practice</span>
-                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ) : (
+          /* GATE CSE 2027 PREP PROGRAM VIEW */
+          <div className="space-y-5 rounded-2xl border border-rose-500/30 bg-[#121016] p-5 sm:p-6">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between border-b border-[#30363D] pb-5">
+              <div className="space-y-2 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="border-rose-500/40 bg-rose-500/15 text-rose-300 gap-1">
+                    <GraduationCap className="h-3.5 w-3.5" />
+                    GATE CSE 2027 Intensive Track
+                  </Badge>
+                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[11px]">
+                    Started Dec 9, 2026 • Target {gateExamDate}
+                  </Badge>
+                </div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-white">
+                  {GATE_CSE_2027_COURSE.title}
+                </h1>
+                <p className="text-sm text-[#C9D1D9]/80">{GATE_CSE_2027_COURSE.subtitle}</p>
+              </div>
+
+              {/* GATE Countdown Clock Metrics Box */}
+              <div className="grid grid-cols-3 gap-2.5 shrink-0">
+                <div className="rounded-xl border border-rose-500/30 bg-[#0D1117] px-4 py-3 text-center">
+                  <div className="font-mono text-2xl font-extrabold text-rose-400">{gateCountdown.daysLeft}</div>
+                  <div className="text-[10px] uppercase tracking-wider text-[#8B949E]">Days Left</div>
+                </div>
+                <div className="rounded-xl border border-amber-500/30 bg-[#0D1117] px-4 py-3 text-center">
+                  <div className="font-mono text-2xl font-extrabold text-amber-300">{gateCountdown.dailyPace}/d</div>
+                  <div className="text-[10px] uppercase tracking-wider text-[#8B949E]">Target Pace</div>
+                </div>
+                <div className="rounded-xl border border-emerald-500/30 bg-[#0D1117] px-4 py-3 text-center">
+                  <div className="font-mono text-2xl font-extrabold text-emerald-400">
+                    {gateCountdown.gateSolved}/{gateCountdown.gateTotal}
+                  </div>
+                  <div className="text-[10px] uppercase tracking-wider text-[#8B949E]">Solved</div>
+                </div>
+              </div>
+            </div>
+
+            {/* 5 Clickable GATE Subject Track Tiles */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {GATE_CSE_2027_COURSE.modules.map((mod) => {
+                const modProblems = GATE_CSE_2027_COURSE.problems.filter((p) => p.moduleId === mod.id);
+                const modSolved = modProblems.filter((p) => solvedIds.has(p.id)).length;
+                const modPct = Math.round((modSolved / mod.problemCount) * 100);
+                return (
+                  <button
+                    key={mod.id}
+                    onClick={() => handleCourseSelect(GATE_CSE_2027_COURSE.slug, mod.id)}
+                    className="group flex flex-col justify-between rounded-xl border border-[#30363D] bg-[#161B22] p-5 text-left transition-all hover:-translate-y-0.5 hover:border-rose-500/70 hover:bg-[#1C1822] cursor-pointer"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-300">
+                          SUBJECT {String(mod.order).padStart(2, '0')}
+                        </span>
+                        <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-[#C9D1D9]">
+                          {modSolved}/{mod.problemCount}
+                        </Badge>
+                      </div>
+                      <h3 className="text-base font-bold text-white group-hover:text-rose-300 transition-colors">
+                        {mod.title}
+                      </h3>
+                      <p className="text-xs text-[#8B949E] leading-relaxed">{mod.iterationFocus}</p>
+                    </div>
+                    <div className="mt-4 pt-3 border-t border-[#30363D] space-y-2">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400"
+                          style={{ width: `${modPct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-xs font-semibold text-rose-300">
+                        <span>Open GATE Track ({mod.problemCount} Qs)</span>
+                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* Full GATE All-46 Tile */}
+              <button
+                onClick={() => handleCourseSelect(GATE_CSE_2027_COURSE.slug, 'ALL')}
+                className="group flex flex-col justify-between rounded-xl border border-amber-500/40 bg-gradient-to-br from-[#231814] to-[#161B22] p-5 text-left transition-all hover:-translate-y-0.5 hover:border-amber-400 cursor-pointer"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-300">
+                      FULL SYLLABUS BENCHMARK
+                    </span>
+                    <Trophy className="h-4 w-4 text-amber-400" />
+                  </div>
+                  <h3 className="text-base font-bold text-white group-hover:text-amber-300">
+                    Open All {GATE_CSE_2027_COURSE.totalProblems} GATE CSE 2027 Problems
+                  </h3>
+                  <p className="text-xs text-[#8B949E] leading-relaxed">
+                    Browse all C Recursion Traces, Greedy/DP, OS Scheduling &amp; DBMS/COA/CN problems together with filters &amp; search.
+                  </p>
+                </div>
+                <div className="mt-4 pt-3 border-t border-[#30363D] flex items-center justify-between text-xs font-semibold text-amber-300">
+                  <span>View Complete GATE Sheet</span>
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   // =========================================================================
-  // LEVEL 2: SELECTED SERIES DETAIL & MODULE TILES (64 PROBLEMS)
+  // LEVEL 2: SELECTED SERIES / COURSE DETAIL & MODULE TILES
   // =========================================================================
+  const sameProgramCourses =
+    course.programId === 'gate-cse-2027' ? GATE_2027_COURSES : DSA_DATA_STRUCTURES_COURSES;
   const activeModule =
     selectedModuleId !== 'ALL'
       ? course.modules.find((m) => m.id === selectedModuleId) || null
@@ -1174,9 +1637,9 @@ export default function MicroCoursesPage() {
 
   return (
     <div className="dark space-y-6">
-      {/* Top Breadcrumb Back to Series Hub */}
+      {/* Top Breadcrumb Back to Course Hub */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <Button
             variant="outline"
             size="sm"
@@ -1184,8 +1647,14 @@ export default function MicroCoursesPage() {
             className="h-8 border-[#30363D] bg-[#161B22] text-[#E6EDF3] hover:bg-[#21262D] gap-1.5 text-xs cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            All DSA Series
+            All Courses
           </Button>
+          {course.subCourseTitle && (
+            <>
+              <ChevronRight className="h-3.5 w-3.5 text-[#8B949E]" />
+              <span className="text-[#8B949E] font-medium">{course.subCourseTitle}</span>
+            </>
+          )}
           <ChevronRight className="h-3.5 w-3.5 text-[#8B949E]" />
           <span className="font-semibold text-white">{course.title}</span>
           {activeModule && (
@@ -1198,22 +1667,24 @@ export default function MicroCoursesPage() {
           )}
         </div>
 
-        {/* Quick Switch Pill Between Series */}
-        <div className="flex items-center gap-1.5">
-          {MICRO_COURSES.map((mc, idx) => (
-            <button
-              key={mc.id}
-              onClick={() => handleCourseSelect(mc.slug)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
-                mc.slug === course.slug
-                  ? 'border-sky-500 bg-sky-500/15 text-sky-300'
-                  : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
-              }`}
-            >
-              #{String(idx + 1).padStart(2, '0')} {mc.title.split(':')[0]}
-            </button>
-          ))}
-        </div>
+        {/* Quick Switch Pill Between Sibling Modules in Same Course */}
+        {sameProgramCourses.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {sameProgramCourses.map((mc, idx) => (
+              <button
+                key={mc.id}
+                onClick={() => handleCourseSelect(mc.slug)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                  mc.slug === course.slug
+                    ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+                    : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
+                }`}
+              >
+                #{String(idx + 1).padStart(2, '0')} {mc.title.split(':')[0]}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Header Card */}
@@ -1223,8 +1694,26 @@ export default function MicroCoursesPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 gap-1">
                 <Layers className="h-3 w-3" />
-                Series #{String(courseNumber).padStart(2, '0')}
+                {course.programId === 'gate-cse-2027'
+                  ? 'GATE CSE 2027 Prep'
+                  : `Data Structures · Module #${String(courseNumber).padStart(2, '0')}`}
               </Badge>
+              {course.programId === 'gate-cse-2027' && (
+                <Badge className="border-rose-500/30 bg-rose-500/15 text-rose-300 font-mono gap-1">
+                  <Clock className="h-3 w-3" />
+                  {gateCountdown.daysLeft}d {gateCountdown.hoursLeft}h left • {gateCountdown.dailyPace}/day pace
+                </Badge>
+              )}
+              {course.kind === 'java-special' && (
+                <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
+                  Java Collections Special (Lists &amp; HashMap)
+                </Badge>
+              )}
+              {course.kind === 'challenge' && (
+                <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300">
+                  Cumulative Coding Challenge
+                </Badge>
+              )}
               <Badge className="border-violet-500/30 bg-violet-500/15 text-violet-300 gap-1">
                 <Sparkles className="h-3 w-3" />
                 Zero Theory • 100% Code
@@ -1237,6 +1726,19 @@ export default function MicroCoursesPage() {
               {course.title}
             </h1>
             <p className="text-sm text-[#8B949E]">{course.subtitle}</p>
+            {course.topicsCovered && course.topicsCovered.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] font-mono text-amber-300">Covers:</span>
+                {course.topicsCovered.map((t) => (
+                  <span
+                    key={t}
+                    className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200"
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Progress Widget */}

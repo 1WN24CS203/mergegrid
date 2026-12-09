@@ -144,7 +144,7 @@ export const CHALLENGE_2_STACK_QUEUE_COURSE: MicroCourse = {
   title: 'Coding Challenge II: Linear + Stack + Queue Fusion',
   subtitle: '10 cross-topic boss problems merging Arrays, Searching, Strings, Monotonic Stacks & Deques/BFS.',
   kind: 'challenge',
-  topicsCovered: ['Arrays', 'Searching', 'Strings', 'Stack', 'Queue'],
+  topicsCovered: ['Arrays', 'Searching', 'Strings', 'HashMap', 'Java Lists/Maps', 'Stack', 'Queue'],
   totalProblems: 10,
   modules: [
     {
@@ -282,7 +282,7 @@ export const CHALLENGE_3_LINEAR_GAUNTLET_COURSE: MicroCourse = {
   title: 'Coding Challenge III: Linear DSA Gauntlet (Arrays -> Lists)',
   subtitle: '10 cumulative problems bridging Linked Lists with Arrays, Binary Search, Strings, Stacks & Queues (including LRU Cache!).',
   kind: 'challenge',
-  topicsCovered: ['Arrays', 'Searching', 'Strings', 'Stack', 'Queue', 'Linked List'],
+  topicsCovered: ['Arrays', 'Searching', 'Strings', 'HashMap', 'Stack', 'Queue', 'Linked List'],
   totalProblems: 10,
   modules: [
     {
@@ -420,7 +420,7 @@ export const CHALLENGE_4_FINAL_BOSS_COURSE: MicroCourse = {
   title: 'Final Challenge IV: Complete DSA Synthesis (Arrays -> Graphs)',
   subtitle: '10 capstone problems fusing Arrays, Searching, Strings, Stacks, Queues, Linked Lists, Trees & Graphs.',
   kind: 'challenge',
-  topicsCovered: ['Arrays', 'Searching', 'Strings', 'Stack', 'Queue', 'Linked List', 'Trees', 'Graphs'],
+  topicsCovered: ['Arrays', 'Searching', 'Strings', 'HashMap', 'Stack', 'Queue', 'Linked List', 'Trees', 'Heap & Trie', 'Graphs'],
   totalProblems: 10,
   modules: [
     {

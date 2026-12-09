@@ -32,7 +32,8 @@ export interface MicroCourse {
   title: string;
   subtitle: string;
   kind?: 'series' | 'challenge' | 'java-special';
-  subCourseId?: 'data-structures';
+  programId?: 'dsa-root-to-high' | 'gate-cse-2027';
+  subCourseId?: 'data-structures' | 'gate-core';
   subCourseTitle?: string;
   topicsCovered?: string[];
   totalProblems: number;

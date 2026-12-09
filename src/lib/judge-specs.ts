@@ -1,5 +1,16 @@
 import { ARRAYS_JUDGE_SPECS } from './micro-courses/arrays-judge-specs';
+import { CHALLENGES_JUDGE_SPECS } from './micro-courses/challenges-judge-specs';
+import { GATE_2027_JUDGE_SPECS } from './micro-courses/gate-cse-2027-judge-specs';
+import { GRAPHS_JUDGE_SPECS } from './micro-courses/graphs-judge-specs';
+import { HASHMAP_JUDGE_SPECS } from './micro-courses/hashmap-judge-specs';
+import { HEAP_TRIE_JUDGE_SPECS } from './micro-courses/heap-trie-judge-specs';
+import { JAVA_COLLECTIONS_JUDGE_SPECS } from './micro-courses/java-collections-judge-specs';
+import { LINKED_LIST_JUDGE_SPECS } from './micro-courses/linked-list-judge-specs';
+import { QUEUE_JUDGE_SPECS } from './micro-courses/queue-judge-specs';
 import { SEARCHING_ARRAYS_JUDGE_SPECS } from './micro-courses/searching-arrays-judge-specs';
+import { STACK_JUDGE_SPECS } from './micro-courses/stack-judge-specs';
+import { STRINGS_JUDGE_SPECS } from './micro-courses/strings-judge-specs';
+import { TREES_JUDGE_SPECS } from './micro-courses/trees-judge-specs';
 
 export type SupportedLanguage =
   | 'c'
@@ -997,6 +1008,17 @@ export const PROBLEM_JUDGE_SPECS: Record<string, ProblemJudgeSpec> = {
   },
   ...ARRAYS_JUDGE_SPECS,
   ...SEARCHING_ARRAYS_JUDGE_SPECS,
+  ...STRINGS_JUDGE_SPECS,
+  ...HASHMAP_JUDGE_SPECS,
+  ...JAVA_COLLECTIONS_JUDGE_SPECS,
+  ...STACK_JUDGE_SPECS,
+  ...QUEUE_JUDGE_SPECS,
+  ...LINKED_LIST_JUDGE_SPECS,
+  ...TREES_JUDGE_SPECS,
+  ...HEAP_TRIE_JUDGE_SPECS,
+  ...GRAPHS_JUDGE_SPECS,
+  ...CHALLENGES_JUDGE_SPECS,
+  ...GATE_2027_JUDGE_SPECS,
 };
 
 export function getTestCasesForSpec(
