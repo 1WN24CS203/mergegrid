@@ -209,6 +209,12 @@ export default function SettingsPage() {
     try {
       localStorage.removeItem('mergegrid_user_profile');
       localStorage.removeItem('mergegrid_solved_problems');
+      localStorage.removeItem('mergegrid_course_solved');
+      localStorage.removeItem('mergegrid_course_drafts');
+      localStorage.removeItem('mergegrid_course_lang');
+      localStorage.removeItem('mergegrid_course_selected_slug');
+      localStorage.removeItem('mergegrid_course_custom_inputs');
+      localStorage.removeItem('mergegrid_course_active_problem');
       localStorage.removeItem('mergegrid_theme');
       localStorage.removeItem('mergegrid_groups');
       localStorage.removeItem('mergegrid_contests');

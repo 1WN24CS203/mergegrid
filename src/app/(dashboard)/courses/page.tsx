@@ -43,7 +43,12 @@ import {
 } from '@/lib/judge-specs';
 
 const SOLVED_STORAGE_KEY = 'mergegrid_course_solved';
+const GLOBAL_SOLVED_STORAGE_KEY = 'mergegrid_solved_problems';
 const DRAFTS_STORAGE_KEY = 'mergegrid_course_drafts';
+const COURSE_SLUG_STORAGE_KEY = 'mergegrid_course_selected_slug';
+const COURSE_LANG_STORAGE_KEY = 'mergegrid_course_lang';
+const CUSTOM_INPUTS_STORAGE_KEY = 'mergegrid_course_custom_inputs';
+const ACTIVE_PROBLEM_STORAGE_KEY = 'mergegrid_course_active_problem';
 
 const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
   Easy: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
@@ -81,50 +86,132 @@ export default function MicroCoursesPage() {
   const [consoleTab, setConsoleTab] = useState<'closed' | 'custom' | 'result'>('closed');
   const [customInputText, setCustomInputText] = useState('');
 
-  // Load solved state from localStorage + Supabase
+  // Load solved state, saved language, & selected course from localStorage + Supabase
   useEffect(() => {
-    const loadSolved = async () => {
-      const merged = new Set<string>();
-      try {
-        const raw = localStorage.getItem(SOLVED_STORAGE_KEY);
-        if (raw) {
-          const parsed: string[] = JSON.parse(raw);
-          parsed.forEach((id) => merged.add(id));
-        }
-      } catch {
-        // Ignore storage errors
+    try {
+      const savedSlug = localStorage.getItem(COURSE_SLUG_STORAGE_KEY);
+      if (savedSlug && MICRO_COURSES.some((c) => c.slug === savedSlug)) {
+        setSelectedCourseSlug(savedSlug);
       }
+      const savedLang = localStorage.getItem(COURSE_LANG_STORAGE_KEY) as SupportedLanguage | null;
+      if (savedLang && JUDGE_LANGUAGE_OPTIONS.some((o) => o.id === savedLang)) {
+        setSelectedLang(savedLang);
+      }
+      const savedActiveId = localStorage.getItem(ACTIVE_PROBLEM_STORAGE_KEY);
+      if (savedActiveId) {
+        const targetCourse =
+          MICRO_COURSES.find((c) => c.slug === savedSlug) || MICRO_COURSES[0];
+        const found = targetCourse.problems.find((p) => p.id === savedActiveId);
+        if (found) {
+          setActiveProblem(found);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
 
+    const readLocalSolved = (): Set<string> => {
+      const merged = new Set<string>();
+      for (const key of [SOLVED_STORAGE_KEY, GLOBAL_SOLVED_STORAGE_KEY]) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              parsed.forEach((id) => {
+                if (typeof id === 'string') merged.add(id);
+              });
+            }
+          }
+        } catch {
+          // Ignore malformed storage
+        }
+      }
+      return merged;
+    };
+
+    const writeLocalSolved = (ids: Set<string>) => {
+      try {
+        const list = Array.from(ids);
+        localStorage.setItem(SOLVED_STORAGE_KEY, JSON.stringify(list));
+
+        const existingGlobalRaw = localStorage.getItem(GLOBAL_SOLVED_STORAGE_KEY);
+        const existingGlobal: string[] = existingGlobalRaw ? JSON.parse(existingGlobalRaw) : [];
+        const combinedGlobal = Array.from(new Set([...(Array.isArray(existingGlobal) ? existingGlobal : []), ...list]));
+        localStorage.setItem(GLOBAL_SOLVED_STORAGE_KEY, JSON.stringify(combinedGlobal));
+      } catch {
+        // Ignore quota errors
+      }
+    };
+
+    // Hydrate synchronously first so UI renders saved progress without delay
+    const initialLocal = readLocalSolved();
+    if (initialLocal.size > 0) {
+      setSolvedIds((prev) => new Set([...prev, ...initialLocal]));
+    }
+
+    const syncWithSupabase = async () => {
       try {
         const supabase = createClient();
         const {
           data: { user },
         } = await supabase.auth.getUser();
-        if (user) {
-          const { data } = await supabase
-            .from('user_solved_problems')
-            .select('problem_id')
-            .eq('user_id', user.id);
-          if (data) {
-            data.forEach((row: { problem_id: string }) => merged.add(row.problem_id));
-          }
+        if (!user) return;
+
+        const { data } = await supabase
+          .from('user_solved_problems')
+          .select('problem_id')
+          .eq('user_id', user.id);
+
+        const cloudSet = new Set<string>(
+          Array.isArray(data) ? data.map((row: { problem_id: string }) => row.problem_id) : []
+        );
+
+        // Push any locally saved solves that were never synced to Supabase (e.g. previous schema/offline state)
+        const localOnly = Array.from(readLocalSolved()).filter((id) => !cloudSet.has(id));
+        if (localOnly.length > 0) {
+          await supabase.from('user_solved_problems').upsert(
+            localOnly.map((id) => ({ user_id: user.id, problem_id: id })),
+            { onConflict: 'user_id,problem_id', ignoreDuplicates: true }
+          );
+          localOnly.forEach((id) => cloudSet.add(id));
         }
+
+        const latestLocal = readLocalSolved();
+        cloudSet.forEach((id) => latestLocal.add(id));
+        writeLocalSolved(latestLocal);
+
+        setSolvedIds((prev) => {
+          const next = new Set(prev);
+          latestLocal.forEach((id) => next.add(id));
+          return next;
+        });
       } catch {
         // Ignore if table or auth is unavailable offline
       }
-
-      setSolvedIds(merged);
     };
 
-    loadSolved();
+    syncWithSupabase();
   }, []);
 
-  // Reset custom input template when switching problems
+  // Load custom input draft (or sample 1 default) when switching problems
   useEffect(() => {
     if (!activeProblem) return;
-    setCustomInputText(
-      formatCustomInputTemplate(PROBLEM_JUDGE_SPECS[activeProblem.slug], activeProblem.examples)
-    );
+    try {
+      const raw = localStorage.getItem(CUSTOM_INPUTS_STORAGE_KEY);
+      const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+      if (typeof map[activeProblem.slug] === 'string' && map[activeProblem.slug].trim()) {
+        setCustomInputText(map[activeProblem.slug]);
+      } else {
+        setCustomInputText(
+          formatCustomInputTemplate(PROBLEM_JUDGE_SPECS[activeProblem.slug], activeProblem.examples)
+        );
+      }
+    } catch {
+      setCustomInputText(
+        formatCustomInputTemplate(PROBLEM_JUDGE_SPECS[activeProblem.slug], activeProblem.examples)
+      );
+    }
     setConsoleTab('closed');
   }, [activeProblem?.slug]);
 
@@ -138,7 +225,7 @@ export default function MicroCoursesPage() {
       const draftsRaw = localStorage.getItem(DRAFTS_STORAGE_KEY);
       const drafts: Record<string, string> = draftsRaw ? JSON.parse(draftsRaw) : {};
       const key = `${activeProblem.slug}:${selectedLang}`;
-      if (drafts[key]) {
+      if (drafts[key] !== undefined) {
         setUserCode(drafts[key]);
         return;
       }
@@ -151,7 +238,55 @@ export default function MicroCoursesPage() {
       selectedLang
     );
     setUserCode(starter);
-  }, [activeProblem, selectedLang]);
+  }, [activeProblem?.slug, selectedLang]);
+
+  const openProblem = (prob: CourseProblem | null) => {
+    setActiveProblem(prob);
+    try {
+      if (prob) {
+        localStorage.setItem(ACTIVE_PROBLEM_STORAGE_KEY, prob.id);
+      } else {
+        localStorage.removeItem(ACTIVE_PROBLEM_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleLanguageChange = (nextLang: SupportedLanguage) => {
+    setSelectedLang(nextLang);
+    try {
+      localStorage.setItem(COURSE_LANG_STORAGE_KEY, nextLang);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleCourseSelect = (slug: string) => {
+    setSelectedCourseSlug(slug);
+    setSelectedModuleId('ALL');
+    setDifficultyFilter('ALL');
+    setStatusFilter('ALL');
+    setSearchQuery('');
+    try {
+      localStorage.setItem(COURSE_SLUG_STORAGE_KEY, slug);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleCustomInputChange = (val: string) => {
+    setCustomInputText(val);
+    if (!activeProblem) return;
+    try {
+      const raw = localStorage.getItem(CUSTOM_INPUTS_STORAGE_KEY);
+      const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+      map[activeProblem.slug] = val;
+      localStorage.setItem(CUSTOM_INPUTS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore
+    }
+  };
 
   const handleCodeChange = (nextCode: string) => {
     setUserCode(nextCode);
@@ -189,7 +324,15 @@ export default function MicroCoursesPage() {
       const next = new Set(prev);
       next.add(problemId);
       try {
-        localStorage.setItem(SOLVED_STORAGE_KEY, JSON.stringify(Array.from(next)));
+        const list = Array.from(next);
+        localStorage.setItem(SOLVED_STORAGE_KEY, JSON.stringify(list));
+
+        const existingGlobalRaw = localStorage.getItem(GLOBAL_SOLVED_STORAGE_KEY);
+        const existingGlobal: string[] = existingGlobalRaw ? JSON.parse(existingGlobalRaw) : [];
+        const combinedGlobal = Array.from(
+          new Set([...(Array.isArray(existingGlobal) ? existingGlobal : []), ...list])
+        );
+        localStorage.setItem(GLOBAL_SOLVED_STORAGE_KEY, JSON.stringify(combinedGlobal));
       } catch {
         // Ignore
       }
@@ -202,15 +345,16 @@ export default function MicroCoursesPage() {
         data: { user },
       } = await supabase.auth.getUser();
       if (user) {
-        await supabase.from('user_solved_problems').upsert(
+        const { error } = await supabase.from('user_solved_problems').upsert(
           {
             user_id: user.id,
             problem_id: problemId,
-            language: selectedLang,
-            solved_at: new Date().toISOString(),
           },
-          { onConflict: 'user_id,problem_id' }
+          { onConflict: 'user_id,problem_id', ignoreDuplicates: true }
         );
+        if (error) {
+          console.warn('Could not sync course completion to Supabase:', error.message);
+        }
       }
     } catch {
       // Non-fatal if Supabase unavailable
@@ -355,7 +499,7 @@ export default function MicroCoursesPage() {
     const idx = course.problems.findIndex((p) => p.id === activeProblem.id);
     const nextIdx = idx + delta;
     if (nextIdx >= 0 && nextIdx < course.problems.length) {
-      setActiveProblem(course.problems[nextIdx]);
+      openProblem(course.problems[nextIdx]);
     }
   };
 
@@ -373,8 +517,8 @@ export default function MicroCoursesPage() {
       <div
         className={
           isFullscreen
-            ? 'fixed inset-0 z-50 flex flex-col bg-[#0D1117] text-[#E6EDF3]'
-            : 'flex h-[calc(100vh-5rem)] flex-col overflow-hidden rounded-xl border border-[#30363D] bg-[#0D1117] text-[#E6EDF3]'
+            ? 'dark fixed inset-0 z-50 flex flex-col bg-[#0D1117] text-[#E6EDF3]'
+            : 'dark flex h-[calc(100vh-5rem)] flex-col overflow-hidden rounded-xl border border-[#30363D] bg-[#0D1117] text-[#E6EDF3]'
         }
       >
         {/* Workbench Top Bar */}
@@ -385,7 +529,7 @@ export default function MicroCoursesPage() {
               size="sm"
               onClick={() => {
                 setIsFullscreen(false);
-                setActiveProblem(null);
+                openProblem(null);
               }}
               className="gap-1.5 text-xs text-[#8B949E] hover:text-white"
             >
@@ -522,7 +666,7 @@ export default function MicroCoursesPage() {
                 <Code2 className="h-4 w-4 text-sky-400" />
                 <select
                   value={selectedLang}
-                  onChange={(e) => setSelectedLang(e.target.value as SupportedLanguage)}
+                  onChange={(e) => handleLanguageChange(e.target.value as SupportedLanguage)}
                   className="rounded-md border border-[#30363D] bg-[#0D1117] px-2.5 py-1.5 text-xs font-medium text-[#E6EDF3] focus:border-sky-500 focus:outline-none"
                 >
                   {JUDGE_LANGUAGE_OPTIONS.map((opt) => (
@@ -563,6 +707,7 @@ export default function MicroCoursesPage() {
                 value={userCode}
                 onChange={handleCodeChange}
                 language={selectedLang}
+                resetKey={`${activeProblem.slug}:${selectedLang}`}
                 errorLine={runOutput?.status === 'error' ? runOutput.errorDetails?.line ?? null : null}
                 className="h-full border-0 rounded-none"
               />
@@ -623,7 +768,7 @@ export default function MicroCoursesPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      setCustomInputText(
+                      handleCustomInputChange(
                         formatCustomInputTemplate(
                           PROBLEM_JUDGE_SPECS[activeProblem.slug],
                           activeProblem.examples
@@ -637,7 +782,7 @@ export default function MicroCoursesPage() {
                 </div>
                 <textarea
                   value={customInputText}
-                  onChange={(e) => setCustomInputText(e.target.value)}
+                  onChange={(e) => handleCustomInputChange(e.target.value)}
                   rows={4}
                   spellCheck={false}
                   placeholder="nums = [1, 2, 3, 4]\ntarget = 5"
@@ -825,13 +970,7 @@ export default function MicroCoursesPage() {
           return (
             <button
               key={mc.id}
-              onClick={() => {
-                setSelectedCourseSlug(mc.slug);
-                setSelectedModuleId('ALL');
-                setDifficultyFilter('ALL');
-                setStatusFilter('ALL');
-                setSearchQuery('');
-              }}
+              onClick={() => handleCourseSelect(mc.slug)}
               className={`flex items-center justify-between gap-4 rounded-xl border p-4 text-left transition-all ${
                 active
                   ? 'border-sky-500 bg-sky-500/10 shadow-sm shadow-sky-500/10'
@@ -905,7 +1044,7 @@ export default function MicroCoursesPage() {
               onClick={() => {
                 const nextTodo =
                   course.problems.find((p) => !solvedIds.has(p.id)) || course.problems[0];
-                setActiveProblem(nextTodo);
+                openProblem(nextTodo);
               }}
               className="w-full bg-sky-600 text-white hover:bg-sky-500 text-xs gap-1.5"
             >
@@ -1037,7 +1176,7 @@ export default function MicroCoursesPage() {
               return (
                 <div
                   key={prob.id}
-                  onClick={() => setActiveProblem(prob)}
+                  onClick={() => openProblem(prob)}
                   className="flex cursor-pointer flex-col gap-3 px-4 py-3.5 transition-colors hover:bg-[#1C2128] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="flex items-start gap-3.5 min-w-0">

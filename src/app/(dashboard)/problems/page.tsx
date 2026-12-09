@@ -958,7 +958,7 @@ export default function ProblemsPage() {
             user_id: user.id,
             problem_id: id,
           },
-          { onConflict: 'user_id,problem_id' }
+          { onConflict: 'user_id,problem_id', ignoreDuplicates: true }
         );
       }
     } catch {
@@ -1878,6 +1878,7 @@ export default function ProblemsPage() {
                   <CodeEditor
                     value={userCode}
                     language={selectedLang}
+                    resetKey={`${activeProblem.slug}:${selectedLang}`}
                     errorLine={runOutput?.status === 'error' ? runOutput.errorDetails?.line ?? null : null}
                     onChange={(next) => handleCodeChange(next)}
                     placeholder="Write your solution here..."

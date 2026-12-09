@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useCallback, useMemo } from 'react';
+import React, { useRef, useCallback, useMemo, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 
 export interface CodeEditorProps {
@@ -8,6 +8,7 @@ export interface CodeEditorProps {
   onChange: (value: string, meta?: { isAutoIndent?: boolean }) => void;
   language?: string;
   errorLine?: number | null;
+  resetKey?: string;
   onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
   disabled?: boolean;
   placeholder?: string;
@@ -15,6 +16,12 @@ export interface CodeEditorProps {
   textareaClassName?: string;
   showLineNumbers?: boolean;
   rows?: number;
+}
+
+interface HistorySnapshot {
+  value: string;
+  start: number;
+  end: number;
 }
 
 const PAIR_MAP: Record<string, string> = {
@@ -28,32 +35,34 @@ const PAIR_MAP: Record<string, string> = {
 
 const CLOSERS = new Set(['}', ')', ']']);
 
-const KEYWORDS = new Set([
+const CONTROL_KEYWORDS = new Set([
   'if', 'else', 'elif', 'for', 'while', 'do', 'switch', 'case', 'default',
   'break', 'continue', 'return', 'try', 'catch', 'finally', 'throw', 'throws',
   'raise', 'except', 'with', 'as', 'pass', 'yield', 'await', 'async',
+  'export', 'import', 'from', 'package', 'using', 'namespace', 'include',
+  'match', 'where', 'use', 'select', 'range', 'defer', 'go',
+]);
+
+const DECL_KEYWORDS = new Set([
   'function', 'def', 'fn', 'func', 'fun', 'sub', 'class', 'struct', 'interface',
   'enum', 'impl', 'trait', 'object', 'extends', 'implements', 'public', 'private',
   'protected', 'static', 'final', 'const', 'let', 'var', 'val', 'mut', 'virtual',
-  'override', 'inline', 'constexpr', 'export', 'import', 'from', 'package',
-  'using', 'namespace', 'include', 'typedef', 'typename', 'template', 'new',
+  'override', 'inline', 'constexpr', 'typedef', 'typename', 'template', 'new',
   'delete', 'sizeof', 'typeof', 'instanceof', 'in', 'of', 'is', 'not', 'and',
-  'or', 'lambda', 'match', 'where', 'pub', 'crate', 'mod', 'use', 'echo', 'end',
-  'guard', 'defer', 'go', 'select', 'range', 'type',
+  'or', 'lambda', 'pub', 'crate', 'mod', 'echo', 'end', 'guard', 'type',
+  'int', 'long', 'short', 'byte', 'char', 'float', 'double', 'bool', 'boolean',
+  'void', 'any', 'number', 'never', 'unknown', 'auto', 'size_t', 'usize', 'isize',
+  'i32', 'i64', 'u32', 'u64', 'f32', 'f64', 'true', 'false', 'null', 'nullptr',
+  'nil', 'undefined', 'NULL', 'True', 'False', 'self', 'this', 'super', 'cls',
 ]);
 
-const BUILTIN_TYPES_AND_LITERALS = new Set([
-  'int', 'long', 'short', 'byte', 'char', 'float', 'double', 'bool', 'boolean',
-  'void', 'string', 'str', 'usize', 'isize', 'i32', 'i64', 'u32', 'u64', 'f32',
-  'f64', 'size_t', 'auto', 'any', 'number', 'never', 'unknown', 'vector',
-  'map', 'unordered_map', 'set', 'unordered_set', 'pair', 'queue', 'stack',
-  'deque', 'priority_queue', 'list', 'dict', 'tuple', 'array', 'List', 'ArrayList',
-  'Map', 'HashMap', 'Set', 'HashSet', 'Arrays', 'Collections', 'Math', 'String',
-  'Integer', 'Int', 'IntArray', 'Array', 'Vec', 'StringBuilder', 'Option',
-  'Result', 'Some', 'None', 'Ok', 'Err', 'true', 'false', 'null', 'nullptr',
-  'nil', 'undefined', 'NULL', 'True', 'False', 'self', 'this', 'super', 'cls',
-  'std', 'cin', 'cout', 'fmt', 'println', 'print', 'printf', 'len', 'min', 'max',
-  'abs', 'sort', 'push', 'push_back', 'append', 'length', 'size', 'Solution',
+const BUILTIN_TYPES = new Set([
+  'string', 'str', 'vector', 'map', 'unordered_map', 'set', 'unordered_set',
+  'pair', 'queue', 'stack', 'deque', 'priority_queue', 'list', 'dict', 'tuple',
+  'array', 'List', 'ArrayList', 'Map', 'HashMap', 'Set', 'HashSet', 'Arrays',
+  'Collections', 'Math', 'String', 'Integer', 'Int', 'IntArray', 'Array', 'Vec',
+  'StringBuilder', 'Option', 'Result', 'Some', 'None', 'Ok', 'Err', 'std',
+  'cin', 'cout', 'fmt', 'Solution', 'LRUCache', 'ListNode', 'TreeNode',
 ]);
 
 interface TokenSpan {
@@ -62,16 +71,17 @@ interface TokenSpan {
 }
 
 const TOKEN_CLASSES = {
-  comment: 'text-neutral-400 dark:text-[#8b949e] italic',
-  string: 'text-emerald-700 dark:text-[#a5d6ff]',
-  number: 'text-blue-600 dark:text-[#79c0ff]',
-  keyword: 'text-rose-600 dark:text-[#ff7b72] font-medium',
-  type: 'text-sky-700 dark:text-[#79c0ff]',
-  functionCall: 'text-violet-700 dark:text-[#d2a8ff]',
-  directive: 'text-purple-600 dark:text-[#d2a8ff]',
-  bracket: 'text-amber-700 dark:text-[#ffa657]',
-  operator: 'text-cyan-700 dark:text-[#79c0ff]',
-  plain: 'text-neutral-900 dark:text-[#e6edf3]',
+  comment: 'mg-tok-comment',
+  string: 'mg-tok-string',
+  number: 'mg-tok-number',
+  control: 'mg-tok-control',
+  keyword: 'mg-tok-keyword',
+  type: 'mg-tok-type',
+  functionCall: 'mg-tok-function',
+  directive: 'mg-tok-directive',
+  bracket: 'mg-tok-bracket',
+  operator: 'mg-tok-operator',
+  plain: 'mg-tok-plain',
 };
 
 function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
@@ -113,7 +123,6 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
       const ch = line[i];
       const next = line[i + 1] || '';
 
-      // Whitespace
       if (ch === ' ' || ch === '\t') {
         let j = i + 1;
         while (j < n && (line[j] === ' ' || line[j] === '\t')) j++;
@@ -122,13 +131,11 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
         continue;
       }
 
-      // Single-line comments
       if ((!isPython && ch === '/' && next === '/') || (isPython && ch === '#') || (isPhp && ch === '#')) {
         pushToken(line.slice(i), TOKEN_CLASSES.comment);
         break;
       }
 
-      // C-style block comments
       if (!isPython && ch === '/' && next === '*') {
         const endIdx = line.indexOf('*/', i + 2);
         if (endIdx === -1) {
@@ -142,7 +149,6 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
         }
       }
 
-      // Preprocessor directives / decorators / Rust attributes
       if ((ch === '#' && !isPython && !isPhp) || ch === '@') {
         let j = i + 1;
         while (j < n && /[a-zA-Z0-9_.:]/.test(line[j])) j++;
@@ -151,7 +157,6 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
         continue;
       }
 
-      // String / char literals
       if (ch === '"' || ch === "'" || ch === '`') {
         const quote = ch;
         let j = i + 1;
@@ -171,7 +176,6 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
         continue;
       }
 
-      // Numbers (hex, float, scientific)
       if (/[0-9]/.test(ch)) {
         let j = i + 1;
         while (j < n && /[0-9a-fA-FxXbBoO._]/.test(line[j])) j++;
@@ -180,20 +184,22 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
         continue;
       }
 
-      // Identifiers / keywords / function calls
       if (/[a-zA-Z_$]/.test(ch)) {
         let j = i + 1;
         while (j < n && /[a-zA-Z0-9_$]/.test(line[j])) j++;
         const word = line.slice(i, j);
-        // Peek past whitespace for '(' to highlight function names
         let k = j;
         while (k < n && line[k] === ' ') k++;
-        if (KEYWORDS.has(word)) {
+        if (CONTROL_KEYWORDS.has(word)) {
+          pushToken(word, TOKEN_CLASSES.control);
+        } else if (DECL_KEYWORDS.has(word)) {
           pushToken(word, TOKEN_CLASSES.keyword);
-        } else if (BUILTIN_TYPES_AND_LITERALS.has(word)) {
+        } else if (BUILTIN_TYPES.has(word)) {
           pushToken(word, TOKEN_CLASSES.type);
         } else if (line[k] === '(') {
           pushToken(word, TOKEN_CLASSES.functionCall);
+        } else if (/^[A-Z][a-zA-Z0-9_]*$/.test(word)) {
+          pushToken(word, TOKEN_CLASSES.type);
         } else {
           pushToken(word, TOKEN_CLASSES.plain);
         }
@@ -201,14 +207,12 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
         continue;
       }
 
-      // Brackets
       if ('{}[]()'.includes(ch)) {
         pushToken(ch, TOKEN_CLASSES.bracket);
         i++;
         continue;
       }
 
-      // Operators
       if ('+-*/%=<>!&|^~?:'.includes(ch)) {
         pushToken(ch, TOKEN_CLASSES.operator);
         i++;
@@ -227,14 +231,11 @@ function tokenizeCodeByLine(code: string, language: string): TokenSpan[][] {
 
 export function getIndentUnit(language?: string): string {
   if (language === 'javascript' || language === 'typescript' || language === 'ruby' || language === 'dart') {
-    return '  '; // 2 spaces
+    return '  ';
   }
-  return '    '; // 4 spaces for python, java, cpp, c, csharp, kotlin, swift, scala, php, go, rust
+  return '    ';
 }
 
-/**
- * Auto-formats indentation for the full buffer based on language block structure.
- */
 export function formatCodeIndentation(code: string, language?: string): string {
   const indentUnit = getIndentUnit(language);
   const lines = code.split('\n');
@@ -301,6 +302,7 @@ export function CodeEditor({
   onChange,
   language = 'typescript',
   errorLine = null,
+  resetKey,
   onPaste,
   disabled = false,
   placeholder = 'Write your solution here...',
@@ -313,6 +315,15 @@ export function CodeEditor({
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const highlightRef = useRef<HTMLPreElement | null>(null);
 
+  // Explicit Undo/Redo stack (survives programmatic Tab, Enter, auto-pairs, and Format)
+  const undoStackRef = useRef<HistorySnapshot[]>([]);
+  const redoStackRef = useRef<HistorySnapshot[]>([]);
+  const lastCommittedValueRef = useRef<string>(value);
+  const lastEditTimeRef = useRef<number>(0);
+  const lastCursorRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const internalUpdateRef = useRef<boolean>(false);
+  const prevResetKeyRef = useRef<string | undefined>(resetKey);
+
   const indentUnit = getIndentUnit(language);
   const indentLen = indentUnit.length;
 
@@ -321,7 +332,31 @@ export function CodeEditor({
     [value, language]
   );
 
+  // Reset history when problem or language changes; push undo entry on external Format/Reset edits
+  useEffect(() => {
+    if (prevResetKeyRef.current !== resetKey) {
+      prevResetKeyRef.current = resetKey;
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      lastCommittedValueRef.current = value;
+      return;
+    }
+
+    if (!internalUpdateRef.current && value !== lastCommittedValueRef.current) {
+      undoStackRef.current.push({
+        value: lastCommittedValueRef.current,
+        start: lastCursorRef.current.start,
+        end: lastCursorRef.current.end,
+      });
+      if (undoStackRef.current.length > 200) undoStackRef.current.shift();
+      redoStackRef.current = [];
+      lastCommittedValueRef.current = value;
+    }
+    internalUpdateRef.current = false;
+  }, [value, resetKey]);
+
   const setCursor = useCallback((start: number, end: number = start) => {
+    lastCursorRef.current = { start, end };
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el) {
@@ -330,6 +365,94 @@ export function CodeEditor({
       }
     });
   }, []);
+
+  const commitProgrammaticEdit = useCallback(
+    (nextVal: string, curStart: number, curEnd: number, nextStart: number, nextEnd: number = nextStart, meta?: { isAutoIndent?: boolean }) => {
+      if (nextVal !== value) {
+        undoStackRef.current.push({ value, start: curStart, end: curEnd });
+        if (undoStackRef.current.length > 200) undoStackRef.current.shift();
+        redoStackRef.current = [];
+        lastCommittedValueRef.current = nextVal;
+        lastEditTimeRef.current = Date.now();
+        internalUpdateRef.current = true;
+        onChange(nextVal, meta);
+      }
+      setCursor(nextStart, nextEnd);
+    },
+    [value, onChange, setCursor]
+  );
+
+  const performUndo = useCallback(() => {
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+    const el = textareaRef.current;
+    const curStart = el?.selectionStart ?? lastCursorRef.current.start;
+    const curEnd = el?.selectionEnd ?? lastCursorRef.current.end;
+
+    redoStackRef.current.push({ value, start: curStart, end: curEnd });
+    lastCommittedValueRef.current = prev.value;
+    internalUpdateRef.current = true;
+    onChange(prev.value, { isAutoIndent: true });
+    setCursor(prev.start, prev.end);
+  }, [value, onChange, setCursor]);
+
+  const performRedo = useCallback(() => {
+    const nextSnap = redoStackRef.current.pop();
+    if (!nextSnap) return;
+    const el = textareaRef.current;
+    const curStart = el?.selectionStart ?? lastCursorRef.current.start;
+    const curEnd = el?.selectionEnd ?? lastCursorRef.current.end;
+
+    undoStackRef.current.push({ value, start: curStart, end: curEnd });
+    lastCommittedValueRef.current = nextSnap.value;
+    internalUpdateRef.current = true;
+    onChange(nextSnap.value, { isAutoIndent: true });
+    setCursor(nextSnap.start, nextSnap.end);
+  }, [value, onChange, setCursor]);
+
+  const handleNativeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextVal = e.target.value;
+    if (nextVal === value) return;
+
+    const now = Date.now();
+    const el = e.currentTarget;
+    const prevCursor = lastCursorRef.current;
+    const isWhitespaceBoundary =
+      Math.abs(nextVal.length - value.length) > 1 ||
+      /\s/.test(nextVal[Math.max(0, (el.selectionStart ?? 1) - 1)] || '');
+
+    // Start a fresh undo group after a pause (>400ms), paste, multi-char delete, or word boundary
+    if (
+      undoStackRef.current.length === 0 ||
+      now - lastEditTimeRef.current > 400 ||
+      isWhitespaceBoundary
+    ) {
+      undoStackRef.current.push({
+        value,
+        start: prevCursor.start,
+        end: prevCursor.end,
+      });
+      if (undoStackRef.current.length > 200) undoStackRef.current.shift();
+    }
+
+    redoStackRef.current = [];
+    lastCommittedValueRef.current = nextVal;
+    lastEditTimeRef.current = now;
+    lastCursorRef.current = {
+      start: el.selectionStart ?? nextVal.length,
+      end: el.selectionEnd ?? nextVal.length,
+    };
+    internalUpdateRef.current = true;
+    onChange(nextVal);
+  };
+
+  const trackCursor = (e: React.SyntheticEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    lastCursorRef.current = {
+      start: el.selectionStart ?? 0,
+      end: el.selectionEnd ?? 0,
+    };
+  };
 
   const handleScroll = () => {
     const el = textareaRef.current;
@@ -348,7 +471,24 @@ export function CodeEditor({
     const el = e.currentTarget;
     const start = el.selectionStart;
     const end = el.selectionEnd;
+    lastCursorRef.current = { start, end };
     const text = value;
+
+    // 0. UNDO (Ctrl+Z / Cmd+Z) & REDO (Ctrl+Y / Ctrl+Shift+Z / Cmd+Shift+Z)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) performRedo();
+        else performUndo();
+        return;
+      }
+      if (k === 'y') {
+        e.preventDefault();
+        performRedo();
+        return;
+      }
+    }
 
     // 1. TAB / SHIFT+TAB
     if (e.key === 'Tab') {
@@ -356,8 +496,7 @@ export function CodeEditor({
 
       if (start === end && !e.shiftKey) {
         const nextVal = text.slice(0, start) + indentUnit + text.slice(end);
-        onChange(nextVal, { isAutoIndent: true });
-        setCursor(start + indentLen);
+        commitProgrammaticEdit(nextVal, start, end, start + indentLen, start + indentLen, { isAutoIndent: true });
         return;
       }
 
@@ -386,15 +525,13 @@ export function CodeEditor({
         });
 
         const nextVal = text.slice(0, lineStart) + dedented.join('\n') + text.slice(blockEnd);
-        onChange(nextVal, { isAutoIndent: true });
         const newStart = Math.max(lineStart, start - removedFirst);
         const newEnd = Math.max(newStart, end - totalRemoved);
-        setCursor(newStart, newEnd);
+        commitProgrammaticEdit(nextVal, start, end, newStart, newEnd, { isAutoIndent: true });
       } else {
         const indented = blockLines.map((line) => indentUnit + line);
         const nextVal = text.slice(0, lineStart) + indented.join('\n') + text.slice(blockEnd);
-        onChange(nextVal, { isAutoIndent: true });
-        setCursor(start + indentLen, end + indentLen * blockLines.length);
+        commitProgrammaticEdit(nextVal, start, end, start + indentLen, end + indentLen * blockLines.length, { isAutoIndent: true });
       }
       return;
     }
@@ -417,8 +554,8 @@ export function CodeEditor({
       if (isMatchingPair) {
         const insertion = `\n${baseIndent}${indentUnit}\n${baseIndent}`;
         const nextVal = text.slice(0, start) + insertion + text.slice(end);
-        onChange(nextVal, { isAutoIndent: true });
-        setCursor(start + 1 + baseIndent.length + indentLen);
+        const cursorPos = start + 1 + baseIndent.length + indentLen;
+        commitProgrammaticEdit(nextVal, start, end, cursorPos, cursorPos, { isAutoIndent: true });
         return;
       }
 
@@ -451,8 +588,7 @@ export function CodeEditor({
 
       const insertion = `\n${nextIndent}`;
       const nextVal = text.slice(0, start) + insertion + text.slice(end);
-      onChange(nextVal, { isAutoIndent: true });
-      setCursor(start + insertion.length);
+      commitProgrammaticEdit(nextVal, start, end, start + insertion.length, start + insertion.length, { isAutoIndent: true });
       return;
     }
 
@@ -467,8 +603,8 @@ export function CodeEditor({
         const dedentedLine = lineBeforeCursor.slice(0, lineBeforeCursor.length - indentLen);
         const skipExtra = nextChar === e.key ? 1 : 0;
         const nextVal = text.slice(0, lineStart) + dedentedLine + e.key + text.slice(start + skipExtra);
-        onChange(nextVal, { isAutoIndent: true });
-        setCursor(lineStart + dedentedLine.length + 1);
+        const cursorPos = lineStart + dedentedLine.length + 1;
+        commitProgrammaticEdit(nextVal, start, end, cursorPos, cursorPos, { isAutoIndent: true });
         return;
       }
 
@@ -494,8 +630,7 @@ export function CodeEditor({
         e.preventDefault();
         const selected = text.slice(start, end);
         const nextVal = text.slice(0, start) + e.key + selected + closeChar + text.slice(end);
-        onChange(nextVal, { isAutoIndent: true });
-        setCursor(start + 1, end + 1);
+        commitProgrammaticEdit(nextVal, start, end, start + 1, end + 1, { isAutoIndent: true });
         return;
       }
 
@@ -509,8 +644,7 @@ export function CodeEditor({
         }
         e.preventDefault();
         const nextVal = text.slice(0, start) + e.key + closeChar + text.slice(end);
-        onChange(nextVal, { isAutoIndent: true });
-        setCursor(start + 1);
+        commitProgrammaticEdit(nextVal, start, end, start + 1, start + 1, { isAutoIndent: true });
         return;
       }
     }
@@ -522,8 +656,7 @@ export function CodeEditor({
       if (PAIR_MAP[prevChar] === nextChar) {
         e.preventDefault();
         const nextVal = text.slice(0, start - 1) + text.slice(start + 1);
-        onChange(nextVal, { isAutoIndent: true });
-        setCursor(start - 1);
+        commitProgrammaticEdit(nextVal, start, end, start - 1, start - 1, { isAutoIndent: true });
       }
     }
   };
@@ -601,17 +734,25 @@ export function CodeEditor({
           rows={rows}
           disabled={disabled}
           wrap="off"
-          onChange={(e) => onChange(e.target.value)}
+          onChange={handleNativeChange}
           onKeyDown={handleKeyDown}
+          onClick={trackCursor}
+          onKeyUp={trackCursor}
+          onSelect={trackCursor}
           onScroll={handleScroll}
           onPaste={onPaste}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
           placeholder={placeholder}
-          style={{ tabSize: indentLen }}
+          style={{
+            tabSize: indentLen,
+            backgroundColor: 'transparent',
+            color: 'transparent',
+            WebkitTextFillColor: 'transparent',
+          }}
           className={cn(
-            'absolute inset-0 w-full h-full bg-transparent text-transparent caret-neutral-900 dark:caret-sky-400 p-4 font-mono text-xs leading-6 outline-none resize-none overflow-auto whitespace-pre selection:bg-sky-500/25 dark:selection:bg-sky-400/30 placeholder:text-neutral-400 dark:placeholder:text-neutral-600',
+            'mg-code-textarea absolute inset-0 w-full h-full bg-transparent text-transparent caret-neutral-900 dark:caret-sky-400 p-4 font-mono text-xs leading-6 outline-none resize-none overflow-auto whitespace-pre selection:bg-sky-500/25 dark:selection:bg-sky-400/30 placeholder:text-neutral-400 dark:placeholder:text-neutral-600',
             textareaClassName
           )}
         />

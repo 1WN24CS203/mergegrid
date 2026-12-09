@@ -204,7 +204,7 @@
 /* Form Inputs */
 .dark input:not([type="checkbox"]):not([type="radio"]),
 .dark select,
-.dark textarea {
+.dark textarea:not(.mg-code-textarea) {
   background-color: #222222 !important;
   color: #eff1f6 !important;
   border-color: #383838 !important;
@@ -212,10 +212,45 @@
 
 .dark input:not([type="checkbox"]):not([type="radio"]):focus,
 .dark select:focus,
-.dark textarea:focus {
+.dark textarea:not(.mg-code-textarea):focus {
   border-color: #3b82f6 !important;
   background-color: #262626 !important;
 }
+
+/* CodeEditor Overlay Protection & VS Code / LeetCode Syntax Highlighting */
+.mg-code-textarea,
+.dark .mg-code-textarea,
+.mg-code-textarea:focus,
+.dark .mg-code-textarea:focus {
+  background-color: transparent !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  border-color: transparent !important;
+}
+
+.mg-tok-comment { color: #008000; font-style: italic; }
+.mg-tok-string { color: #a31515; }
+.mg-tok-number { color: #098658; }
+.mg-tok-control { color: #af00db; font-weight: 500; }
+.mg-tok-keyword { color: #0000ff; font-weight: 500; }
+.mg-tok-type { color: #267f99; }
+.mg-tok-function { color: #795e26; }
+.mg-tok-directive { color: #af00db; }
+.mg-tok-bracket { color: #b45309; }
+.mg-tok-operator { color: #383a42; }
+.mg-tok-plain { color: #1f2328; }
+
+.dark .mg-tok-comment { color: #6a9955; font-style: italic; }
+.dark .mg-tok-string { color: #ce9178; }
+.dark .mg-tok-number { color: #b5cea8; }
+.dark .mg-tok-control { color: #c586c0; font-weight: 500; }
+.dark .mg-tok-keyword { color: #569cd6; font-weight: 500; }
+.dark .mg-tok-type { color: #4ec9b0; }
+.dark .mg-tok-function { color: #dcdcaa; }
+.dark .mg-tok-directive { color: #c586c0; }
+.dark .mg-tok-bracket { color: #ffd700; }
+.dark .mg-tok-operator { color: #89ddff; }
+.dark .mg-tok-plain { color: #d4d4d4; }
 
 /* Smooth muted scrollbar */
 .dark ::-webkit-scrollbar-track {
