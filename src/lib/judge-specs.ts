@@ -1,4 +1,5 @@
 import { ARRAYS_JUDGE_SPECS } from './micro-courses/arrays-judge-specs';
+import { SEARCHING_ARRAYS_JUDGE_SPECS } from './micro-courses/searching-arrays-judge-specs';
 
 export type SupportedLanguage =
   | 'c'
@@ -991,6 +992,7 @@ export const PROBLEM_JUDGE_SPECS: Record<string, ProblemJudgeSpec> = {
     ],
   },
   ...ARRAYS_JUDGE_SPECS,
+  ...SEARCHING_ARRAYS_JUDGE_SPECS,
 };
 
 export function getTestCasesForSpec(

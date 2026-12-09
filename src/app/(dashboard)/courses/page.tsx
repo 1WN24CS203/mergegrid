@@ -28,10 +28,10 @@ import { useToast } from '@/components/ui/toast';
 import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { createClient } from '@/lib/supabase/client';
 import {
-  ARRAYS_MASTERY_COURSE,
   CourseModule,
   CourseProblem,
   IterationTrackId,
+  MICRO_COURSES,
 } from '@/lib/micro-courses';
 import {
   getProblemStarterCode,
@@ -51,7 +51,15 @@ const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
 
 export default function MicroCoursesPage() {
   const { toast } = useToast();
-  const course = ARRAYS_MASTERY_COURSE;
+  const [selectedCourseSlug, setSelectedCourseSlug] = useState<string>(MICRO_COURSES[0].slug);
+  const course = useMemo(
+    () => MICRO_COURSES.find((c) => c.slug === selectedCourseSlug) || MICRO_COURSES[0],
+    [selectedCourseSlug]
+  );
+  const courseNumber = useMemo(
+    () => MICRO_COURSES.findIndex((c) => c.slug === course.slug) + 1,
+    [course.slug]
+  );
 
   const [selectedModuleId, setSelectedModuleId] = useState<IterationTrackId | 'ALL'>('ALL');
   const [difficultyFilter, setDifficultyFilter] = useState<'ALL' | 'Easy' | 'Medium' | 'Hard'>('ALL');
@@ -678,6 +686,52 @@ export default function MicroCoursesPage() {
   // =========================================================================
   return (
     <div className="space-y-6">
+      {/* Course Track Selector */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {MICRO_COURSES.map((mc, idx) => {
+          const mcSolved = mc.problems.filter((p) => solvedIds.has(p.id)).length;
+          const active = mc.slug === course.slug;
+          return (
+            <button
+              key={mc.id}
+              onClick={() => {
+                setSelectedCourseSlug(mc.slug);
+                setSelectedModuleId('ALL');
+                setDifficultyFilter('ALL');
+                setStatusFilter('ALL');
+                setSearchQuery('');
+              }}
+              className={`flex items-center justify-between gap-4 rounded-xl border p-4 text-left transition-all ${
+                active
+                  ? 'border-sky-500 bg-sky-500/10 shadow-sm shadow-sky-500/10'
+                  : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+              }`}
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-sky-400">
+                    Course #{String(idx + 1).padStart(2, '0')}
+                  </span>
+                  <span className="text-[11px] text-[#8B949E]">
+                    {mc.modules.length} Tracks • {mc.totalProblems} Problems
+                  </span>
+                </div>
+                <div className="truncate text-sm font-semibold text-white">{mc.title}</div>
+              </div>
+              <Badge
+                className={`shrink-0 font-mono text-xs ${
+                  mcSolved === mc.totalProblems
+                    ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                    : 'border-[#30363D] bg-[#0D1117] text-[#C9D1D9]'
+                }`}
+              >
+                {mcSolved}/{mc.totalProblems}
+              </Badge>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Header Card */}
       <Card className="border-[#30363D] bg-gradient-to-br from-[#161B22] via-[#121821] to-[#0D1117] p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
@@ -685,7 +739,7 @@ export default function MicroCoursesPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 gap-1">
                 <Layers className="h-3 w-3" />
-                Micro Course #1
+                Micro Course #{courseNumber}
               </Badge>
               <Badge className="border-violet-500/30 bg-violet-500/15 text-violet-300 gap-1">
                 <Sparkles className="h-3 w-3" />

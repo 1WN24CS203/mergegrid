@@ -6,7 +6,15 @@ export type IterationTrackId =
   | 'sliding-window'
   | 'prefix-kadane-diff'
   | 'monotonic-binary-search'
-  | 'nested-matrix-intervals';
+  | 'nested-matrix-intervals'
+  | 'linear-jump-exponential'
+  | 'binary-search-bounds'
+  | 'bitonic-peak-parity'
+  | 'rotated-circular-search'
+  | 'answer-space-binary-search-1'
+  | 'answer-space-binary-search-2'
+  | 'multi-array-order-search'
+  | 'matrix-2d-search';
 
 export interface CourseProblem {
   id: string;
