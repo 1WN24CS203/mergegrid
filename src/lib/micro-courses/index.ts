@@ -13,6 +13,22 @@ import {
   GATE_CSE_2027_EXAM_ISO,
   GATE_CSE_2027_START_ISO,
 } from './gate-cse-2027-mastery';
+import {
+  GATE_ALGORITHMS_COURSE,
+  GATE_APTITUDE_MATH_COURSE,
+  GATE_CDS_COURSE,
+  GATE_DL_COA_COURSE,
+} from './gate-subjects-1';
+import { GATE_SUBJECTS_1_SPECS } from './gate-subjects-1-specs';
+import {
+  GATE_CN_COURSE,
+  GATE_COMPILER_COURSE,
+  GATE_DBMS_COURSE,
+  GATE_DISCRETE_MATH_COURSE,
+  GATE_OS_COURSE,
+  GATE_TOC_COURSE,
+} from './gate-subjects-2';
+import { GATE_SUBJECTS_2_SPECS } from './gate-subjects-2-specs';
 import { GRAPHS_JUDGE_SPECS } from './graphs-judge-specs';
 import { GRAPHS_MASTERY_COURSE } from './graphs-mastery';
 import { HASHMAP_JUDGE_SPECS } from './hashmap-judge-specs';
@@ -62,6 +78,11 @@ export * from './challenges-catalog';
 export * from './challenges-judge-specs';
 export * from './gate-cse-2027-mastery';
 export * from './gate-cse-2027-judge-specs';
+export * from './gate-subjects-1';
+export * from './gate-subjects-1-specs';
+export * from './gate-subjects-2';
+export * from './gate-subjects-2-specs';
+export * from './gate-cbt-exams';
 
 function withDsaDataStructuresMeta(course: MicroCourse): MicroCourse {
   return {
@@ -91,12 +112,16 @@ export const DSA_DATA_STRUCTURES_COURSES: MicroCourse[] = [
 ].map(withDsaDataStructuresMeta);
 
 export const GATE_2027_COURSES: MicroCourse[] = [
-  {
-    ...GATE_CSE_2027_COURSE,
-    programId: 'gate-cse-2027',
-    subCourseId: 'gate-core',
-    subCourseTitle: 'GATE CSE 2027 Subjects',
-  },
+  GATE_APTITUDE_MATH_COURSE,
+  GATE_DL_COA_COURSE,
+  GATE_CDS_COURSE,
+  GATE_ALGORITHMS_COURSE,
+  GATE_DISCRETE_MATH_COURSE,
+  GATE_TOC_COURSE,
+  GATE_COMPILER_COURSE,
+  GATE_OS_COURSE,
+  GATE_DBMS_COURSE,
+  GATE_CN_COURSE,
 ];
 
 export const MICRO_COURSES: MicroCourse[] = [
@@ -122,6 +147,9 @@ export {
   GRAPHS_JUDGE_SPECS,
   CHALLENGES_JUDGE_SPECS,
   GATE_2027_JUDGE_SPECS,
+  GATE_SUBJECTS_1_SPECS,
+  GATE_SUBJECTS_2_SPECS,
+  GATE_CSE_2027_COURSE,
   GATE_CSE_2027_EXAM_ISO,
   GATE_CSE_2027_START_ISO,
 };
