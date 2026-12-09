@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import {
   Home,
   Code2,
+  Layers,
   Trophy,
   Users,
   MessageSquare,
@@ -46,6 +47,7 @@ export function useSidebar() {
 const navItems = [
   { label: 'Home', href: '/dashboard', icon: Home },
   { label: 'Problems', href: '/problems', icon: Code2 },
+  { label: 'Micro Courses', href: '/courses', icon: Layers },
   { label: 'Contests', href: '/contests', icon: Trophy },
   { label: 'Groups', href: '/groups', icon: Users },
   { label: 'Discussions', href: '/discussions', icon: MessageSquare },

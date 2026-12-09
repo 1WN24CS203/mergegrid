@@ -79,6 +79,7 @@ export async function updateSession(request: NextRequest) {
     '/onboarding',
     '/dashboard',
     '/problems',
+    '/courses',
     '/contests',
     '/discussions',
     '/opensource',

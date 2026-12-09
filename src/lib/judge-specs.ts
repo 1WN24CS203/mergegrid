@@ -1,3 +1,5 @@
+import { ARRAYS_JUDGE_SPECS } from './micro-courses/arrays-judge-specs';
+
 export type SupportedLanguage =
   | 'c'
   | 'cpp'
@@ -988,6 +990,7 @@ export const PROBLEM_JUDGE_SPECS: Record<string, ProblemJudgeSpec> = {
       { args: [[[1, 2], [3, 4]]], expected: [1, 2, 4, 3] },
     ],
   },
+  ...ARRAYS_JUDGE_SPECS,
 };
 
 export function getTestCasesForSpec(
