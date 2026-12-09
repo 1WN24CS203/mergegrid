@@ -34,9 +34,11 @@ import {
   MICRO_COURSES,
 } from '@/lib/micro-courses';
 import {
+  formatCustomInputTemplate,
   getProblemStarterCode,
   JUDGE_LANGUAGE_OPTIONS,
   JudgeResponse,
+  PROBLEM_JUDGE_SPECS,
   SupportedLanguage,
 } from '@/lib/judge-specs';
 
@@ -76,6 +78,8 @@ export default function MicroCoursesPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [runOutput, setRunOutput] = useState<JudgeResponse | null>(null);
   const [selectedTestIdx, setSelectedTestIdx] = useState(0);
+  const [consoleTab, setConsoleTab] = useState<'closed' | 'custom' | 'result'>('closed');
+  const [customInputText, setCustomInputText] = useState('');
 
   // Load solved state from localStorage + Supabase
   useEffect(() => {
@@ -114,6 +118,15 @@ export default function MicroCoursesPage() {
 
     loadSolved();
   }, []);
+
+  // Reset custom input template when switching problems
+  useEffect(() => {
+    if (!activeProblem) return;
+    setCustomInputText(
+      formatCustomInputTemplate(PROBLEM_JUDGE_SPECS[activeProblem.slug], activeProblem.examples)
+    );
+    setConsoleTab('closed');
+  }, [activeProblem?.slug]);
 
   // Load starter code or saved draft when activeProblem or selectedLang changes
   useEffect(() => {
@@ -206,6 +219,7 @@ export default function MicroCoursesPage() {
 
   const handleRunTests = async () => {
     if (!activeProblem || isRunning || isSubmitting) return;
+    const isCustomMode = consoleTab === 'custom';
     setIsRunning(true);
     setRunOutput(null);
     setSelectedTestIdx(0);
@@ -221,16 +235,20 @@ export default function MicroCoursesPage() {
           code: userCode,
           mode: 'run',
           examples: activeProblem.examples,
+          customInput: isCustomMode ? customInputText : undefined,
         }),
       });
       const result: JudgeResponse = await res.json();
       setRunOutput(result);
+      setConsoleTab('result');
 
       if (result.status === 'success') {
         toast({
           type: 'success',
-          title: 'Sample Tests Passed',
-          message: `${result.visiblePassed}/${result.visibleTotal} visible test cases passed. Click Submit to verify hidden tests.`,
+          title: isCustomMode ? 'Custom Input Executed' : 'Sample Tests Passed',
+          message: isCustomMode
+            ? `Executed ${result.passedCount}/${result.totalCount} custom test case(s).`
+            : `${result.visiblePassed}/${result.visibleTotal} visible test cases passed. Click Submit to verify hidden tests.`,
         });
       } else {
         toast({
@@ -271,6 +289,7 @@ export default function MicroCoursesPage() {
       });
       const result: JudgeResponse = await res.json();
       setRunOutput(result);
+      setConsoleTab('result');
 
       if (result.status === 'success' && result.verdict === 'Accepted') {
         await markProblemSolved(activeProblem.id);
@@ -539,20 +558,99 @@ export default function MicroCoursesPage() {
             </div>
 
             {/* Editor Surface */}
-            <div className="flex-1 min-h-[260px] overflow-hidden bg-[#0D1117]">
+            <div className="flex-1 min-h-[240px] overflow-hidden bg-[#0D1117]">
               <CodeEditor
                 value={userCode}
                 onChange={handleCodeChange}
                 language={selectedLang}
+                errorLine={runOutput?.status === 'error' ? runOutput.errorDetails?.line ?? null : null}
                 className="h-full border-0 rounded-none"
               />
             </div>
 
+            {/* Console Tab Strip (Custom Input & Test Results like LeetCode) */}
+            <div className="flex items-center justify-between border-t border-[#30363D] bg-[#161B22] px-4 py-1.5 text-xs">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConsoleTab((t) => (t === 'custom' ? 'closed' : 'custom'))}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                    consoleTab === 'custom'
+                      ? 'bg-sky-500/15 text-sky-300 border border-sky-500/40'
+                      : 'text-[#8B949E] hover:text-white'
+                  }`}
+                >
+                  Custom Input
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConsoleTab((t) => (t === 'result' ? 'closed' : 'result'))}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+                    consoleTab === 'result'
+                      ? 'bg-[#21262D] text-white border border-[#30363D]'
+                      : 'text-[#8B949E] hover:text-white'
+                  }`}
+                >
+                  Test Result
+                  {runOutput && (
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        runOutput.status === 'success' ? 'bg-emerald-400' : 'bg-rose-400'
+                      }`}
+                    />
+                  )}
+                </button>
+              </div>
+              {consoleTab !== 'closed' && (
+                <button
+                  type="button"
+                  onClick={() => setConsoleTab('closed')}
+                  className="text-[#8B949E] hover:text-white"
+                  aria-label="Collapse console"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Custom Input Drawer */}
+            {consoleTab === 'custom' && (
+              <div className="border-t border-[#30363D] bg-[#161B22] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-[#8B949E]">
+                    Enter parameter values line by line (supports multiple cases):
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCustomInputText(
+                        formatCustomInputTemplate(
+                          PROBLEM_JUDGE_SPECS[activeProblem.slug],
+                          activeProblem.examples
+                        )
+                      )
+                    }
+                    className="text-sky-400 hover:underline cursor-pointer"
+                  >
+                    Reset to Sample 1
+                  </button>
+                </div>
+                <textarea
+                  value={customInputText}
+                  onChange={(e) => setCustomInputText(e.target.value)}
+                  rows={4}
+                  spellCheck={false}
+                  placeholder="nums = [1, 2, 3, 4]\ntarget = 5"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] p-2.5 font-mono text-xs text-[#E6EDF3] focus:border-sky-500 focus:outline-none resize-y"
+                />
+              </div>
+            )}
+
             {/* Execution Console / Judge Output */}
-            {runOutput && (
-              <div className="max-h-60 overflow-y-auto border-t border-[#30363D] bg-[#161B22] p-3.5 space-y-3">
+            {consoleTab === 'result' && runOutput && (
+              <div className="max-h-64 overflow-y-auto border-t border-[#30363D] bg-[#161B22] p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       className={`text-sm font-bold ${
                         runOutput.status === 'success' ? 'text-emerald-400' : 'text-rose-400'
@@ -564,23 +662,40 @@ export default function MicroCoursesPage() {
                       {runOutput.passedCount}/{runOutput.totalCount} Passed
                       {runOutput.runtime ? ` • ${runOutput.runtime}` : ''}
                     </span>
+                    {runOutput.errorDetails?.line && (
+                      <span className="rounded border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-300">
+                        Line {runOutput.errorDetails.line}
+                        {runOutput.errorDetails.column ? `, Col ${runOutput.errorDetails.column}` : ''}
+                      </span>
+                    )}
                   </div>
-                  <button
-                    onClick={() => setRunOutput(null)}
-                    className="text-[#8B949E] hover:text-white"
-                    aria-label="Close output"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
                 </div>
 
                 {runOutput.errorDetails?.message && (
-                  <div className="rounded-md border border-rose-500/30 bg-rose-500/10 p-2.5 font-mono text-xs text-rose-300 whitespace-pre-wrap">
-                    <div className="flex items-center gap-1.5 font-sans font-semibold text-rose-400 mb-1">
+                  <div className="rounded-md border border-rose-500/30 bg-rose-500/10 p-2.5 font-mono text-xs text-rose-300 whitespace-pre-wrap space-y-2">
+                    <div className="flex items-center gap-1.5 font-sans font-semibold text-rose-400">
                       <AlertCircle className="h-3.5 w-3.5" />
                       Diagnostic
                     </div>
-                    {runOutput.errorDetails.message}
+                    <div>{runOutput.errorDetails.message}</div>
+                    {runOutput.errorDetails.offendingLine && (
+                      <div className="rounded border border-[#30363D] bg-[#0D1117] p-2 overflow-x-auto text-[#E6EDF3]">
+                        <div>
+                          <span className="text-[#8B949E] mr-2">
+                            {runOutput.errorDetails.line ? `${runOutput.errorDetails.line} | ` : '> '}
+                          </span>
+                          {runOutput.errorDetails.offendingLine}
+                        </div>
+                        {runOutput.errorDetails.pointer && (
+                          <div className="text-rose-400 font-bold">
+                            <span className="text-transparent mr-2">
+                              {runOutput.errorDetails.line ? `${runOutput.errorDetails.line} | ` : '> '}
+                            </span>
+                            {runOutput.errorDetails.pointer}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -599,7 +714,7 @@ export default function MicroCoursesPage() {
                               : 'border-rose-500/20 bg-rose-500/10 text-rose-400'
                           }`}
                         >
-                          Case {idx + 1} {tc.passed ? '✓' : '✗'}
+                          {tc.isCustom ? `Custom ${idx + 1}` : `Case ${idx + 1}`} {tc.passed ? '✓' : '✗'}
                         </button>
                       ))}
                     </div>
@@ -612,14 +727,18 @@ export default function MicroCoursesPage() {
                             {visibleResults[selectedTestIdx].input}
                           </span>
                         </div>
+                        {!visibleResults[selectedTestIdx].isCustom && (
+                          <div>
+                            <span className="text-[#8B949E]">Expected: </span>
+                            <span className="text-emerald-400">
+                              {visibleResults[selectedTestIdx].expected}
+                            </span>
+                          </div>
+                        )}
                         <div>
-                          <span className="text-[#8B949E]">Expected: </span>
-                          <span className="text-emerald-400">
-                            {visibleResults[selectedTestIdx].expected}
+                          <span className="text-[#8B949E]">
+                            {visibleResults[selectedTestIdx].isCustom ? 'Your Output: ' : 'Output: '}
                           </span>
-                        </div>
-                        <div>
-                          <span className="text-[#8B949E]">Output: </span>
                           <span
                             className={
                               visibleResults[selectedTestIdx].passed
@@ -632,6 +751,14 @@ export default function MicroCoursesPage() {
                               ''}
                           </span>
                         </div>
+                        {visibleResults[selectedTestIdx].stdout && (
+                          <div className="pt-1 border-t border-[#30363D] text-[#8B949E]">
+                            <span>Stdout: </span>
+                            <span className="text-[#C9D1D9]">
+                              {visibleResults[selectedTestIdx].stdout}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -643,7 +770,11 @@ export default function MicroCoursesPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#30363D] bg-[#161B22] px-4 py-2.5">
               <div className="flex items-center gap-2 text-xs text-[#8B949E]">
                 <Terminal className="h-3.5 w-3.5 text-sky-400" />
-                <span>Run = 3 Sample Cases • Submit = All 8 Cases</span>
+                <span>
+                  {consoleTab === 'custom'
+                    ? 'Run = Custom Input • Submit = All 8 Cases'
+                    : 'Run = 3 Sample Cases • Submit = All 8 Cases'}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -658,7 +789,7 @@ export default function MicroCoursesPage() {
                   ) : (
                     <Play className="h-3.5 w-3.5 text-amber-400" />
                   )}
-                  Run Tests
+                  {consoleTab === 'custom' ? 'Run Custom' : 'Run Tests'}
                 </Button>
                 <Button
                   size="sm"

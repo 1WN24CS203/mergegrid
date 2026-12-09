@@ -54,9 +54,11 @@ import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { createClient } from '@/lib/supabase/client';
 import { curatedProblemsCatalog, Problem as CatalogProblem } from '@/lib/problems-data';
 import {
+  formatCustomInputTemplate,
   getProblemStarterCode,
   JUDGE_LANGUAGE_OPTIONS,
   JudgeResponse,
+  PROBLEM_JUDGE_SPECS,
   SupportedLanguage,
 } from '@/lib/judge-specs';
 
@@ -144,6 +146,8 @@ export default function ProblemsPage() {
   const [isSubmittingPlatform, setIsSubmittingPlatform] = useState(false);
   const [runOutput, setRunOutput] = useState<JudgeResponse | null>(null);
   const [selectedTestIdx, setSelectedTestIdx] = useState(0);
+  const [consoleTab, setConsoleTab] = useState<'closed' | 'custom' | 'result'>('closed');
+  const [customInputText, setCustomInputText] = useState('');
   const [mobileTab, setMobileTab] = useState<'description' | 'editor'>('description');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isDescriptionCollapsed, setIsDescriptionCollapsed] = useState(false);
@@ -444,6 +448,15 @@ export default function ProblemsPage() {
     };
   }, [selectedCompany, timeframe]);
 
+  // Reset custom input template when switching active problem
+  useEffect(() => {
+    if (!activeProblem) return;
+    setCustomInputText(
+      formatCustomInputTemplate(PROBLEM_JUDGE_SPECS[activeProblem.slug], activeProblem.examples)
+    );
+    setConsoleTab('closed');
+  }, [activeProblem?.slug]);
+
   // Load saved draft or starter code when active problem or language changes
   useEffect(() => {
     if (!activeProblem) return;
@@ -550,9 +563,10 @@ export default function ProblemsPage() {
     }
   };
 
-  // RUN TESTS ONLY (Visible Sample Cases — NEVER marks problem solved or counts as submit)
+  // RUN TESTS ONLY (Visible Sample Cases or Custom Input — NEVER marks problem solved or counts as submit)
   const handleRunCode = async () => {
     if (!activeProblem || isRunning || isSubmittingInApp) return;
+    const isCustomMode = consoleTab === 'custom';
     setIsRunning(true);
     setRunOutput(null);
     setSelectedTestIdx(0);
@@ -568,16 +582,20 @@ export default function ProblemsPage() {
           code: userCode,
           mode: 'run',
           examples: activeProblem.examples,
+          customInput: isCustomMode ? customInputText : undefined,
         }),
       });
       const result: JudgeResponse = await res.json();
       setRunOutput(result);
+      setConsoleTab('result');
 
       if (result.status === 'success') {
         toast({
           type: 'success',
-          title: 'Sample Tests Passed',
-          message: `${result.visiblePassed}/${result.visibleTotal} visible test cases passed. Click Submit to evaluate hidden test cases.`,
+          title: isCustomMode ? 'Custom Input Executed' : 'Sample Tests Passed',
+          message: isCustomMode
+            ? `Executed ${result.passedCount}/${result.totalCount} custom case(s).`
+            : `${result.visiblePassed}/${result.visibleTotal} visible test cases passed. Click Submit to evaluate hidden test cases.`,
         });
       } else {
         toast({
@@ -619,6 +637,7 @@ export default function ProblemsPage() {
       });
       const result: JudgeResponse = await res.json();
       setRunOutput(result);
+      setConsoleTab('result');
 
       setSubmissionsLog((prev) => [
         {
@@ -1854,18 +1873,97 @@ export default function ProblemsPage() {
                   </div>
                 </div>
 
-                {/* Code Space Editor with Auto-Indentation & Line Numbers */}
+                {/* Code Space Editor with Syntax Highlighting, Error Line, Auto-Indentation & Line Numbers */}
                 <div className="flex-1 relative overflow-hidden font-mono text-xs">
                   <CodeEditor
                     value={userCode}
                     language={selectedLang}
+                    errorLine={runOutput?.status === 'error' ? runOutput.errorDetails?.line ?? null : null}
                     onChange={(next) => handleCodeChange(next)}
                     placeholder="Write your solution here..."
                   />
                 </div>
 
+                {/* Console Tab Strip (Custom Input & Test Results like LeetCode) */}
+                <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#161b22] px-4 py-1.5 flex items-center justify-between text-xs shrink-0">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConsoleTab((t) => (t === 'custom' ? 'closed' : 'custom'))}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                        consoleTab === 'custom'
+                          ? 'bg-brand-500/15 text-brand-700 dark:text-brand-300 border border-brand-500/40'
+                          : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Custom Input
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConsoleTab((t) => (t === 'result' ? 'closed' : 'result'))}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+                        consoleTab === 'result'
+                          ? 'bg-white dark:bg-[#21262d] text-neutral-900 dark:text-white border border-neutral-200 dark:border-neutral-700'
+                          : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                      }`}
+                    >
+                      Test Result
+                      {runOutput && (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            runOutput.status === 'success' ? 'bg-emerald-500' : 'bg-rose-500'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  </div>
+                  {consoleTab !== 'closed' && (
+                    <button
+                      type="button"
+                      onClick={() => setConsoleTab('closed')}
+                      className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300 text-xs px-1 cursor-pointer"
+                      title="Collapse Console"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {/* Custom Input Drawer */}
+                {consoleTab === 'custom' && (
+                  <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#161b22] p-4 space-y-2 shrink-0">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-neutral-600 dark:text-neutral-400">
+                        Custom Testcase Input (one parameter per line, supports multiple cases):
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomInputText(
+                            formatCustomInputTemplate(
+                              PROBLEM_JUDGE_SPECS[activeProblem.slug],
+                              activeProblem.examples
+                            )
+                          )
+                        }
+                        className="text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
+                      >
+                        Reset Sample 1
+                      </button>
+                    </div>
+                    <textarea
+                      value={customInputText}
+                      onChange={(e) => setCustomInputText(e.target.value)}
+                      rows={4}
+                      spellCheck={false}
+                      placeholder="nums = [2,7,11,15]\ntarget = 9"
+                      className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0d1117] p-2.5 font-mono text-xs text-neutral-900 dark:text-neutral-100 focus:border-brand-500 focus:outline-none resize-y"
+                    />
+                  </div>
+                )}
+
                 {/* Execution Output Console */}
-                {runOutput && (
+                {consoleTab === 'result' && runOutput && (
                   <div className="border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#161b22] p-4 text-xs font-mono shrink-0 max-h-80 overflow-y-auto space-y-3">
                     {/* Header Row */}
                     <div className="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-neutral-800 gap-2 flex-wrap">
@@ -1964,10 +2062,12 @@ export default function ProblemsPage() {
                                     {runOutput.testResults[selectedTestIdx].input}
                                   </span>
                                 </div>
-                                <div className="text-emerald-600 dark:text-emerald-400">
-                                  <span className="text-neutral-500">Expected: </span>
-                                  <span>{runOutput.testResults[selectedTestIdx].expected}</span>
-                                </div>
+                                {!runOutput.testResults[selectedTestIdx].isCustom && (
+                                  <div className="text-emerald-600 dark:text-emerald-400">
+                                    <span className="text-neutral-500">Expected: </span>
+                                    <span>{runOutput.testResults[selectedTestIdx].expected}</span>
+                                  </div>
+                                )}
                                 <div
                                   className={
                                     runOutput.testResults[selectedTestIdx].passed
@@ -1975,7 +2075,11 @@ export default function ProblemsPage() {
                                       : 'text-rose-600 dark:text-rose-400'
                                   }
                                 >
-                                  <span className="text-neutral-500">Actual Return: </span>
+                                  <span className="text-neutral-500">
+                                    {runOutput.testResults[selectedTestIdx].isCustom
+                                      ? 'Your Output: '
+                                      : 'Actual Return: '}
+                                  </span>
                                   <span>{runOutput.testResults[selectedTestIdx].actual}</span>
                                 </div>
                                 {runOutput.testResults[selectedTestIdx].stdout && (
@@ -2077,11 +2181,15 @@ export default function ProblemsPage() {
                 <div className="p-3 bg-neutral-50 dark:bg-[#161b22] border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between shrink-0 flex-wrap gap-2">
                   <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-mono">
                     <Terminal className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
-                    <span className="hidden sm:inline">Real Judge (Run = Sample Only • Submit = Visible + Hidden)</span>
+                    <span className="hidden sm:inline">
+                      {consoleTab === 'custom'
+                        ? 'Custom Mode (Run = Your Custom Input • Submit = Hidden Cases)'
+                        : 'Real Judge (Run = Sample Only • Submit = Visible + Hidden)'}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
-                    {/* Run Sample Tests Only */}
+                    {/* Run Sample Tests or Custom Input */}
                     <Button
                       size="sm"
                       variant="outline"
@@ -2091,7 +2199,7 @@ export default function ProblemsPage() {
                       className="bg-white dark:bg-[#21262d] hover:bg-neutral-100 dark:hover:bg-[#303030] text-neutral-800 dark:text-neutral-200 border-neutral-300 dark:border-neutral-700 shadow-xs"
                       icon={<Play className="w-3.5 h-3.5 text-amber-500" />}
                     >
-                      Run Tests
+                      {consoleTab === 'custom' ? 'Run Custom' : 'Run Tests'}
                     </Button>
 
                     {/* In-App Submit (Visible + Hidden Cases) */}

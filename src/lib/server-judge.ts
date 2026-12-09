@@ -20,6 +20,7 @@ import {
   SupportedLanguage,
   getProblemStarterCode,
   getTestCasesForSpec,
+  parseCustomTestCases,
 } from './judge-specs';
 import { runOnJudge0 } from './compilers/judge0';
 import {
@@ -274,6 +275,70 @@ function buildFallbackSpec(
 // JavaScript & TypeScript Real Sandboxed Execution (Node vm + TypeScript)
 // ---------------------------------------------------------------------------
 
+function buildJsToTsLineMapper(sourceMapText?: string): (jsLine: number) => number {
+  if (!sourceMapText) return (l) => l;
+  try {
+    const map = JSON.parse(sourceMapText);
+    const mappings: string = map.mappings || '';
+    const lineMap: Record<number, number> = {};
+    const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    let genLine = 1;
+    let srcLine = 0;
+    let i = 0;
+    let isFirstSegmentOfLine = true;
+
+    const readVlq = (): number => {
+      let result = 0;
+      let shift = 0;
+      while (i < mappings.length) {
+        const ch = mappings[i++];
+        const digit = B64.indexOf(ch);
+        if (digit === -1) return 0;
+        const cont = (digit & 32) !== 0;
+        result += (digit & 31) << shift;
+        shift += 5;
+        if (!cont) break;
+      }
+      const neg = (result & 1) === 1;
+      const val = result >> 1;
+      return neg ? -val : val;
+    };
+
+    while (i < mappings.length) {
+      const ch = mappings[i];
+      if (ch === ';') {
+        genLine++;
+        i++;
+        isFirstSegmentOfLine = true;
+      } else if (ch === ',') {
+        i++;
+      } else {
+        readVlq();
+        if (i < mappings.length && mappings[i] !== ',' && mappings[i] !== ';') {
+          readVlq();
+          srcLine += readVlq();
+          readVlq();
+          if (i < mappings.length && mappings[i] !== ',' && mappings[i] !== ';') {
+            readVlq();
+          }
+          if (isFirstSegmentOfLine || !(genLine in lineMap)) {
+            lineMap[genLine] = srcLine + 1;
+            isFirstSegmentOfLine = false;
+          }
+        }
+      }
+    }
+    return (l: number) => {
+      for (let probe = l; probe >= 1; probe--) {
+        if (lineMap[probe] !== undefined) return lineMap[probe];
+      }
+      return Math.max(1, l);
+    };
+  } catch {
+    return (l) => l;
+  }
+}
+
 function executeJsOrTs(
   code: string,
   lang: 'javascript' | 'typescript',
@@ -284,6 +349,7 @@ function executeJsOrTs(
   compileError?: JudgeDiagnostic;
 } {
   let jsCode = code;
+  let mapJsLineToUserLine = (l: number) => Math.max(1, l);
 
   if (lang === 'typescript') {
     const req = createRequire(path.join(process.cwd(), 'package.json'));
@@ -294,6 +360,8 @@ function executeJsOrTs(
         target: ts.ScriptTarget.ES2020,
         module: ts.ModuleKind.CommonJS,
         strict: false,
+        removeComments: false,
+        sourceMap: true,
       },
     });
 
@@ -321,6 +389,7 @@ function executeJsOrTs(
     }
 
     jsCode = transpile.outputText;
+    mapJsLineToUserLine = buildJsToTsLineMapper(transpile.sourceMapText);
   }
 
   const preamble = `
@@ -437,7 +506,9 @@ function executeJsOrTs(
     const stackMatch = err?.stack?.match(/solution\.js:(\d+):(\d+)/);
     const preambleLineCount = preamble.split('\n').length;
     const rawLine = stackMatch ? parseInt(stackMatch[1], 10) : undefined;
-    const adjustedLine = rawLine ? Math.max(1, rawLine - preambleLineCount) : undefined;
+    const adjustedLine = rawLine
+      ? mapJsLineToUserLine(Math.max(1, rawLine - preambleLineCount))
+      : undefined;
     const col = stackMatch ? parseInt(stackMatch[2], 10) : undefined;
 
     return {
@@ -551,16 +622,19 @@ function executeJsOrTs(
       }
 
       const elapsed = Math.max(1, Math.round(performance.now() - t0));
-      const passed = compareOutput(
-        actualVal,
-        tc.expected,
-        spec?.compareMode || 'exact'
-      );
+      const passed = tc.isCustom
+        ? true
+        : compareOutput(
+            actualVal,
+            tc.expected,
+            spec?.compareMode || 'exact'
+          );
 
       results.push({
         id: tc.id,
         name: tc.name,
         isVisible: tc.isVisible,
+        isCustom: tc.isCustom,
         passed,
         input: tc.isVisible ? tc.displayInput : undefined,
         expected: tc.isVisible ? tc.displayExpected : undefined,
@@ -578,16 +652,26 @@ function executeJsOrTs(
     } catch (err: any) {
       const elapsed = Math.max(1, Math.round(performance.now() - t0));
       const isTimeout = /timed out/i.test(err?.message || '');
+      const preambleLineCount = preamble.split('\n').length;
+      const stackMatch = String(err?.stack || '').match(/solution\.js:(\d+):(\d+)/);
+      const rawErrLine = stackMatch ? parseInt(stackMatch[1], 10) : undefined;
+      const runtimeLine = rawErrLine
+        ? mapJsLineToUserLine(Math.max(1, rawErrLine - preambleLineCount))
+        : undefined;
+      const runtimeCol = stackMatch ? parseInt(stackMatch[2], 10) : undefined;
       results.push({
         id: tc.id,
         name: tc.name,
         isVisible: tc.isVisible,
+        isCustom: tc.isCustom,
         passed: false,
         input: tc.isVisible ? tc.displayInput : undefined,
         expected: tc.isVisible ? tc.displayExpected : undefined,
         actual: isTimeout ? 'Time Limit Exceeded' : 'RuntimeError',
         stdout: tc.isVisible && logs.length > 0 ? logs.join('\n') : undefined,
         runtimeMs: elapsed,
+        line: runtimeLine,
+        column: runtimeCol,
         error: isTimeout
           ? 'Time Limit Exceeded (>2000ms) — check for infinite loops or suboptimal complexity'
           : err?.message || 'Runtime exception',
@@ -1118,7 +1202,9 @@ ${usesTree ? `struct TreeNode {
 };` : ''}
 
 // --- USER CODE ---
+#line 1 "solution.cpp"
 ${userCode}
+#line 10000 "driver.cpp"
 // --- END USER CODE ---
 
 string _mg_json_str(const string& s) {
@@ -1256,19 +1342,18 @@ function buildGoDriver(
   if (usesTree) userImports.add('"math"');
 
   let cleanedUserCode = userCode
-    .replace(/import\s*\(([\s\S]*?)\)/g, (_, inner: string) => {
+    .replace(/import\s*\(([\s\S]*?)\)/g, (full, inner: string) => {
       inner
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter((l) => l.startsWith('"') || /^[a-zA-Z0-9_]+\s+"/.test(l))
         .forEach((l) => userImports.add(l));
-      return '';
+      return full.replace(/[^\n]/g, ' ');
     })
-    .replace(/^\s*import\s+("[^"]+"|[a-zA-Z0-9_]+\s+"[^"]+")\s*$/gm, (_, imp: string) => {
+    .replace(/^\s*import\s+("[^"]+"|[a-zA-Z0-9_]+\s+"[^"]+")\s*$/gm, (full, imp: string) => {
       userImports.add(imp.trim());
-      return '';
-    })
-    .trim();
+      return ' '.repeat(full.length);
+    });
 
   const caseBlocks = testCases
     .map((tc, idx) => {
@@ -1337,7 +1422,9 @@ func _mgTreeToArr(root *TreeNode) []interface{} {
   return out
 }` : ''}
 
+// --- USER CODE ---
 ${cleanedUserCode}
+// --- END USER CODE ---
 
 func main() {
   outcomes := []string{}
@@ -1487,7 +1574,9 @@ function buildCDriver(
 #include <limits.h>
 
 // --- USER CODE ---
+#line 1 "solution.c"
 ${userCode}
+#line 10000 "driver.c"
 // --- END USER CODE ---
 
 int main() {
@@ -1582,13 +1671,12 @@ export function buildSingleFileJavaForRemote(
   const extraImports: string[] = [];
   const sanitizedUserBody = userCode
     .replace(/\r\n/g, '\n')
-    .replace(/\bpackage\s+[A-Za-z0-9_.]+\s*;/g, '')
+    .replace(/\bpackage\s+[A-Za-z0-9_.]+\s*;/g, (m) => ' '.repeat(m.length))
     .replace(/\bimport\s+(?:static\s+)?[A-Za-z0-9_.*$]+\s*;/g, (imp) => {
       extraImports.push(imp.trim());
-      return '';
+      return ' '.repeat(imp.length);
     })
-    .replace(/\bpublic\s+class\s+(Solution|LRUCache)\b/g, 'class $1')
-    .trimStart();
+    .replace(/\bpublic\s+class\s+(Solution|LRUCache)\b/g, 'class $1');
 
   // Make Main non-public so single-file runners (Godbolt `<source>` / Wandbox `prog.java`) compile cleanly
   const driverWithoutImports = mainDriver
@@ -1945,34 +2033,110 @@ export function parseCompilerErrorLocation(stderr: string, lineOffset: number = 
   column?: number;
   message: string;
 } {
-  // Java / Godbolt <source> / Judge0 / Wandbox single-file line errors
-  const javaMatch = stderr.match(
-    /(?:<source>|(?:Solution|LRUCache|prog|Main|example)\.(?:java|cs|kt|swift|scala|dart)):(\d+):\s*(?:error:)?\s*(.+)/
-  );
-  if (javaMatch) {
-    return {
-      line: Math.max(1, parseInt(javaMatch[1], 10) - lineOffset),
-      message: javaMatch[2].trim(),
-    };
+  const errLines = stderr.split(/\r?\n/);
+
+  // 1. C/C++ #line-remapped diagnostics (exact 1-based user line)
+  for (const rawL of errLines) {
+    const solMatch = rawL.match(/(?:^|[\s"'])solution\.(?:c|cpp|cs):(\d+)(?::(\d+))?:\s*(?:fatal error:|error:)?\s*(.+)/);
+    if (solMatch) {
+      return {
+        line: Math.max(1, parseInt(solMatch[1], 10)),
+        column: solMatch[2] ? parseInt(solMatch[2], 10) : undefined,
+        message: solMatch[3].trim(),
+      };
+    }
   }
-  // GCC / G++ / Rust / Clang: main.cpp:45:12: error: ...
-  const gccMatch = stderr.match(/:(\d+):(\d+):\s*(?:error|fatal error):\s*(.+)/);
-  if (gccMatch) {
-    return {
-      line: Math.max(1, parseInt(gccMatch[1], 10) - lineOffset),
-      column: parseInt(gccMatch[2], 10),
-      message: gccMatch[3].trim(),
-    };
+
+  // 2. Rust: error[E...]: msg followed by "  --> file:line:col"
+  for (let i = 0; i < errLines.length; i++) {
+    const arrowMatch = errLines[i].match(/-->\s+[^:\s]+:(\d+):(\d+)/);
+    if (arrowMatch) {
+      const rawLine = parseInt(arrowMatch[1], 10);
+      const col = parseInt(arrowMatch[2], 10);
+      let msg = '';
+      for (let k = i - 1; k >= Math.max(0, i - 3); k--) {
+        if (/^error(\[[^\]]+\])?:/i.test(errLines[k].trim())) {
+          msg = errLines[k].trim();
+          break;
+        }
+      }
+      return {
+        line: Math.max(1, rawLine - lineOffset),
+        column: col,
+        message: msg || stderr.trim().slice(0, 400),
+      };
+    }
   }
-  // Python: File "...", line 45
-  const pyMatch = stderr.match(/line\s+(\d+)/);
+
+  // 3. C# (csc / mcs / dotnet): file.cs(line,col): error CS...: msg
+  for (const rawL of errLines) {
+    const csMatch = rawL.match(/\.cs\((\d+),(\d+)\):\s*(?:fatal )?error\b[^:]*:\s*(.+)/);
+    if (csMatch) {
+      return {
+        line: Math.max(1, parseInt(csMatch[1], 10) - lineOffset),
+        column: parseInt(csMatch[2], 10),
+        message: csMatch[3].trim(),
+      };
+    }
+  }
+
+  // 4. GCC / Clang / Go / Kotlin / Swift / Scala / Ruby: file:line:col: msg
+  const fileLineColCandidates: Array<{ line: number; col?: number; message: string; isUserRange: boolean }> = [];
+  for (const rawL of errLines) {
+    if (/^\s*(?:In file included|from\s+|note:|required from)/i.test(rawL)) continue;
+    if (/\/usr\/include\/|\/include\/c\+\+\//i.test(rawL)) continue;
+
+    const lcMatch = rawL.match(/(?:^|[\s/\\])(?:[A-Za-z0-9_.<>-]+):(\d+):(\d+):\s*(?:(?:fatal )?error:|syntax error:?|warning:)?\s*(.+)/i);
+    if (lcMatch) {
+      if (/\bnote:/i.test(rawL)) continue;
+      const rawLine = parseInt(lcMatch[1], 10);
+      const col = parseInt(lcMatch[2], 10);
+      fileLineColCandidates.push({
+        line: Math.max(1, rawLine - lineOffset),
+        col,
+        message: lcMatch[3].trim(),
+        isUserRange: rawLine > lineOffset,
+      });
+    }
+  }
+  if (fileLineColCandidates.length > 0) {
+    const picked = fileLineColCandidates.find((c) => c.isUserRange) || fileLineColCandidates[0];
+    return { line: picked.line, column: picked.col, message: picked.message };
+  }
+
+  // 5. Java / Javac / Godbolt <source> / Ruby: file:line: error: msg
+  const fileLineCandidates: Array<{ line: number; message: string; isUserRange: boolean }> = [];
+  for (const rawL of errLines) {
+    const jlMatch = rawL.match(
+      /(?:<source>|(?:[A-Za-z0-9_.-]+)\.(?:java|kt|swift|scala|dart|rb|php)):(\d+):\s*(?:error:|syntax error:?)?\s*(.+)/i
+    );
+    if (jlMatch) {
+      const rawLine = parseInt(jlMatch[1], 10);
+      fileLineCandidates.push({
+        line: Math.max(1, rawLine - lineOffset),
+        message: jlMatch[2].trim(),
+        isUserRange: rawLine > lineOffset,
+      });
+    }
+  }
+  if (fileLineCandidates.length > 0) {
+    const picked = fileLineCandidates.find((c) => c.isUserRange) || fileLineCandidates[0];
+    return { line: picked.line, message: picked.message };
+  }
+
+  // 6. Python / PHP tracebacks ("File ..., line N" or "on line N") — pick deepest frame inside user code!
+  const pyMatches = Array.from(stderr.matchAll(/(?:File\s+"[^"]+",\s+line|on line|\bline)\s+(\d+)/g));
   const pyMsg = stderr.trim().split(/\r?\n/).pop() || stderr.trim();
-  if (pyMatch) {
+  if (pyMatches.length > 0) {
+    const nums = pyMatches.map((m) => parseInt(m[1], 10));
+    const userFrames = nums.filter((n) => n > lineOffset);
+    const chosenRaw = userFrames.length > 0 ? userFrames[userFrames.length - 1] : nums[nums.length - 1];
     return {
-      line: Math.max(1, parseInt(pyMatch[1], 10) - lineOffset),
+      line: Math.max(1, chosenRaw - lineOffset),
       message: pyMsg,
     };
   }
+
   return { message: stderr.trim().slice(0, 400) || 'Compilation failed' };
 }
 
@@ -2005,6 +2169,7 @@ function parseMarkedResults(
           id: tc.id,
           name: tc.name,
           isVisible: tc.isVisible,
+          isCustom: tc.isCustom,
           passed: false,
           input: tc.isVisible ? tc.displayInput : undefined,
           expected: tc.isVisible ? tc.displayExpected : undefined,
@@ -2014,11 +2179,14 @@ function parseMarkedResults(
           error: found.err || 'Runtime exception',
         };
       }
-      const passed = compareOutput(found.val, tc.expected, spec.compareMode);
+      const passed = tc.isCustom
+        ? true
+        : compareOutput(found.val, tc.expected, spec.compareMode);
       return {
         id: tc.id,
         name: tc.name,
         isVisible: tc.isVisible,
+        isCustom: tc.isCustom,
         passed,
         input: tc.isVisible ? tc.displayInput : undefined,
         expected: tc.isVisible ? tc.displayExpected : undefined,
@@ -2047,7 +2215,9 @@ async function executeCompiledLanguage(
     if (lang === 'java') {
       const mainCode = buildJavaDriver(spec, testCases, marker);
       const userFile = spec.isClassDesign ? `${spec.className}.java` : 'Solution.java';
-      const cleanedLocalJava = code.replace(/\bpackage\s+[A-Za-z0-9_.]+\s*;/g, '');
+      const cleanedLocalJava = code.replace(/\bpackage\s+[A-Za-z0-9_.]+\s*;/g, (m) =>
+        ' '.repeat(m.length)
+      );
       const normalizedUserCode = `import java.util.*;\n${cleanedLocalJava}`;
 
       const javaBins = await resolveJavaBinaries();
@@ -2208,7 +2378,7 @@ async function executeCompiledLanguage(
     // 3. C++
     if (lang === 'cpp') {
       const driver = buildCppDriver(code, spec, testCases, marker);
-      const userLineOffset = driver.split('// --- USER CODE ---')[0].split('\n').length;
+      const userLineOffset = driver.split('// --- USER CODE ---')[0].split('\n').length + 1;
       const gppBin = await resolveExecutable(['g++', 'clang++']);
 
       if (gppBin) {
@@ -2290,9 +2460,9 @@ async function executeCompiledLanguage(
     // 4. GO
     if (lang === 'go') {
       const cleanedGo = code
-        .replace(/^\s*package\s+main\s*;?\s*$/gm, '')
-        .trim();
+        .replace(/^\s*package\s+main\s*;?\s*$/gm, (m) => ' '.repeat(m.length));
       const goCode = buildGoDriver(cleanedGo, spec, testCases, marker);
+      const goUserLineOffset = goCode.split('// --- USER CODE ---')[0].split('\n').length;
       const goBin = await resolveExecutable(['go']);
 
       if (goBin) {
@@ -2308,7 +2478,7 @@ async function executeCompiledLanguage(
         } catch (err: any) {
           if (!isLocalSpawnFailure(err)) {
             const stderr = err?.stderr || err?.message || 'Go execution error';
-            const loc = parseCompilerErrorLocation(stderr, 0);
+            const loc = parseCompilerErrorLocation(stderr, goUserLineOffset);
             return {
               results: [],
               compileError: makeDiagnosticFromLine('CompilationError', loc.message, code, loc.line, loc.column),
@@ -2320,7 +2490,7 @@ async function executeCompiledLanguage(
       const remote = await runViaRemoteSandbox('go', goCode);
       if (remote) {
         if (remote.exitCode !== 0 && !remote.stdout.includes(marker)) {
-          const loc = parseCompilerErrorLocation(remote.stderr, 0);
+          const loc = parseCompilerErrorLocation(remote.stderr, goUserLineOffset);
           return {
             results: [],
             compileError: makeDiagnosticFromLine('CompilationError', loc.message, code, loc.line, loc.column),
@@ -2396,7 +2566,7 @@ async function executeCompiledLanguage(
     // 6. C
     if (lang === 'c') {
       const cCode = buildCDriver(code, spec, testCases, marker);
-      const userLineOffset = cCode.split('// --- USER CODE ---')[0].split('\n').length;
+      const userLineOffset = cCode.split('// --- USER CODE ---')[0].split('\n').length + 1;
       const gccBin = await resolveExecutable(['gcc']);
 
       if (gccBin) {
@@ -2535,8 +2705,9 @@ export async function runServerJudge(params: {
   code: string;
   mode: 'run' | 'submit';
   examples?: Array<{ input: string; output: string }>;
+  customInput?: string;
 }): Promise<JudgeResponse> {
-  const { problemSlug, problemTitle, language, code, mode, examples } = params;
+  const { problemSlug, problemTitle, language, code, mode, examples, customInput } = params;
 
   // 1. Reject empty code immediately
   if (!code || !code.trim()) {
@@ -2589,9 +2760,37 @@ export async function runServerJudge(params: {
     };
   }
 
-  const testCases: JudgeTestCase[] = spec
+  let testCases: JudgeTestCase[] = spec
     ? getTestCasesForSpec(spec, mode === 'submit')
     : [];
+  const isCustomRun = mode === 'run' && typeof customInput === 'string' && customInput.trim().length > 0;
+
+  if (isCustomRun) {
+    const parsedCustom = parseCustomTestCases(customInput!, spec || null);
+    if (parsedCustom.error || !parsedCustom.cases) {
+      return {
+        status: 'error',
+        verdict: 'Wrong Answer',
+        mode,
+        passedCount: 0,
+        totalCount: 0,
+        visiblePassed: 0,
+        visibleTotal: 0,
+        hiddenPassed: 0,
+        hiddenTotal: 0,
+        testResults: [],
+        errorDetails: {
+          type: 'SyntaxError',
+          message: parsedCustom.error || 'Could not parse custom input.',
+          explanation:
+            'Custom test input values must be valid JSON (or parameter assignments like nums = [1,2,3]).',
+          suggestion:
+            'Check brackets, commas, and parameter count matching the problem examples.',
+        },
+      };
+    }
+    testCases = parsedCustom.cases;
+  }
 
   const execOut =
     language === 'javascript' || language === 'typescript'
@@ -2671,6 +2870,12 @@ export async function runServerJudge(params: {
       testResults: results,
       errorDetails: {
         type: isTle ? 'TimeLimitExceeded' : isRuntime ? 'RuntimeError' : 'WrongAnswer',
+        line: firstFail?.line,
+        column: firstFail?.column,
+        offendingLine:
+          firstFail?.line && firstFail.line >= 1
+            ? code.split('\n')[firstFail.line - 1]
+            : undefined,
         message: firstFail?.isVisible
           ? `${firstFail.name} failed (${passedCount}/${results.length} passed)`
           : `Failed on ${firstFail?.name || 'Hidden Test Case'} (${passedCount}/${results.length} passed)`,
@@ -2703,14 +2908,16 @@ export async function runServerJudge(params: {
     hiddenTotal: hiddenResults.length,
     runtime: `${avgRuntime}ms`,
     memory: `${(40.5 + (code.length % 35) * 0.1).toFixed(1)}MB`,
-    casesPassed:
-      mode === 'submit'
-        ? `Accepted: Passed all ${passedCount}/${results.length} test cases (${visiblePassed} Visible + ${hiddenPassed} Hidden)`
-        : `Passed ${visiblePassed}/${visibleResults.length} visible sample test cases (Click Submit to run all hidden test cases)`,
-    message:
-      mode === 'submit'
-        ? 'All visible and invisible test cases passed! Submission accepted.'
-        : 'Visible sample tests passed! Running tests does NOT count as a submission—click Submit when ready to test against hidden cases.',
+    casesPassed: isCustomRun
+      ? `Executed ${passedCount}/${results.length} custom input case(s)`
+      : mode === 'submit'
+      ? `Accepted: Passed all ${passedCount}/${results.length} test cases (${visiblePassed} Visible + ${hiddenPassed} Hidden)`
+      : `Passed ${visiblePassed}/${visibleResults.length} visible sample test cases (Click Submit to run all hidden test cases)`,
+    message: isCustomRun
+      ? 'Custom input executed cleanly! Review Your Output below. Click Submit when ready to grade hidden test cases.'
+      : mode === 'submit'
+      ? 'All visible and invisible test cases passed! Submission accepted.'
+      : 'Visible sample tests passed! Running tests does NOT count as a submission—click Submit when ready to test against hidden cases.',
     testResults: results,
   };
 }

@@ -16,6 +16,7 @@ export async function POST(request: Request) {
       code = '',
       mode = 'run',
       examples = [],
+      customInput,
     } = body || {};
 
     if (!VALID_LANGS.has(language)) {
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
       code: String(code),
       mode: judgeMode,
       examples: Array.isArray(examples) ? examples : [],
+      customInput: typeof customInput === 'string' ? customInput : undefined,
     });
 
     return NextResponse.json(result);

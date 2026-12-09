@@ -70,6 +70,7 @@ export interface JudgeTestCaseOutcome {
   id: string;
   name: string;
   isVisible: boolean;
+  isCustom?: boolean;
   passed: boolean;
   input?: string;
   expected?: string;
@@ -77,6 +78,8 @@ export interface JudgeTestCaseOutcome {
   stdout?: string;
   runtimeMs: number;
   error?: string;
+  line?: number;
+  column?: number;
 }
 
 export interface JudgeResponse {
@@ -140,6 +143,7 @@ export interface JudgeTestCase {
   args: any[];
   expected: any;
   isVisible: boolean;
+  isCustom?: boolean;
   displayInput: string;
   displayExpected: string;
 }
@@ -1029,6 +1033,126 @@ export function getTestCasesForSpec(
   }));
 
   return [...visible, ...hidden];
+}
+
+export function formatCustomInputTemplate(
+  spec: ProblemJudgeSpec | null | undefined,
+  examples?: Array<{ input: string; output: string }>
+): string {
+  if (spec && spec.visibleCases.length > 0) {
+    const firstArgs = spec.visibleCases[0].args;
+    return spec.params
+      .map((p, idx) => `${p.name} = ${JSON.stringify(firstArgs[idx])}`)
+      .join('\n');
+  }
+  if (examples && examples.length > 0 && examples[0].input) {
+    return examples[0].input;
+  }
+  return '';
+}
+
+function parseFlexibleJsonLiteral(rawToken: string): { ok: true; value: any } | { ok: false; reason: string } {
+  const trimmed = rawToken.trim();
+  if (!trimmed) return { ok: false, reason: 'Empty value' };
+  const normalized = trimmed
+    .replace(/\bTrue\b/g, 'true')
+    .replace(/\bFalse\b/g, 'false')
+    .replace(/\bNone\b/g, 'null');
+  try {
+    return { ok: true, value: JSON.parse(normalized) };
+  } catch {
+    if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
+      try {
+        return { ok: true, value: trimmed.slice(1, -1) };
+      } catch {
+        // fall through
+      }
+    }
+    return { ok: false, reason: `Invalid JSON literal: ${trimmed}` };
+  }
+}
+
+export function parseCustomTestCases(
+  rawInput: string,
+  spec: ProblemJudgeSpec | null | undefined
+): { cases?: JudgeTestCase[]; error?: string } {
+  const cleaned = rawInput.trim();
+  if (!cleaned) {
+    return { error: 'Custom input is empty. Provide one parameter per line (e.g. nums = [1,2,3]).' };
+  }
+
+  // Split optional "---" case separators or batch every paramCount lines
+  const paramCount = Math.max(1, spec?.params.length ?? 0);
+  const rawLines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && l !== '---');
+
+  if (spec && spec.params.length > 0) {
+    if (rawLines.length % paramCount !== 0) {
+      return {
+        error: `Expected a multiple of ${paramCount} non-empty line(s) (${spec.params
+          .map((p) => p.name)
+          .join(', ')}), got ${rawLines.length}.`,
+      };
+    }
+
+    const cases: JudgeTestCase[] = [];
+    for (let base = 0, caseIdx = 1; base < rawLines.length; base += paramCount, caseIdx++) {
+      const args: any[] = [];
+      for (let pIdx = 0; pIdx < paramCount; pIdx++) {
+        const rawLine = rawLines[base + pIdx];
+        const eqMatch = rawLine.match(/^[a-zA-Z_$][a-zA-Z0-9_$]*\s*=\s*(.+)$/);
+        const valuePart = eqMatch ? eqMatch[1] : rawLine;
+        const parsed = parseFlexibleJsonLiteral(valuePart);
+        if (!parsed.ok) {
+          return {
+            error: `Custom Case ${caseIdx} (${spec.params[pIdx].name}): ${parsed.reason}`,
+          };
+        }
+        args.push(parsed.value);
+      }
+
+      cases.push({
+        id: `${spec.slug}-custom-${caseIdx}`,
+        name: `Custom Case ${caseIdx}`,
+        args,
+        expected: undefined,
+        isVisible: true,
+        isCustom: true,
+        displayInput: fmtInput(spec.params, args),
+        displayExpected: '(Custom Output)',
+      });
+    }
+    return { cases };
+  }
+
+  // Fallback for unknown custom problems: each line (or comma-assigned pairs) is 1 case
+  const args: any[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const rawLine = rawLines[i];
+    const eqMatch = rawLine.match(/^[a-zA-Z_$][a-zA-Z0-9_$]*\s*=\s*(.+)$/);
+    const parsed = parseFlexibleJsonLiteral(eqMatch ? eqMatch[1] : rawLine);
+    if (!parsed.ok) {
+      return { error: `Line ${i + 1}: ${parsed.reason}` };
+    }
+    args.push(parsed.value);
+  }
+
+  return {
+    cases: [
+      {
+        id: 'custom-1',
+        name: 'Custom Case 1',
+        args,
+        expected: undefined,
+        isVisible: true,
+        isCustom: true,
+        displayInput: rawLines.join(', '),
+        displayExpected: '(Custom Output)',
+      },
+    ],
+  };
 }
 
 function tsType(t: ParamType | ReturnType): string {
