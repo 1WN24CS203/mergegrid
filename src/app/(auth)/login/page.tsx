@@ -21,6 +21,7 @@ function getSafeRedirect(rawRedirect: string | null): string {
 function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
@@ -29,6 +30,15 @@ function LoginForm() {
   const redirectTo = getSafeRedirect(searchParams.get('redirect'));
 
   React.useEffect(() => {
+    try {
+      const rememberedEmail = localStorage.getItem('mergegrid_remembered_email');
+      if (rememberedEmail) setEmail(rememberedEmail);
+      const pref = localStorage.getItem('mergegrid_remember_me');
+      if (pref === '0') setRememberMe(false);
+    } catch {
+      // Ignore storage errors
+    }
+
     const errorParam = searchParams.get('error');
     if (errorParam) {
       toast({
@@ -43,7 +53,7 @@ function LoginForm() {
   }, [searchParams, toast]);
 
   const handleDemoLogin = () => {
-    document.cookie = 'mergegrid_demo_session=developer; path=/; max-age=86400; SameSite=Lax';
+    document.cookie = 'mergegrid_demo_session=developer; path=/; max-age=31536000; SameSite=Lax';
     let hasSavedDemoProfile = false;
     try {
       const raw = localStorage.getItem('mergegrid_user_profile');
@@ -60,7 +70,7 @@ function LoginForm() {
       return;
     }
 
-    document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=86400; SameSite=Lax';
+    document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=31536000; SameSite=Lax';
     toast({ type: 'success', title: 'Welcome to MergeGrid!', message: 'Signed in as Developer.' });
     // Full navigation guarantees middleware + server layout see the fresh cookie on the 1st try
     window.location.assign(redirectTo);
@@ -119,6 +129,18 @@ function LoginForm() {
           toast({ type: 'info', title: 'Complete Setup', message: 'Please finish setting up your username and college.' });
           window.location.assign(`/onboarding?redirect=${encodeURIComponent(redirectTo)}`);
           return;
+        }
+
+        try {
+          if (rememberMe) {
+            localStorage.setItem('mergegrid_remembered_email', cleanEmail);
+            localStorage.setItem('mergegrid_remember_me', '1');
+          } else {
+            localStorage.removeItem('mergegrid_remembered_email');
+            localStorage.setItem('mergegrid_remember_me', '0');
+          }
+        } catch {
+          // Ignore storage errors
         }
 
         document.cookie = `mergegrid_onboarded_uid=${loggedUser.id}; path=/; max-age=31536000; SameSite=Lax`;
@@ -290,10 +312,11 @@ function LoginForm() {
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
-              defaultChecked
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
               className="w-3.5 h-3.5 rounded border-neutral-300 text-brand-600 focus:ring-brand-500"
             />
-            <span className="text-xs text-neutral-600">Remember me</span>
+            <span className="text-xs text-neutral-600">Remember me (keep signed in)</span>
           </label>
           <Link
             href="/forgot-password"

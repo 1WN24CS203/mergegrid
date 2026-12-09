@@ -83,6 +83,7 @@ export * from './gate-subjects-1-specs';
 export * from './gate-subjects-2';
 export * from './gate-subjects-2-specs';
 export * from './gate-cbt-exams';
+export * from './gate-mcq';
 
 function withDsaDataStructuresMeta(course: MicroCourse): MicroCourse {
   return {

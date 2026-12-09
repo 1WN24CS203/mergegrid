@@ -10,6 +10,43 @@ function hasSupabaseAuthCookie(allCookies: Array<{ name: string; value: string }
   );
 }
 
+function decodeSupabaseCookieUser(
+  allCookies: Array<{ name: string; value: string }>
+): { sub: string; email?: string; user_metadata?: Record<string, any> } | null {
+  try {
+    const authCookies = allCookies
+      .filter((c) => c.name.startsWith('sb-') && c.name.includes('-auth-token'))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (!authCookies.length) return null;
+    let combined = authCookies.map((c) => c.value).join('');
+    if (combined.startsWith('base64-')) {
+      combined = Buffer.from(combined.slice(7), 'base64url').toString('utf8');
+    }
+    const parsed = JSON.parse(combined);
+    const accessToken: string | undefined = parsed?.access_token;
+    if (accessToken && accessToken.split('.').length === 3) {
+      const payload = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'));
+      if (payload?.sub) {
+        return {
+          sub: payload.sub,
+          email: payload.email || parsed?.user?.email || '',
+          user_metadata: payload.user_metadata || parsed?.user?.user_metadata || {},
+        };
+      }
+    }
+    if (parsed?.user?.id) {
+      return {
+        sub: parsed.user.id,
+        email: parsed.user.email || '',
+        user_metadata: parsed.user.user_metadata || {},
+      };
+    }
+  } catch {
+    // Ignore malformed cookie fallback
+  }
+  return null;
+}
+
 async function DashboardSessionShell({ children }: { children: React.ReactNode }) {
   const cookieStore = await cookies();
   const demoCookie = cookieStore.get('mergegrid_demo_session')?.value;
@@ -47,6 +84,13 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
           userId = sessionData.session.user.id;
           userEmail = sessionData.session.user.email || '';
           userMeta = sessionData.session.user.user_metadata || {};
+        } else {
+          const fallback = decodeSupabaseCookieUser(cookieStore.getAll());
+          if (fallback?.sub) {
+            userId = fallback.sub;
+            userEmail = fallback.email || '';
+            userMeta = fallback.user_metadata || {};
+          }
         }
       }
 

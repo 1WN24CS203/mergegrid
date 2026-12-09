@@ -13,6 +13,12 @@ export function createClient() {
   const url = sanitizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
 
-  browserClient = createBrowserClient<any>(url, key);
+  browserClient = createBrowserClient<any>(url, key, {
+    cookieOptions: {
+      path: '/',
+      maxAge: 60 * 60 * 24 * 365,
+      sameSite: 'lax',
+    },
+  });
   return browserClient;
 }

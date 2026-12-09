@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Calendar,
+  Calculator,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
   Flame,
   GraduationCap,
   Layers,
+  ListChecks,
   Loader2,
   Maximize2,
   Minimize2,
@@ -36,16 +38,20 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { GateCbtSimulator } from '@/components/gate/gate-cbt-simulator';
+import { GateTopicPractice } from '@/components/gate/gate-topic-practice';
 import { createClient } from '@/lib/supabase/client';
 import {
+  ALL_GATE_TOPIC_QUESTIONS,
+  buildTopicCbtExam,
   CourseModule,
   CourseProblem,
   DSA_DATA_STRUCTURES_COURSES,
-  GATE_2027_COURSES,
   GATE_CBT_EXAMS,
   GATE_CSE_2027_START_ISO,
+  GATE_TOPIC_BANKS,
   GateCbtAttemptRecord,
   GateCbtExam,
+  GateTopicBank,
   IterationTrackId,
   MICRO_COURSES,
 } from '@/lib/micro-courses';
@@ -66,7 +72,7 @@ const COURSE_LANG_STORAGE_KEY = 'mergegrid_course_lang';
 const CUSTOM_INPUTS_STORAGE_KEY = 'mergegrid_course_custom_inputs';
 const ACTIVE_PROBLEM_STORAGE_KEY = 'mergegrid_course_active_problem';
 const GATE_EXAM_DATE_STORAGE_KEY = 'mergegrid_gate_2027_exam_date';
-const GATE_CBT_HISTORY_STORAGE_KEY = 'mergegrid_gate_2027_cbt_history';
+const GATE_CBT_HISTORY_STORAGE_KEY = 'mergegrid_gate_cbt_attempts';
 const DEFAULT_GATE_EXAM_DATE = '2027-02-06';
 
 const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
@@ -82,9 +88,6 @@ export default function MicroCoursesPage() {
   const [gateExamDate, setGateExamDate] = useState(DEFAULT_GATE_EXAM_DATE);
   const [isEditingGateDate, setIsEditingGateDate] = useState(false);
   const [nowTs, setNowTs] = useState<number>(() => new Date('2026-12-09T17:00:00+05:30').getTime());
-  const [activeCbtExam, setActiveCbtExam] = useState<GateCbtExam | null>(null);
-  const [cbtHistory, setCbtHistory] = useState<GateCbtAttemptRecord[]>([]);
-  const [gateSectionTab, setGateSectionTab] = useState<'ALL' | 'CBT' | 'SUBJECTS'>('ALL');
   const [savedResume, setSavedResume] = useState<{
     courseSlug: string;
     courseTitle: string;
@@ -107,6 +110,9 @@ export default function MicroCoursesPage() {
 
   const [solvedIds, setSolvedIds] = useState<Set<string>>(new Set());
   const [activeProblem, setActiveProblem] = useState<CourseProblem | null>(null);
+  const [activeGateTopic, setActiveGateTopic] = useState<GateTopicBank | null>(null);
+  const [activeCbtExam, setActiveCbtExam] = useState<GateCbtExam | null>(null);
+  const [gateCbtHistory, setGateCbtHistory] = useState<Record<string, GateCbtAttemptRecord>>({});
   const [selectedLang, setSelectedLang] = useState<SupportedLanguage>('cpp');
   const [userCode, setUserCode] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -126,10 +132,12 @@ export default function MicroCoursesPage() {
       if (savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate)) {
         setGateExamDate(savedDate);
       }
-      const cbtRaw = localStorage.getItem(GATE_CBT_HISTORY_STORAGE_KEY);
-      if (cbtRaw) {
-        const parsed = JSON.parse(cbtRaw);
-        if (Array.isArray(parsed)) setCbtHistory(parsed);
+      const savedHistory = localStorage.getItem(GATE_CBT_HISTORY_STORAGE_KEY);
+      if (savedHistory) {
+        const parsed = JSON.parse(savedHistory);
+        if (parsed && typeof parsed === 'object') {
+          setGateCbtHistory(parsed);
+        }
       }
     } catch {
       // Ignore storage errors
@@ -142,7 +150,7 @@ export default function MicroCoursesPage() {
   useEffect(() => {
     try {
       const savedSlug = localStorage.getItem(COURSE_SLUG_STORAGE_KEY);
-      const savedCourse = savedSlug ? MICRO_COURSES.find((c) => c.slug === savedSlug) : undefined;
+      const savedCourse = savedSlug ? DSA_DATA_STRUCTURES_COURSES.find((c) => c.slug === savedSlug) : undefined;
       const savedLang = localStorage.getItem(COURSE_LANG_STORAGE_KEY) as SupportedLanguage | null;
       if (savedLang && JUDGE_LANGUAGE_OPTIONS.some((o) => o.id === savedLang)) {
         setSelectedLang(savedLang);
@@ -151,7 +159,7 @@ export default function MicroCoursesPage() {
       let resumeProb: CourseProblem | undefined;
       let resumeCourse = savedCourse;
       if (savedActiveId) {
-        for (const c of MICRO_COURSES) {
+        for (const c of DSA_DATA_STRUCTURES_COURSES) {
           const found = c.problems.find((p) => p.id === savedActiveId);
           if (found) {
             resumeProb = found;
@@ -588,6 +596,26 @@ export default function MicroCoursesPage() {
     }
   };
 
+  const totalDsaProblems = useMemo(
+    () => DSA_DATA_STRUCTURES_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
+    []
+  );
+  const totalDsaSolved = useMemo(
+    () =>
+      DSA_DATA_STRUCTURES_COURSES.reduce(
+        (acc, mc) => acc + mc.problems.filter((p) => solvedIds.has(p.id)).length,
+        0
+      ),
+    [solvedIds]
+  );
+
+  const filteredDsaCourses = useMemo(() => {
+    if (dsaCategoryFilter === 'ALL') return DSA_DATA_STRUCTURES_COURSES;
+    if (dsaCategoryFilter === 'CHALLENGE') return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind === 'challenge');
+    if (dsaCategoryFilter === 'JAVA') return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind === 'java-special');
+    return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind !== 'challenge' && c.kind !== 'java-special');
+  }, [dsaCategoryFilter]);
+
   const gateCountdown = useMemo(() => {
     const examTargetMs = new Date(`${gateExamDate}T09:30:00+05:30`).getTime();
     const startMs = new Date(`${GATE_CSE_2027_START_ISO}T00:00:00+05:30`).getTime();
@@ -596,41 +624,66 @@ export default function MicroCoursesPage() {
     const hoursLeft = Math.floor((msLeft % 86400000) / 3600000);
     const minsLeft = Math.floor((msLeft % 3600000) / 60000);
     const elapsedDays = Math.max(1, Math.floor(Math.max(0, nowTs - startMs) / 86400000) + 1);
-    const gateTotal = GATE_2027_COURSES.reduce((acc, c) => acc + c.totalProblems, 0);
-    const gateSolved = GATE_2027_COURSES.reduce(
-      (acc, c) => acc + c.problems.filter((p) => solvedIds.has(p.id)).length,
-      0
-    );
+    const gateTotal = ALL_GATE_TOPIC_QUESTIONS.length;
+    const gateSolved = ALL_GATE_TOPIC_QUESTIONS.filter((q) => solvedIds.has(q.id)).length;
     const gateRemaining = Math.max(0, gateTotal - gateSolved);
     const dailyPace = daysLeft > 0 ? Math.max(1, Math.ceil(gateRemaining / daysLeft)) : gateRemaining;
     const pct = gateTotal > 0 ? Math.round((gateSolved / gateTotal) * 100) : 0;
     return { daysLeft, hoursLeft, minsLeft, elapsedDays, gateTotal, gateSolved, gateRemaining, dailyPace, pct };
   }, [gateExamDate, nowTs, solvedIds]);
 
-  const handleSaveCbtAttempt = (record: GateCbtAttemptRecord) => {
-    setCbtHistory((prev) => {
-      const next = [record, ...prev].slice(0, 30);
+  const handleSaveGateCbtAttempt = (record: GateCbtAttemptRecord) => {
+    setGateCbtHistory((prev) => {
+      const existing = prev[record.examId];
+      const keepBest =
+        existing && existing.score > record.score
+          ? { ...record, score: existing.score }
+          : record;
+      const next = { ...prev, [record.examId]: keepBest };
       try {
         localStorage.setItem(GATE_CBT_HISTORY_STORAGE_KEY, JSON.stringify(next));
       } catch {
-        // Ignore quota errors
+        // Ignore storage errors
       }
       return next;
     });
+    toast({
+      type: 'success',
+      title: 'GATE CBT Exam Submitted',
+      message: `${record.score}/${record.maxScore} marks (${record.correctCount} correct, ${record.wrongCount} wrong)`,
+    });
   };
 
+  // =========================================================================
+  // GATE CBT PRACTICE EXAM SIMULATOR (PURE MCQ/MSQ/NAT)
+  // =========================================================================
   if (activeCbtExam) {
     return (
       <GateCbtSimulator
         exam={activeCbtExam}
         onExit={() => setActiveCbtExam(null)}
-        onCompleteAttempt={handleSaveCbtAttempt}
+        onCompleteAttempt={handleSaveGateCbtAttempt}
       />
     );
   }
 
   // =========================================================================
-  // WORKBENCH VIEW (ACTIVE PROBLEM)
+  // GATE SUBJECT TOPIC PRACTICE (100+ MCQ/MSQ/NAT PER TOPIC, NO CODING)
+  // =========================================================================
+  if (activeGateTopic) {
+    return (
+      <GateTopicPractice
+        topic={activeGateTopic}
+        solvedIds={solvedIds}
+        onMarkSolved={markProblemSolved}
+        onExit={() => setActiveGateTopic(null)}
+        onLaunchCbtExam={(topic, limit) => setActiveCbtExam(buildTopicCbtExam(topic, limit))}
+      />
+    );
+  }
+
+  // =========================================================================
+  // WORKBENCH VIEW (ACTIVE DSA PROBLEM)
   // =========================================================================
   if (activeProblem) {
     const mod = moduleMap.get(activeProblem.moduleId);
@@ -1100,26 +1153,6 @@ export default function MicroCoursesPage() {
   // =========================================================================
   // LEVEL 1: COURSES & SUB-COURSES HUB
   // =========================================================================
-  const totalDsaProblems = useMemo(
-    () => DSA_DATA_STRUCTURES_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
-    []
-  );
-  const totalDsaSolved = useMemo(
-    () =>
-      DSA_DATA_STRUCTURES_COURSES.reduce(
-        (acc, mc) => acc + mc.problems.filter((p) => solvedIds.has(p.id)).length,
-        0
-      ),
-    [solvedIds]
-  );
-
-  const filteredDsaCourses = useMemo(() => {
-    if (dsaCategoryFilter === 'ALL') return DSA_DATA_STRUCTURES_COURSES;
-    if (dsaCategoryFilter === 'CHALLENGE') return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind === 'challenge');
-    if (dsaCategoryFilter === 'JAVA') return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind === 'java-special');
-    return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind !== 'challenge' && c.kind !== 'java-special');
-  }, [dsaCategoryFilter]);
-
   if (!selectedCourseSlug) {
     const dsaPct = totalDsaProblems > 0 ? Math.round((totalDsaSolved / totalDsaProblems) * 100) : 0;
 
@@ -1193,21 +1226,15 @@ export default function MicroCoursesPage() {
                 size="sm"
                 onClick={() => {
                   setSelectedProgram('gate-cse-2027');
-                  for (const gc of GATE_2027_COURSES) {
-                    const todo = gc.problems.find((p) => !solvedIds.has(p.id));
-                    if (todo) {
-                      handleCourseSelect(gc.slug);
-                      openProblem(todo);
-                      return;
-                    }
-                  }
-                  handleCourseSelect(GATE_2027_COURSES[0].slug);
-                  openProblem(GATE_2027_COURSES[0].problems[0]);
+                  const nextTopic =
+                    GATE_TOPIC_BANKS.find((tb) => tb.questions.some((q) => !solvedIds.has(q.id))) ||
+                    GATE_TOPIC_BANKS[0];
+                  setActiveGateTopic(nextTopic);
                 }}
                 className="h-8 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
               >
                 <Zap className="h-3.5 w-3.5" />
-                Practice GATE 2027
+                Practice GATE 2027 (MCQ)
               </Button>
             </div>
           </div>
@@ -1280,7 +1307,7 @@ export default function MicroCoursesPage() {
                 </div>
                 <h2 className="text-xl font-extrabold text-white">GATE CSE 2027 Prep</h2>
                 <p className="text-xs text-[#8B949E] leading-relaxed">
-                  {GATE_2027_COURSES.length} Subject Courses ({gateCountdown.gateTotal} coding problems) + {GATE_CBT_EXAMS.length} CBT Mock Exams (MCQ/MSQ/NAT, Virtual Scientific Calc &amp; TCS iON Palette).
+                  100% pure GATE objective format (MCQ · MSQ · NAT — zero coding): 12 GATE subjects with 100+ questions per topic (1,200+ total) + TCS iON CBT Practice Exams.
                 </p>
               </div>
               <Badge className="shrink-0 border-rose-500/30 bg-rose-500/15 text-rose-300 font-mono">
@@ -1289,7 +1316,7 @@ export default function MicroCoursesPage() {
             </div>
             <div className="mt-4 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                <span>{GATE_2027_COURSES.length} Subjects • {GATE_CBT_EXAMS.length} CBT Exams • {gateCountdown.dailyPace}/day Pace</span>
+                <span>{GATE_TOPIC_BANKS.length} Topics (100 Qs/topic) • {GATE_CBT_EXAMS.length} CBT Mocks</span>
                 <span className="text-rose-300 font-semibold">{gateCountdown.pct}%</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
@@ -1553,24 +1580,27 @@ export default function MicroCoursesPage() {
             </div>
           </div>
         ) : (
-          /* GATE CSE 2027 PREP PROGRAM VIEW */
+          /* GATE CSE 2027 PREP PROGRAM VIEW — PURE MCQ / MSQ / NAT + CBT SIMULATOR */
           <div className="space-y-6 rounded-2xl border border-rose-500/30 bg-[#121016] p-5 sm:p-6">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between border-b border-[#30363D] pb-5">
               <div className="space-y-2 max-w-2xl">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge className="border-rose-500/40 bg-rose-500/15 text-rose-300 gap-1">
                     <GraduationCap className="h-3.5 w-3.5" />
-                    GATE CSE 2027 Intensive Track
+                    GATE CSE 2027 · Pure Objective Track
+                  </Badge>
+                  <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-mono text-[11px]">
+                    MCQ · MSQ · NAT (Zero Coding)
                   </Badge>
                   <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[11px]">
                     Started Dec 9, 2026 • Target {gateExamDate}
                   </Badge>
                 </div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-white">
-                  GATE CSE 2027 Complete Prep ({GATE_2027_COURSES.length} Subjects + CBT Mock Simulator)
+                  GATE CSE 2027 Prep — 12 Subjects × 100+ MCQs &amp; CBT Exams
                 </h1>
                 <p className="text-sm text-[#C9D1D9]/80">
-                  Simulate actual GATE TCS iON CBT Mock Exams (180-min full 65Q/100M papers + subject sprints with Scientific Calculator &amp; Virtual NAT Keypad) and practice subject-wise coding simulators across all 10 official subjects.
+                  Practice authentic GATE format across all 12 subjects ({ALL_GATE_TOPIC_QUESTIONS.length} MCQ, MSQ &amp; NAT questions with GATE Scientific Calculator &amp; step-by-step explanations) plus timed TCS iON CBT Mock Exams.
                 </p>
               </div>
 
@@ -1582,189 +1612,179 @@ export default function MicroCoursesPage() {
                 </div>
                 <div className="rounded-xl border border-amber-500/30 bg-[#0D1117] px-4 py-3 text-center">
                   <div className="font-mono text-2xl font-extrabold text-amber-300">{gateCountdown.dailyPace}/d</div>
-                  <div className="text-[10px] uppercase tracking-wider text-[#8B949E]">Target Pace</div>
+                  <div className="text-[10px] uppercase tracking-wider text-[#8B949E]">Questions/Day</div>
                 </div>
                 <div className="rounded-xl border border-emerald-500/30 bg-[#0D1117] px-4 py-3 text-center">
                   <div className="font-mono text-2xl font-extrabold text-emerald-400">
                     {gateCountdown.gateSolved}/{gateCountdown.gateTotal}
                   </div>
-                  <div className="text-[10px] uppercase tracking-wider text-[#8B949E]">Coding Solved</div>
+                  <div className="text-[10px] uppercase tracking-wider text-[#8B949E]">MCQs Solved</div>
                 </div>
               </div>
             </div>
 
-            {/* Section Tabs: All / CBT Exams / 10 Subject Courses */}
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  { id: 'ALL', label: `All GATE Modules (${GATE_CBT_EXAMS.length} CBT Exams + ${GATE_2027_COURSES.length} Subjects)` },
-                  { id: 'CBT', label: `GATE CBT Mock Exams (${GATE_CBT_EXAMS.length})` },
-                  { id: 'SUBJECTS', label: `Subject Coding Tracks (${GATE_2027_COURSES.length})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setGateSectionTab(tab.id)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    gateSectionTab === tab.id
-                      ? 'border-rose-500 bg-rose-500/15 text-rose-300'
-                      : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {/* CBT PRACTICE EXAMS SECTION */}
-            {(gateSectionTab === 'ALL' || gateSectionTab === 'CBT') && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                    <FileText className="h-4 w-4" />
-                    GATE CSE 2027 CBT Practice Exams (Actual TCS iON Simulator · MCQ / MSQ / NAT + Virtual Keypad &amp; Calc)
+            {/* Section 1: TCS iON GATE CBT Practice Exams */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Calculator className="h-4 w-4 text-amber-400" />
+                  <h2 className="text-base font-bold text-white">
+                    GATE CBT Practice Exams (Actual TCS iON Exam Simulator)
                   </h2>
-                  {cbtHistory.length > 0 && (
-                    <span className="font-mono text-xs text-emerald-400">
-                      Attempts Logged: {cbtHistory.length} • Latest: {cbtHistory[0].score.toFixed(2)}/{cbtHistory[0].maxScore}
-                    </span>
-                  )}
                 </div>
+                <span className="text-xs text-[#8B949E]">
+                  Scientific Calculator · Virtual NAT Keypad · MSQ · 5-State Question Palette · Auto-Submit
+                </span>
+              </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                  {GATE_CBT_EXAMS.map((exam) => {
-                    const attempts = cbtHistory.filter((a) => a.examId === exam.id);
-                    const best = attempts.length ? Math.max(...attempts.map((a) => a.score)) : null;
-                    const isFull = exam.questions.length === 65;
-
-                    return (
-                      <div
-                        key={exam.id}
-                        className={`flex flex-col justify-between rounded-xl border p-5 transition-all ${
-                          isFull
-                            ? 'border-amber-500/40 bg-gradient-to-br from-[#231914] via-[#161B22] to-[#1A131A]'
-                            : 'border-[#30363D] bg-[#161B22]'
-                        }`}
-                      >
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={`rounded-md border px-2.5 py-0.5 font-mono text-[11px] font-bold ${
-                                isFull
-                                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                                  : 'border-rose-500/30 bg-rose-500/15 text-rose-300'
-                              }`}
-                            >
-                              {exam.badge}
-                            </span>
-                            <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-[11px] text-[#C9D1D9]">
-                              {exam.durationMinutes} min
-                            </Badge>
-                          </div>
-                          <h3 className="text-base font-bold text-white">{exam.title}</h3>
-                          <p className="text-xs text-[#8B949E] leading-relaxed">{exam.subtitle}</p>
-                        </div>
-
-                        <div className="mt-4 pt-3 border-t border-[#30363D] space-y-2.5">
-                          <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                            <span>{exam.questions.length} Qs • {exam.totalMarks} Marks</span>
-                            {best !== null ? (
-                              <span className="text-emerald-400 font-bold">
-                                Best: {best.toFixed(2)}/{exam.totalMarks}
-                              </span>
-                            ) : (
-                              <span>Not attempted</span>
-                            )}
-                          </div>
-                          <Button
-                            size="sm"
-                            onClick={() => setActiveCbtExam(exam)}
-                            className={`w-full text-xs font-bold gap-1.5 cursor-pointer ${
-                              isFull
-                                ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                                : 'bg-rose-600 hover:bg-rose-500 text-white'
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {GATE_CBT_EXAMS.map((exam) => {
+                  const attempt = gateCbtHistory[exam.id];
+                  const isFullMock = exam.questions.length >= 65;
+                  return (
+                    <button
+                      key={exam.id}
+                      onClick={() => setActiveCbtExam(exam)}
+                      className={`group flex flex-col justify-between rounded-xl border p-5 text-left transition-all hover:-translate-y-0.5 cursor-pointer ${
+                        isFullMock
+                          ? 'border-amber-500/40 bg-gradient-to-br from-[#231912] via-[#161B22] to-[#121620] hover:border-amber-400'
+                          : 'border-[#30363D] bg-[#161B22] hover:border-violet-500/70 hover:bg-[#191625]'
+                      }`}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge
+                            className={`font-mono text-[10px] ${
+                              isFullMock
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                                : 'border-violet-500/30 bg-violet-500/15 text-violet-300'
                             }`}
                           >
-                            <Play className="h-3.5 w-3.5" />
-                            Launch GATE CBT Exam
-                          </Button>
+                            {exam.badge}
+                          </Badge>
+                          <span className="text-xs font-mono text-[#8B949E]">
+                            {exam.durationMinutes} min
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-bold text-white group-hover:text-amber-300 transition-colors">
+                          {exam.title}
+                        </h3>
+                        <p className="text-xs text-[#8B949E] leading-relaxed">{exam.subtitle}</p>
+                      </div>
+
+                      <div className="mt-4 pt-3 border-t border-[#30363D] flex items-center justify-between text-xs">
+                        {attempt ? (
+                          <span className="font-mono font-semibold text-emerald-400">
+                            Best: {attempt.score}/{attempt.maxScore}
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[#8B949E]">
+                            {exam.questions.length} Qs · {exam.totalMarks} Marks
+                          </span>
+                        )}
+                        <span className="font-semibold text-amber-300 flex items-center gap-1">
+                          Launch CBT <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Section 2: All 12 GATE Topics — 100+ Pure MCQ/MSQ/NAT Questions Each */}
+            <div className="space-y-3 pt-2 border-t border-[#30363D]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ListChecks className="h-4 w-4 text-rose-400" />
+                  <h2 className="text-base font-bold text-white">
+                    Subject-Wise Objective Practice ({GATE_TOPIC_BANKS.length} Topics · 100+ Qs Each)
+                  </h2>
+                </div>
+                <span className="text-xs text-[#8B949E]">
+                  Click any topic to solve MCQs/MSQs/NATs interactively or launch a timed Topic CBT
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {GATE_TOPIC_BANKS.map((topic, idx) => {
+                  const total = topic.questions.length;
+                  const solved = topic.questions.filter((q) => solvedIds.has(q.id)).length;
+                  const pct = total > 0 ? Math.round((solved / total) * 100) : 0;
+                  const mcqCnt = topic.questions.filter((q) => q.type === 'MCQ').length;
+                  const msqCnt = topic.questions.filter((q) => q.type === 'MSQ').length;
+                  const natCnt = topic.questions.filter((q) => q.type === 'NAT').length;
+
+                  return (
+                    <div
+                      key={topic.id}
+                      onClick={() => setActiveGateTopic(topic)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setActiveGateTopic(topic);
+                        }
+                      }}
+                      className="group flex flex-col justify-between rounded-xl border border-[#30363D] bg-[#161B22] p-5 text-left transition-all hover:-translate-y-0.5 hover:border-rose-500/70 hover:bg-[#1C1822] cursor-pointer"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-300">
+                            TOPIC {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-emerald-300">
+                            {solved}/{total} Qs
+                          </Badge>
+                        </div>
+                        <h3 className="text-base font-bold text-white group-hover:text-rose-300 transition-colors">
+                          {topic.title}
+                        </h3>
+                        <p className="text-xs text-[#8B949E] leading-relaxed">{topic.description}</p>
+                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                          <span className="rounded bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 text-sky-300">
+                            MCQ: {mcqCnt}
+                          </span>
+                          <span className="rounded bg-fuchsia-500/10 border border-fuchsia-500/20 px-2 py-0.5 text-fuchsia-300">
+                            MSQ: {msqCnt}
+                          </span>
+                          <span className="rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-emerald-300">
+                            NAT: {natCnt}
+                          </span>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
 
-            {/* 10 SUBJECT-WISE GATE CODING COURSES SECTION */}
-            {(gateSectionTab === 'ALL' || gateSectionTab === 'SUBJECTS') && (
-              <div className="space-y-3">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
-                  <Layers className="h-4 w-4" />
-                  Subject-Wise GATE Practice Courses ({GATE_2027_COURSES.length} Subjects • {gateCountdown.gateTotal} Runnable Coding Problems)
-                </h2>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                  {GATE_2027_COURSES.map((gc, idx) => {
-                    const gcSolved = gc.problems.filter((p) => solvedIds.has(p.id)).length;
-                    const gcPct = Math.round((gcSolved / gc.totalProblems) * 100);
-                    return (
-                      <button
-                        key={gc.id}
-                        onClick={() => handleCourseSelect(gc.slug, 'ALL')}
-                        className="group flex flex-col justify-between rounded-xl border border-[#30363D] bg-[#161B22] p-5 text-left transition-all hover:-translate-y-0.5 hover:border-rose-500/70 hover:bg-[#1C1822] cursor-pointer"
-                      >
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-300">
-                              SUBJECT {String(idx + 1).padStart(2, '0')}
-                            </span>
-                            <Badge
-                              className={`font-mono text-xs ${
-                                gcSolved === gc.totalProblems
-                                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                                  : 'border-[#30363D] bg-[#0D1117] text-[#C9D1D9]'
-                              }`}
-                            >
-                              {gcSolved}/{gc.totalProblems}
-                            </Badge>
-                          </div>
-                          <h3 className="text-base font-bold text-white group-hover:text-rose-300 transition-colors">
-                            {gc.title}
-                          </h3>
-                          <p className="text-xs text-[#8B949E] leading-relaxed line-clamp-2">{gc.subtitle}</p>
-                          <div className="flex flex-wrap gap-1">
-                            {gc.modules.map((m) => (
-                              <span
-                                key={m.id}
-                                className="rounded border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[10px] text-[#C9D1D9]"
-                              >
-                                {m.title}
-                              </span>
-                            ))}
-                          </div>
+                      <div className="mt-4 pt-3 border-t border-[#30363D] space-y-2.5">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400"
+                            style={{ width: `${pct}%` }}
+                          />
                         </div>
-                        <div className="mt-4 pt-3 border-t border-[#30363D] space-y-2">
-                          <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                            <span>{gc.modules.length} Tracks • {gc.totalProblems} Qs</span>
-                            <span>{gcPct}% Complete</span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400"
-                              style={{ width: `${gcPct}%` }}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-xs font-semibold text-rose-300">
-                            <span>Open Subject Track</span>
-                            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
-                          </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-rose-300 flex items-center gap-1">
+                            <FileText className="h-3.5 w-3.5" />
+                            Practice {total} Qs
+                            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveCbtExam(buildTopicCbtExam(topic, 30));
+                            }}
+                            className="rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer"
+                          >
+                            30-Q CBT
+                          </button>
                         </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            )}
+            </div>
           </div>
         )}
       </div>
@@ -1774,8 +1794,7 @@ export default function MicroCoursesPage() {
   // =========================================================================
   // LEVEL 2: SELECTED SERIES / COURSE DETAIL & MODULE TILES
   // =========================================================================
-  const sameProgramCourses =
-    course.programId === 'gate-cse-2027' ? GATE_2027_COURSES : DSA_DATA_STRUCTURES_COURSES;
+  const sameProgramCourses = DSA_DATA_STRUCTURES_COURSES;
   const activeModule =
     selectedModuleId !== 'ALL'
       ? course.modules.find((m) => m.id === selectedModuleId) || null

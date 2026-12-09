@@ -35,7 +35,12 @@ async function resolveMiddlewareAuth(
         );
         supabaseResponse = NextResponse.next({ request });
         cookiesToSet.forEach(({ name, value, options }) =>
-          supabaseResponse.cookies.set(name, value, options)
+          supabaseResponse.cookies.set(name, value, {
+            ...options,
+            path: options?.path || '/',
+            maxAge: options?.maxAge ?? 60 * 60 * 24 * 365,
+            sameSite: options?.sameSite ?? 'lax',
+          })
         );
       },
     },
@@ -61,7 +66,8 @@ async function resolveMiddlewareAuth(
     // Fallback to cookie presence check on transient network issues
   }
 
-  return { isAuthenticated: false, response: supabaseResponse };
+  // Keep existing login remembered across transient offline/timeout windows if sb-*-auth-token is present
+  return { isAuthenticated: hasSupabaseAuthCookie(request), response: supabaseResponse };
 }
 
 export async function updateSession(request: NextRequest) {
