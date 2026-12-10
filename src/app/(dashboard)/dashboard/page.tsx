@@ -7,37 +7,59 @@ async function DashboardContentLoader() {
   const cookieStore = await cookies();
   const demoCookie = cookieStore.get('mergegrid_demo_session')?.value;
 
+  const hasAuthCookie = cookieStore
+    .getAll()
+    .some((c) => c.name.startsWith('sb-') && c.name.includes('-auth-token') && Boolean(c.value));
+
   let displayName = 'Developer';
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const isConfigured = supabaseUrl && !supabaseUrl.includes('placeholder');
+  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+  const isConfigured = Boolean(supabaseUrl) && !supabaseUrl.includes('placeholder');
 
-  if (isConfigured) {
+  if (isConfigured && hasAuthCookie) {
     try {
       const supabase = await createClient();
-      const { data } = await supabase.auth.getUser();
-      const user = data?.user;
+      const claimsRes = await Promise.race([
+        supabase.auth.getClaims(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+      ]);
+      const claims = claimsRes && 'data' in claimsRes ? (claimsRes.data?.claims as Record<string, any> | undefined) : undefined;
+      let userId: string | undefined = claims?.sub;
+      let meta: Record<string, any> = claims?.user_metadata || {};
+      let email: string = claims?.email || '';
 
-      if (user) {
-        // Check profile in database
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('display_name, username')
-          .eq('id', user.id)
-          .single();
+      if (!userId) {
+        const sessionRes = await Promise.race([
+          supabase.auth.getSession(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+        ]);
+        const user = sessionRes && 'data' in sessionRes ? sessionRes.data?.session?.user : undefined;
+        if (user) {
+          userId = user.id;
+          meta = user.user_metadata || {};
+          email = user.email || '';
+        }
+      }
+
+      if (userId) {
+        const profileRes = await Promise.race([
+          supabase.from('profiles').select('display_name, username').eq('id', userId).maybeSingle(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+        ]);
+        const profile = profileRes && 'data' in profileRes ? profileRes.data : null;
 
         displayName =
           profile?.display_name ||
-          user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          user.user_metadata?.display_name ||
-          user.user_metadata?.user_name ||
-          user.user_metadata?.preferred_username ||
-          user.email?.split('@')[0] ||
+          meta?.full_name ||
+          meta?.name ||
+          meta?.display_name ||
+          meta?.user_name ||
+          meta?.preferred_username ||
+          email?.split('@')[0] ||
           'Developer';
       }
     } catch {
-      // Fallback
+      // Fallback safely
     }
   }
 

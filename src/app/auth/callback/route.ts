@@ -65,6 +65,14 @@ export async function GET(request: Request) {
             `${origin}/onboarding?redirect=${encodeURIComponent(redirect)}`
           );
           res.cookies.delete('mergegrid_onboarded_uid');
+          if (data.session?.provider_token) {
+            res.cookies.set('mg_gh_provider_token', data.session.provider_token, {
+              httpOnly: true,
+              sameSite: 'lax',
+              path: '/',
+              maxAge: 60 * 60 * 24 * 30,
+            });
+          }
           return res;
         }
 
@@ -74,6 +82,14 @@ export async function GET(request: Request) {
           maxAge: 60 * 60 * 24 * 365,
           sameSite: 'lax',
         });
+        if (data.session?.provider_token) {
+          res.cookies.set('mg_gh_provider_token', data.session.provider_token, {
+            httpOnly: true,
+            sameSite: 'lax',
+            path: '/',
+            maxAge: 60 * 60 * 24 * 30,
+          });
+        }
         return res;
       }
 

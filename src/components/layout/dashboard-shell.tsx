@@ -64,12 +64,27 @@ export function DashboardShell({ children, user }: DashboardShellProps) {
 
     try {
       const supabase = createClient();
-      await supabase.auth.signOut();
+      await Promise.race([
+        supabase.auth.signOut(),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
     } catch {
       // Ignored if supabase is not connected
     }
-    // Clear demo session cookie if set
+    // Clear demo session & onboarding cookies + fallback sb auth cookies so sign-out never loops
     document.cookie = 'mergegrid_demo_session=; path=/; max-age=0';
+    document.cookie = 'mergegrid_demo_onboarded=; path=/; max-age=0';
+    document.cookie = 'mergegrid_onboarded_uid=; path=/; max-age=0';
+    try {
+      for (const rawCookie of document.cookie.split(';')) {
+        const name = rawCookie.split('=')[0]?.trim();
+        if (name && name.startsWith('sb-') && name.includes('-auth-token')) {
+          document.cookie = `${name}=; path=/; max-age=0`;
+        }
+      }
+    } catch {
+      // Ignore
+    }
 
     toast({ type: 'info', title: 'Signed out successfully' });
     window.location.assign('/login');

@@ -18,6 +18,28 @@ function getSafeRedirect(rawRedirect: string | null): string {
   return '/dashboard';
 }
 
+function SearchParamsSync({
+  onRedirectChange,
+  onErrorParam,
+}: {
+  onRedirectChange: (redirect: string) => void;
+  onErrorParam: (errMsg: string) => void;
+}) {
+  const searchParams = useSearchParams();
+  React.useEffect(() => {
+    onRedirectChange(getSafeRedirect(searchParams.get('redirect')));
+    const errorParam = searchParams.get('error');
+    if (errorParam) {
+      onErrorParam(
+        errorParam === 'auth_failed'
+          ? 'GitHub authentication was canceled or not completed.'
+          : decodeURIComponent(errorParam)
+      );
+    }
+  }, [searchParams, onRedirectChange, onErrorParam]);
+  return null;
+}
+
 function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,9 +47,15 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
-  const searchParams = useSearchParams();
+  const [redirectTo, setRedirectTo] = useState('/dashboard');
   const { toast } = useToast();
-  const redirectTo = getSafeRedirect(searchParams.get('redirect'));
+
+  const handleErrorParam = React.useCallback(
+    (msg: string) => {
+      toast({ type: 'error', title: 'Authentication notice', message: msg });
+    },
+    [toast]
+  );
 
   React.useEffect(() => {
     try {
@@ -38,19 +66,7 @@ function LoginForm() {
     } catch {
       // Ignore storage errors
     }
-
-    const errorParam = searchParams.get('error');
-    if (errorParam) {
-      toast({
-        type: 'error',
-        title: 'Authentication notice',
-        message:
-          errorParam === 'auth_failed'
-            ? 'GitHub authentication was canceled or not completed.'
-            : decodeURIComponent(errorParam),
-      });
-    }
-  }, [searchParams, toast]);
+  }, []);
 
   const handleDemoLogin = () => {
     document.cookie = 'mergegrid_demo_session=developer; path=/; max-age=31536000; SameSite=Lax';
@@ -205,6 +221,12 @@ function LoginForm() {
 
   return (
     <div>
+      <Suspense fallback={null}>
+        <SearchParamsSync
+          onRedirectChange={setRedirectTo}
+          onErrorParam={handleErrorParam}
+        />
+      </Suspense>
       {/* Mobile logo */}
       <div className="flex justify-center lg:hidden mb-8">
         <div className="flex items-center gap-2">
@@ -345,9 +367,5 @@ function LoginForm() {
 }
 
 export default function LoginPage() {
-  return (
-    <Suspense fallback={<div className="p-8 text-center text-sm text-neutral-400">Loading sign-in...</div>}>
-      <LoginForm />
-    </Suspense>
-  );
+  return <LoginForm />;
 }

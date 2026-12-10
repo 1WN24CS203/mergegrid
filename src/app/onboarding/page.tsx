@@ -266,8 +266,8 @@ function OnboardingForm() {
             githubUrl: finalGithub,
           })
         );
-        document.cookie = `mergegrid_demo_session=${encodeURIComponent(cleanUsername)}; path=/; max-age=86400; SameSite=Lax`;
-        document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=86400; SameSite=Lax';
+        document.cookie = `mergegrid_demo_session=${encodeURIComponent(cleanUsername)}; path=/; max-age=31536000; SameSite=Lax`;
+        document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=31536000; SameSite=Lax';
         toast({
           type: 'success',
           title: `Welcome to MergeGrid, ${cleanName}!`,

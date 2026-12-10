@@ -26,6 +26,9 @@ function decodeSupabaseCookieUser(
     const accessToken: string | undefined = parsed?.access_token;
     if (accessToken && accessToken.split('.').length === 3) {
       const payload = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'));
+      if (typeof payload?.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+        return null;
+      }
       if (payload?.sub) {
         return {
           sub: payload.sub,
@@ -58,6 +61,7 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
   let userEmail = '';
   let userMeta: Record<string, any> = {};
   let profile: Record<string, any> | null = null;
+  let needsOnboarding = false;
 
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
   const isSupabaseConfigured =
@@ -66,25 +70,36 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
   if (isSupabaseConfigured && hasAuthCookie) {
     try {
       const supabase = await createClient();
+      let timedOut = false;
 
-      // Fast path: verify JWT claims first (avoids redundant remote /auth/v1/user call when possible)
+      // Fast path: verify JWT claims first (bounded timeout so slow DB/auth never freezes dashboard)
       const claimsResult = await Promise.race([
         supabase.auth.getClaims(),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+        new Promise<'TIMEOUT'>((resolve) => setTimeout(() => resolve('TIMEOUT'), 1800)),
       ]);
 
-      if (claimsResult && 'data' in claimsResult && claimsResult.data?.claims?.sub) {
+      if (claimsResult === 'TIMEOUT') {
+        timedOut = true;
+      } else if (claimsResult && 'data' in claimsResult && claimsResult.data?.claims?.sub) {
         const claims = claimsResult.data.claims as Record<string, any>;
         userId = claims.sub;
         userEmail = claims.email || '';
         userMeta = claims.user_metadata || {};
-      } else {
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session?.user) {
-          userId = sessionData.session.user.id;
-          userEmail = sessionData.session.user.email || '';
-          userMeta = sessionData.session.user.user_metadata || {};
-        } else {
+      }
+
+      if (!userId) {
+        const sessionResult = await Promise.race([
+          supabase.auth.getSession(),
+          new Promise<'TIMEOUT'>((resolve) => setTimeout(() => resolve('TIMEOUT'), 1500)),
+        ]);
+
+        if (sessionResult === 'TIMEOUT') {
+          timedOut = true;
+        } else if (sessionResult?.data?.session?.user) {
+          userId = sessionResult.data.session.user.id;
+          userEmail = sessionResult.data.session.user.email || '';
+          userMeta = sessionResult.data.session.user.user_metadata || {};
+        } else if (timedOut) {
           const fallback = decodeSupabaseCookieUser(cookieStore.getAll());
           if (fallback?.sub) {
             userId = fallback.sub;
@@ -114,10 +129,8 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
             : Boolean(profile?.college) && profile?.college !== 'Engineering Guild';
 
         if ((!hasOnboardedMeta || !hasConfiguredCollege) && !demoCookie) {
-          redirect('/onboarding');
-        }
-
-        if (!profile && profileResult !== null) {
+          needsOnboarding = true;
+        } else if (!profile && profileResult !== null) {
           // Ensure profile exists asynchronously without blocking page load
           const username =
             userMeta?.user_name ||
@@ -154,6 +167,10 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
     } catch {
       userId = null;
     }
+  }
+
+  if (needsOnboarding) {
+    redirect('/onboarding');
   }
 
   if (!userId && !demoCookie) {
