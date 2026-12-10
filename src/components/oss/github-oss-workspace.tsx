@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   CheckCircle2,
@@ -86,6 +87,15 @@ interface OpenPrItem {
   baseRef: string;
 }
 
+interface OpenIssueItem {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  author: string;
+  labels: Array<{ name: string; color: string }>;
+}
+
 interface TreeEntry {
   path: string;
   sha: string;
@@ -103,6 +113,7 @@ interface GitHubOssWorkspaceProps {
   repo: OssRepoTarget;
   ghAuth: GitHubAuthInfo;
   patToken?: string;
+  initialSection?: 'code-pr' | 'issues';
   onExit: () => void;
   onRequireAuth: () => void;
 }
@@ -140,16 +151,25 @@ export function GitHubOssWorkspace({
   repo,
   ghAuth,
   patToken,
+  initialSection = 'code-pr',
   onExit,
   onRequireAuth,
 }: GitHubOssWorkspaceProps) {
   const { toast } = useToast();
 
+  const [activeSection, setActiveSection] = useState<'code-pr' | 'issues'>(initialSection);
   const [loadingRepo, setLoadingRepo] = useState(true);
   const [liveRepo, setLiveRepo] = useState<RepoLiveDetails | null>(null);
   const [forkDetails, setForkDetails] = useState<ForkLiveDetails | null>(null);
   const [openPulls, setOpenPulls] = useState<OpenPrItem[]>([]);
+  const [openIssues, setOpenIssues] = useState<OpenIssueItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [issueTitle, setIssueTitle] = useState('');
+  const [issueBody, setIssueBody] = useState('');
+  const [issueLabels, setIssueLabels] = useState<string[]>([]);
+  const [isCreatingIssue, setIsCreatingIssue] = useState(false);
+  const [createdIssue, setCreatedIssue] = useState<OpenIssueItem | null>(null);
 
   const [files, setFiles] = useState<TreeEntry[]>([]);
   const [fileSearch, setFileSearch] = useState('');
@@ -205,6 +225,7 @@ export function GitHubOssWorkspace({
       setLiveRepo(data.repository);
       setForkDetails(data.fork);
       setOpenPulls(Array.isArray(data.openPulls) ? data.openPulls : []);
+      setOpenIssues(Array.isArray(data.openIssuesList) ? data.openIssuesList : []);
 
       // Load file tree from fork if available, else upstream default branch
       const treeOwner = data.fork?.owner || data.repository.owner;
@@ -513,6 +534,61 @@ export function GitHubOssWorkspace({
     }
   };
 
+  const toggleIssueLabel = (label: string) => {
+    setIssueLabels((prev) =>
+      prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label]
+    );
+  };
+
+  const handleRaiseIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ghAuth.connected) {
+      onRequireAuth();
+      return;
+    }
+    const cleanTitle = issueTitle.trim();
+    if (!cleanTitle) {
+      toast({ type: 'error', title: 'Issue title is required' });
+      return;
+    }
+
+    setIsCreatingIssue(true);
+    try {
+      const res = await fetch('/api/github/oss', {
+        method: 'POST',
+        headers: apiHeaders,
+        body: JSON.stringify({
+          action: 'create_issue',
+          owner: repo.owner,
+          repo: repo.name,
+          title: cleanTitle,
+          body: issueBody.trim(),
+          labels: issueLabels,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast({ type: 'error', title: 'Could not raise issue', message: data.error });
+        return;
+      }
+
+      setCreatedIssue(data.issue);
+      setOpenIssues((prev) => [data.issue, ...prev]);
+      setIssueTitle('');
+      setIssueBody('');
+      setIssueLabels([]);
+      toast({
+        type: 'success',
+        title: `Issue #${data.issue.number} Created!`,
+        message: `Raised directly on ${repo.owner}/${repo.name} on GitHub.`,
+      });
+    } catch {
+      toast({ type: 'error', title: 'Network error raising issue' });
+    } finally {
+      setIsCreatingIssue(false);
+    }
+  };
+
   const handleMergePr = async (prNumber: number) => {
     if (!ghAuth.connected) {
       onRequireAuth();
@@ -673,8 +749,187 @@ export function GitHubOssWorkspace({
         </div>
       )}
 
-      {/* Main Split Workspace: File Tree (Left) + Code Editor & PR Console (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Section Tabs: Fork/Clone/PR vs Raise Issues */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveSection('code-pr')}
+          className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
+            activeSection === 'code-pr'
+              ? 'border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+              : 'border-neutral-200 dark:border-[#30363D] bg-white dark:bg-[#161B22] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#21262D]'
+          }`}
+        >
+          <GitPullRequest className="w-4 h-4" />
+          Fork, Clone, Edit &amp; Pull Requests ({openPulls.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('issues')}
+          className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
+            activeSection === 'issues'
+              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'border-neutral-200 dark:border-[#30363D] bg-white dark:bg-[#161B22] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#21262D]'
+          }`}
+        >
+          <AlertCircle className="w-4 h-4" />
+          Raise &amp; View GitHub Issues ({openIssues.length})
+        </button>
+      </div>
+
+      {activeSection === 'issues' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Raise New Issue Form */}
+          <div className="lg:col-span-6 rounded-2xl border border-neutral-200 dark:border-[#30363D] bg-white dark:bg-[#161B22] p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-emerald-500" />
+                Raise an Issue on {repo.owner}/{repo.name}
+              </h2>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                Report a bug, request a feature, or propose an enhancement directly on GitHub.
+              </p>
+            </div>
+
+            <form onSubmit={handleRaiseIssue} className="space-y-3.5">
+              <div>
+                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                  Issue Title
+                </label>
+                <Input
+                  value={issueTitle}
+                  onChange={(e) => setIssueTitle(e.target.value)}
+                  placeholder="e.g. Bug: dark mode contrast issue on mobile sidebar"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                  Description / Steps to Reproduce
+                </label>
+                <textarea
+                  rows={5}
+                  value={issueBody}
+                  onChange={(e) => setIssueBody(e.target.value)}
+                  placeholder="Describe the issue, expected behavior, and any relevant context..."
+                  className="w-full text-xs border border-neutral-200 dark:border-[#30363D] rounded-lg p-3 bg-white dark:bg-[#0D1117] text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1.5">
+                  Labels (optional)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {['bug', 'enhancement', 'documentation', 'good first issue', 'question'].map((lbl) => {
+                    const active = issueLabels.includes(lbl);
+                    return (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => toggleIssueLabel(lbl)}
+                        className={`px-2.5 py-1 rounded-full border text-[11px] font-mono transition-colors cursor-pointer ${
+                          active
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'border-neutral-200 dark:border-[#30363D] bg-neutral-50 dark:bg-[#0D1117] text-neutral-600 dark:text-neutral-400'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <Button
+                  type="submit"
+                  disabled={isCreatingIssue}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5"
+                >
+                  {isCreatingIssue ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5" />
+                  )}
+                  {isCreatingIssue ? 'Creating Issue...' : 'Raise Issue on GitHub'}
+                </Button>
+
+                {createdIssue && (
+                  <a
+                    href={createdIssue.htmlUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                  >
+                    Issue #{createdIssue.number} Opened
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </form>
+          </div>
+
+          {/* Open Issues Feed */}
+          <div className="lg:col-span-6 rounded-2xl border border-neutral-200 dark:border-[#30363D] bg-white dark:bg-[#161B22] p-5 flex flex-col max-h-[560px]">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-bold text-neutral-900 dark:text-white">
+                Open Issues ({openIssues.length})
+              </h2>
+              <Button size="sm" variant="outline" onClick={loadRepositoryData} className="h-7 px-2 text-xs gap-1">
+                <RefreshCw className={`w-3 h-3 ${loadingRepo ? 'animate-spin' : ''}`} />
+                Refresh
+              </Button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {loadingRepo ? (
+                <div className="flex items-center justify-center py-12 text-xs text-neutral-500 gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading issues from GitHub...
+                </div>
+              ) : openIssues.length === 0 ? (
+                <p className="text-xs text-neutral-500 py-10 text-center">
+                  No open issues yet on {repo.owner}/{repo.name}.
+                </p>
+              ) : (
+                openIssues.map((iss) => (
+                  <a
+                    key={iss.number}
+                    href={iss.htmlUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block rounded-xl border border-neutral-200 dark:border-[#30363D] bg-neutral-50 dark:bg-[#0D1117] p-3 hover:border-emerald-500/50 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-semibold text-neutral-900 dark:text-white">
+                        #{iss.number} {iss.title}
+                      </span>
+                      <ExternalLink className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
+                        @{iss.author}
+                      </span>
+                      {iss.labels.map((lbl) => (
+                        <span
+                          key={lbl.name}
+                          className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
+                        >
+                          {lbl.name}
+                        </span>
+                      ))}
+                    </div>
+                  </a>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Main Split Workspace: File Tree (Left) + Code Editor & PR Console (Right) */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Cloned File Tree Explorer */}
         <div className="lg:col-span-4 rounded-2xl border border-neutral-200 dark:border-[#30363D] bg-white dark:bg-[#161B22] p-4 flex flex-col max-h-[720px]">
           <div className="flex items-center justify-between gap-2 mb-3">
@@ -1028,6 +1283,7 @@ export function GitHubOssWorkspace({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

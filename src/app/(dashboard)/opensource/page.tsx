@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   Copy,
@@ -81,6 +82,7 @@ export default function OpenSourcePage() {
   const [oauthConnecting, setOauthConnecting] = useState(false);
 
   const [activeWorkspaceRepo, setActiveWorkspaceRepo] = useState<Repo | null>(null);
+  const [workspaceSection, setWorkspaceSection] = useState<'code-pr' | 'issues'>('code-pr');
   const [copiedRepoId, setCopiedRepoId] = useState<string | null>(null);
 
   const [showSubmitModal, setShowSubmitModal] = useState(false);
@@ -289,6 +291,7 @@ export default function OpenSourcePage() {
         <GitHubOssWorkspace
           repo={activeWorkspaceRepo}
           ghAuth={ghAuth}
+          initialSection={workspaceSection}
           onExit={() => setActiveWorkspaceRepo(null)}
           onRequireAuth={() => setShowAuthModal(true)}
         />
@@ -520,7 +523,22 @@ export default function OpenSourcePage() {
                 </a>
                 <Button
                   size="sm"
-                  onClick={() => setActiveWorkspaceRepo(repo)}
+                  variant="outline"
+                  onClick={() => {
+                    setWorkspaceSection('issues');
+                    setActiveWorkspaceRepo(repo);
+                  }}
+                  className="h-8 px-2.5 text-xs gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                >
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  Raise Issue
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setWorkspaceSection('code-pr');
+                    setActiveWorkspaceRepo(repo);
+                  }}
                   className="h-8 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold gap-1.5"
                 >
                   <GitPullRequest className="w-3.5 h-3.5" />

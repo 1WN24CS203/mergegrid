@@ -131,6 +131,10 @@ export async function GET(request: NextRequest) {
       `/repos/${owner}/${repo}/pulls?state=open&per_page=10`,
       token
     );
+    const issuesRes = await ghFetch<any[]>(
+      `/repos/${owner}/${repo}/issues?state=open&per_page=15`,
+      token
+    );
 
     let forkRepo: any = null;
     let ghUserLogin: string | null = null;
@@ -190,6 +194,24 @@ export async function GET(request: NextRequest) {
             baseRef: pr.base?.ref,
             createdAt: pr.created_at,
           }))
+        : [],
+      openIssuesList: Array.isArray(issuesRes.data)
+        ? issuesRes.data
+            .filter((item: any) => !item.pull_request)
+            .map((iss: any) => ({
+              number: iss.number,
+              title: iss.title,
+              state: iss.state,
+              htmlUrl: iss.html_url,
+              author: iss.user?.login || 'contributor',
+              labels: Array.isArray(iss.labels)
+                ? iss.labels.map((l: any) => ({
+                    name: typeof l === 'string' ? l : l.name,
+                    color: typeof l === 'string' ? '6e7681' : l.color || '6e7681',
+                  }))
+                : [],
+              createdAt: iss.created_at,
+            }))
         : [],
     });
   }
@@ -627,6 +649,51 @@ export async function POST(request: NextRequest) {
       merged: Boolean(mergeRes.data?.merged),
       sha: mergeRes.data?.sha || '',
       message: mergeRes.data?.message || `Merged PR #${pullNumber}`,
+    });
+  }
+
+  if (action === 'create_issue') {
+    const title = String(body.title || '').trim();
+    const issueBody = String(body.body || '').trim();
+    const labels = Array.isArray(body.labels)
+      ? body.labels.map((l: unknown) => String(l).trim()).filter(Boolean).slice(0, 5)
+      : [];
+
+    if (!title) {
+      return NextResponse.json({ error: 'Issue title is required.' }, { status: 400 });
+    }
+
+    const issueRes = await ghFetch<any>(`/repos/${owner}/${repo}/issues`, token, {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        body: issueBody || 'Submitted from MergeGrid Open Source Hub.',
+        ...(labels.length > 0 ? { labels } : {}),
+      }),
+    });
+
+    if (!issueRes.ok) {
+      return NextResponse.json(
+        { error: issueRes.errorMessage || 'GitHub rejected issue creation (issues may be disabled or token lacks scope).' },
+        { status: issueRes.status }
+      );
+    }
+
+    return NextResponse.json({
+      issue: {
+        number: issueRes.data.number,
+        title: issueRes.data.title,
+        state: issueRes.data.state,
+        htmlUrl: issueRes.data.html_url,
+        author: issueRes.data.user?.login || ghUser,
+        labels: Array.isArray(issueRes.data.labels)
+          ? issueRes.data.labels.map((l: any) => ({
+              name: typeof l === 'string' ? l : l.name,
+              color: typeof l === 'string' ? '6e7681' : l.color || '6e7681',
+            }))
+          : [],
+        createdAt: issueRes.data.created_at,
+      },
     });
   }
 
