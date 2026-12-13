@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
+import { releaseGovernanceRoleOnAccountDelete } from '@/lib/course-governance-store';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -67,6 +68,7 @@ export async function POST(request: NextRequest) {
           await sessionClient.from('group_members').delete().eq('user_id', user.id);
           await sessionClient.from('contests').delete().eq('created_by', user.id);
           await sessionClient.from('groups').delete().eq('leader_id', user.id);
+          await sessionClient.from('course_governance_roles').delete().eq('user_id', user.id);
 
           const { data: deletedProfs } = await sessionClient
             .from('profiles')
@@ -90,6 +92,7 @@ export async function POST(request: NextRequest) {
           await adminClient.from('group_members').delete().eq('user_id', effectiveUserId);
           await adminClient.from('contests').delete().eq('created_by', effectiveUserId);
           await adminClient.from('groups').delete().eq('leader_id', effectiveUserId);
+          await adminClient.from('course_governance_roles').delete().eq('user_id', effectiveUserId);
           await adminClient.from('profiles').delete().eq('id', effectiveUserId);
 
           const { error: adminErr } = await adminClient.auth.admin.deleteUser(effectiveUserId);
@@ -107,6 +110,10 @@ export async function POST(request: NextRequest) {
       } catch {
         // User may already be removed from auth.users
       }
+    }
+
+    if (effectiveUserId) {
+      await releaseGovernanceRoleOnAccountDelete(effectiveUserId);
     }
 
     const response = NextResponse.json({

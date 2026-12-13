@@ -3,14 +3,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   Calculator,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Columns2,
   Eraser,
   Flame,
-  PanelTop,
+  ListChecks,
+  Lock,
   Play,
   PlayCircle,
   Sparkles,
@@ -20,6 +21,12 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { GateVideoPlayer } from '@/components/gate/gate-video-player';
+import { useToast } from '@/components/ui/toast';
+import {
+  GATE_VIDEO_UNLOCK_PCT,
+  readTopicVideoProgress,
+  type TopicVideoWatchState,
+} from '@/lib/micro-courses/gate-video-progress';
 import type { GateCbtQuestion, GateQuestionType, GateSubTopic } from '@/lib/micro-courses/gate-cbt-types';
 import type { GateTopicBank } from '@/lib/micro-courses/gate-mcq';
 
@@ -33,7 +40,7 @@ interface GateTopicPracticeProps {
   onExit: () => void;
   onSwitchSubTopic: (subTopic: GateSubTopic) => void;
   onLaunchCbtExam: (topic: GateSubTopic, limit?: number) => void;
-  initialShowVideo?: boolean;
+  onVideoProgressUpdated?: (topicId: string, state: TopicVideoWatchState) => void;
 }
 
 function evaluateSciExpr(raw: string): string {
@@ -106,17 +113,47 @@ export function GateTopicPractice({
   onExit,
   onSwitchSubTopic,
   onLaunchCbtExam,
-  initialShowVideo = true,
+  onVideoProgressUpdated,
 }: GateTopicPracticeProps) {
+  const { toast } = useToast();
+  const [videoProgress, setVideoProgress] = useState<TopicVideoWatchState>(() =>
+    readTopicVideoProgress(topic.id)
+  );
+  const [activeStep, setActiveStep] = useState<'video' | 'questions'>('video');
   const [filterType, setFilterType] = useState<'ALL' | GateQuestionType | 'SOLVED' | 'TODO'>('ALL');
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
   const [checkedState, setCheckedState] = useState<Record<string, boolean>>({});
   const [showCalc, setShowCalc] = useState(false);
-  const [showVideo, setShowVideo] = useState(initialShowVideo);
-  const [videoLayout, setVideoLayout] = useState<'top' | 'split'>('top');
   const [calcExpr, setCalcExpr] = useState('');
   const [calcOut, setCalcOut] = useState('0');
+
+  const isQuestionsUnlocked = videoProgress.unlocked || videoProgress.watchedPct >= GATE_VIDEO_UNLOCK_PCT;
+
+  const handleVideoProgress = (nextState: TopicVideoWatchState) => {
+    const justUnlocked = !isQuestionsUnlocked && nextState.unlocked;
+    setVideoProgress(nextState);
+    onVideoProgressUpdated?.(topic.id, nextState);
+    if (justUnlocked) {
+      toast({
+        type: 'success',
+        title: 'Questions Unlocked!',
+        message: `You watched ${nextState.watchedPct}% of "${topic.title}". Proceed to practice all ${topic.questions.length} questions.`,
+      });
+    }
+  };
+
+  const handleStepSelect = (step: 'video' | 'questions') => {
+    if (step === 'questions' && !isQuestionsUnlocked) {
+      toast({
+        type: 'error',
+        title: 'Watch Video First',
+        message: `Watch at least ${GATE_VIDEO_UNLOCK_PCT}% of the topic lecture video (${videoProgress.watchedPct}% watched so far) to unlock questions.`,
+      });
+      return;
+    }
+    setActiveStep(step);
+  };
 
   const filteredQuestions = useMemo(() => {
     return topic.questions.filter((q) => {
@@ -283,62 +320,73 @@ export function GateTopicPractice({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowVideo((v) => !v)}
-              className={`border-slate-700 text-xs cursor-pointer ${
-                showVideo
-                  ? 'bg-rose-600/20 text-rose-200 border-rose-500/50'
-                  : 'bg-slate-900 text-slate-300 hover:text-white'
-              }`}
-            >
-              <PlayCircle className="h-3.5 w-3.5 mr-1.5 text-rose-400" />
-              {showVideo ? 'Hide Video' : 'Watch Topic Video'}
-            </Button>
-            {showVideo && (
+            {/* Separated 2-Step Learning Flow Tabs */}
+            <div className="flex items-center rounded-lg border border-slate-700 bg-slate-900/90 p-0.5">
+              <button
+                type="button"
+                onClick={() => handleStepSelect('video')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeStep === 'video'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <PlayCircle className="h-3.5 w-3.5" />
+                1. Watch Video ({videoProgress.watchedPct}%)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStepSelect('questions')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeStep === 'questions'
+                    ? 'bg-emerald-600 text-white'
+                    : isQuestionsUnlocked
+                      ? 'text-emerald-300 hover:bg-emerald-500/15'
+                      : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                {isQuestionsUnlocked ? (
+                  <ListChecks className="h-3.5 w-3.5" />
+                ) : (
+                  <Lock className="h-3 w-3" />
+                )}
+                2. Questions ({topic.questions.length})
+              </button>
+            </div>
+
+            {activeStep === 'questions' && (
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setVideoLayout((l) => (l === 'top' ? 'split' : 'top'))}
-                className="hidden lg:inline-flex border-slate-700 bg-slate-900 text-slate-300 hover:text-white text-xs cursor-pointer"
-                title="Switch video layout between Top Theater and Side-by-Side"
+                onClick={() => setShowCalc((v) => !v)}
+                className={`border-slate-700 text-xs cursor-pointer ${showCalc ? 'bg-violet-600/20 text-violet-200 border-violet-500/50' : 'bg-slate-900 text-slate-300 hover:text-white'}`}
               >
-                {videoLayout === 'top' ? (
-                  <>
-                    <Columns2 className="h-3.5 w-3.5 mr-1.5 text-sky-400" />
-                    Side-by-Side
-                  </>
-                ) : (
-                  <>
-                    <PanelTop className="h-3.5 w-3.5 mr-1.5 text-sky-400" />
-                    Theater Top
-                  </>
-                )}
+                <Calculator className="h-3.5 w-3.5 mr-1.5" />
+                GATE Calculator
               </Button>
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowCalc((v) => !v)}
-              className={`border-slate-700 text-xs cursor-pointer ${showCalc ? 'bg-violet-600/20 text-violet-200 border-violet-500/50' : 'bg-slate-900 text-slate-300 hover:text-white'}`}
-            >
-              <Calculator className="h-3.5 w-3.5 mr-1.5" />
-              GATE Calculator
-            </Button>
+
             <Button
               size="sm"
+              disabled={!isQuestionsUnlocked}
               onClick={() => onLaunchCbtExam(topic, 30)}
-              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs cursor-pointer"
+              className="bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-semibold text-xs cursor-pointer"
+              title={isQuestionsUnlocked ? 'Launch 30-Q CBT Mock' : `Watch ${GATE_VIDEO_UNLOCK_PCT}% of video to unlock CBT`}
             >
-              <Play className="h-3.5 w-3.5 mr-1.5" />
+              {isQuestionsUnlocked ? (
+                <Play className="h-3.5 w-3.5 mr-1.5" />
+              ) : (
+                <Lock className="h-3 w-3 mr-1.5" />
+              )}
               30-Q CBT Mock
             </Button>
             <Button
               size="sm"
               variant="outline"
+              disabled={!isQuestionsUnlocked}
               onClick={() => onLaunchCbtExam(topic)}
-              className="border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 text-xs cursor-pointer"
+              className="border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 text-xs cursor-pointer"
+              title={isQuestionsUnlocked ? 'Launch Full CBT' : `Watch ${GATE_VIDEO_UNLOCK_PCT}% of video to unlock CBT`}
             >
               Full {topic.questions.length}-Q CBT
             </Button>
@@ -368,35 +416,69 @@ export function GateTopicPractice({
         </div>
       </header>
 
-      {/* Main Content */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
-        {showVideo && videoLayout === 'top' && (
-          <div className="lg:col-span-12">
-            <GateVideoPlayer
-              key={topic.id}
-              scopeId={topic.id}
-              topicTitle={topic.title}
-              videos={topic.videos}
-            />
-          </div>
-        )}
-
-        {showVideo && videoLayout === 'split' && (
-          <div className="lg:col-span-5 space-y-4">
-            <div className="lg:sticky lg:top-28">
-              <GateVideoPlayer
-                key={topic.id}
-                scopeId={topic.id}
-                topicTitle={topic.title}
-                videos={topic.videos}
-                compact
-              />
+      {/* Main Content: Separated Step 1 (Video) vs Step 2 (Questions) */}
+      {activeStep === 'video' ? (
+        <div className="flex-1 p-4 sm:p-6 max-w-5xl w-full mx-auto space-y-5">
+          <div className="rounded-2xl border border-slate-800 bg-[#0d1424] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                Step 1 of 2 · Learn Concept Video First
+              </div>
+              <p className="text-xs sm:text-sm text-slate-300">
+                Watch at least <strong className="text-white">{GATE_VIDEO_UNLOCK_PCT}%</strong> of the lecture video below to unlock all{' '}
+                <strong className="text-emerald-300">{topic.questions.length} objective questions</strong> and the topic CBT exam.
+              </p>
             </div>
+            <Button
+              size="sm"
+              disabled={!isQuestionsUnlocked}
+              onClick={() => setActiveStep('questions')}
+              className={`text-xs font-semibold gap-1.5 cursor-pointer ${
+                isQuestionsUnlocked
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                  : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {isQuestionsUnlocked ? (
+                <>
+                  Proceed to {topic.questions.length} Questions
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3.5 w-3.5" />
+                  Locked ({videoProgress.watchedPct}% / {GATE_VIDEO_UNLOCK_PCT}%)
+                </>
+              )}
+            </Button>
           </div>
-        )}
 
-        {/* Left/Center Question Canvas */}
-        <div className={`${showVideo && videoLayout === 'split' ? 'lg:col-span-4' : 'lg:col-span-8'} flex flex-col gap-4`}>
+          <GateVideoPlayer
+            key={topic.id}
+            scopeId={topic.id}
+            topicTitle={topic.title}
+            videos={topic.videos}
+            onProgressChange={handleVideoProgress}
+          />
+        </div>
+      ) : (
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 sm:p-6 max-w-[1520px] w-full mx-auto">
+          {/* Left/Center Question Canvas */}
+          <div className="lg:col-span-8 flex flex-col gap-4">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-emerald-200 flex items-center gap-2 font-medium">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                Step 2 of 2 · Topic Questions Unlocked ({videoProgress.watchedPct}% lecture watched)
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveStep('video')}
+                className="text-sky-300 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <PlayCircle className="h-3.5 w-3.5" />
+                Review Lecture Video
+              </button>
+            </div>
           {currentQ ? (
             <div className="rounded-2xl border border-slate-800/90 bg-[#0d1424] p-5 sm:p-6 shadow-xl">
               {/* Meta Strip */}
@@ -658,7 +740,7 @@ export function GateTopicPractice({
         </div>
 
         {/* Right Sidebar: Palette + Calculator */}
-        <div className={`${showVideo && videoLayout === 'split' ? 'lg:col-span-3' : 'lg:col-span-4'} space-y-4`}>
+        <div className="lg:col-span-4 space-y-4">
           {showCalc && (
             <div className="rounded-2xl border border-violet-500/40 bg-[#0d1424] p-4 shadow-xl">
               <div className="flex items-center justify-between mb-3">
@@ -756,7 +838,7 @@ export function GateTopicPractice({
             </div>
 
             {/* 1..100+ Grid */}
-            <div className={`grid gap-1.5 max-h-[380px] overflow-y-auto pr-1 ${showVideo && videoLayout === 'split' ? 'grid-cols-5 sm:grid-cols-6' : 'grid-cols-8 sm:grid-cols-10'}`}>
+            <div className="grid grid-cols-8 sm:grid-cols-10 gap-1.5 max-h-[380px] overflow-y-auto pr-1">
               {filteredQuestions.map((q, idx) => {
                 const isActive = idx === safeIdx;
                 const isSolved = solvedIds.has(q.id);
@@ -794,7 +876,8 @@ export function GateTopicPractice({
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

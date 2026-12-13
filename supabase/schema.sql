@@ -549,6 +549,7 @@ BEGIN
   DELETE FROM public.group_members WHERE user_id = v_uid;
   DELETE FROM public.contests WHERE created_by = v_uid;
   DELETE FROM public.groups WHERE leader_id = v_uid;
+  DELETE FROM public.course_governance_roles WHERE user_id = v_uid;
   DELETE FROM public.profiles WHERE id = v_uid;
 
   -- Try deleting auth.users inside a nested sub-transaction so public table deletions never roll back
@@ -570,3 +571,96 @@ $$;
 
 REVOKE ALL ON FUNCTION public.delete_my_account() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.delete_my_account() TO authenticated;
+
+-- ====================================================================
+-- 9. COURSE GOVERNANCE ROLES & VERIFIED MICRO-COURSES
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.course_governance_roles (
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE PRIMARY KEY,
+  role TEXT NOT NULL CHECK (role IN ('main_head', 'head', 'member')),
+  is_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  appointed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  display_name TEXT,
+  username TEXT,
+  claimed_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Guarantee at most ONE locked main_head at any time; deleting that user frees the slot
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_course_main_head
+  ON public.course_governance_roles (role)
+  WHERE role = 'main_head';
+
+CREATE TABLE IF NOT EXISTS public.custom_micro_courses (
+  id TEXT PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  program_type TEXT NOT NULL DEFAULT 'gate' CHECK (program_type IN ('gate', 'dsa')),
+  title TEXT NOT NULL,
+  subject_label TEXT NOT NULL,
+  description TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  authority_tier TEXT NOT NULL,
+  topics JSONB NOT NULL DEFAULT '[]'::jsonb,
+  verification_checks JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending_approval' CHECK (status IN ('pending_approval', 'approved', 'rejected')),
+  submitted_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  submitted_by_name TEXT,
+  reviewed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  review_note TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
+
+ALTER TABLE public.course_governance_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.custom_micro_courses ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Course governance roles readable by everyone" ON public.course_governance_roles;
+CREATE POLICY "Course governance roles readable by everyone"
+  ON public.course_governance_roles FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "First user can claim main_head if none exists" ON public.course_governance_roles;
+CREATE POLICY "First user can claim main_head if none exists"
+  ON public.course_governance_roles FOR INSERT
+  WITH CHECK (
+    auth.uid() = user_id
+    AND role = 'main_head'
+    AND NOT EXISTS (SELECT 1 FROM public.course_governance_roles WHERE role = 'main_head')
+  );
+
+DROP POLICY IF EXISTS "Main head can manage delegated heads" ON public.course_governance_roles;
+CREATE POLICY "Main head can manage delegated heads"
+  ON public.course_governance_roles FOR ALL
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.course_governance_roles g
+      WHERE g.user_id = auth.uid() AND g.role = 'main_head'
+    )
+    AND role != 'main_head'
+  );
+
+DROP POLICY IF EXISTS "Approved micro courses viewable by everyone" ON public.custom_micro_courses;
+CREATE POLICY "Approved micro courses viewable by everyone"
+  ON public.custom_micro_courses FOR SELECT
+  USING (
+    status = 'approved'
+    OR submitted_by = auth.uid()
+    OR EXISTS (
+      SELECT 1 FROM public.course_governance_roles g
+      WHERE g.user_id = auth.uid() AND g.role IN ('main_head', 'head')
+    )
+  );
+
+DROP POLICY IF EXISTS "Authenticated users can submit micro courses" ON public.custom_micro_courses;
+CREATE POLICY "Authenticated users can submit micro courses"
+  ON public.custom_micro_courses FOR INSERT
+  WITH CHECK (auth.uid() = submitted_by);
+
+DROP POLICY IF EXISTS "Heads can review micro courses" ON public.custom_micro_courses;
+CREATE POLICY "Heads can review micro courses"
+  ON public.custom_micro_courses FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.course_governance_roles g
+      WHERE g.user_id = auth.uid() AND g.role IN ('main_head', 'head')
+    )
+  );

@@ -18,8 +18,8 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/toast';
 import type { GateQuestionType } from '@/lib/micro-courses/gate-cbt-types';
-import type { GateTopicBank } from '@/lib/micro-courses/gate-mcq';
 import type { VerificationCheckResult } from '@/app/api/courses/verify/route';
+import type { CourseGovernanceRole, StoredMicroCourseSubmission } from '@/lib/course-governance-store';
 
 interface DraftQuestion {
   type: GateQuestionType;
@@ -46,7 +46,8 @@ interface AddVerifiedCourseModalProps {
   isOpen: boolean;
   onClose: () => void;
   existingTitles: string[];
-  onCourseVerified: (course: GateTopicBank) => void;
+  myRole: CourseGovernanceRole;
+  onSubmissionComplete: (submission: StoredMicroCourseSubmission) => void;
 }
 
 function createEmptyQuestion(): DraftQuestion {
@@ -78,9 +79,11 @@ export function AddVerifiedCourseModal({
   isOpen,
   onClose,
   existingTitles,
-  onCourseVerified,
+  myRole,
+  onSubmissionComplete,
 }: AddVerifiedCourseModalProps) {
   const { toast } = useToast();
+  const [programType, setProgramType] = useState<'gate' | 'dsa'>('gate');
   const [title, setTitle] = useState('');
   const [subjectLabel, setSubjectLabel] = useState('');
   const [description, setDescription] = useState('');
@@ -167,6 +170,7 @@ export function AddVerifiedCourseModal({
 
     try {
       const payload = {
+        programType,
         title: title.trim(),
         subjectLabel: subjectLabel.trim(),
         description: description.trim(),
@@ -195,7 +199,7 @@ export function AddVerifiedCourseModal({
         })),
       };
 
-      const res = await fetch('/api/courses/verify', {
+      const res = await fetch('/api/courses/submissions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -203,14 +207,15 @@ export function AddVerifiedCourseModal({
 
       const data = (await res.json()) as {
         verified: boolean;
+        status?: 'approved' | 'pending_approval';
         checks?: VerificationCheckResult[];
-        verifiedCourse?: GateTopicBank;
+        submission?: StoredMicroCourseSubmission;
         error?: string;
       };
 
       if (data.checks) setChecks(data.checks);
 
-      if (!res.ok || !data.verified || !data.verifiedCourse) {
+      if (!res.ok || !data.verified || !data.submission) {
         setVerifyError(data.error || 'Course verification failed. Fix highlighted checks and retry.');
         toast({
           type: 'error',
@@ -220,11 +225,17 @@ export function AddVerifiedCourseModal({
         return;
       }
 
-      onCourseVerified(data.verifiedCourse);
+      onSubmissionComplete(data.submission);
       toast({
         type: 'success',
-        title: 'Course Verified & Added',
-        message: `${data.verifiedCourse.title} passed all legitimacy, URL, and YouTube oEmbed checks.`,
+        title:
+          data.submission.status === 'approved'
+            ? 'Verified & Published!'
+            : 'Verified & Queued for Head Approval',
+        message:
+          data.submission.status === 'approved'
+            ? `${data.submission.title} passed all verification checks and is now live.`
+            : `${data.submission.title} passed all verification checks and is awaiting approval by the Course Head.`,
       });
       onClose();
     } catch {
@@ -232,7 +243,7 @@ export function AddVerifiedCourseModal({
       toast({
         type: 'error',
         title: 'Verification Unavailable',
-        message: 'Could not reach /api/courses/verify.',
+        message: 'Could not reach /api/courses/submissions.',
       });
     } finally {
       setIsVerifying(false);
@@ -249,9 +260,11 @@ export function AddVerifiedCourseModal({
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">Add Verified GATE Course</h2>
+              <h2 className="text-base font-bold text-white">Submit Whole Verified Micro-Course</h2>
               <p className="text-xs text-[#8B949E]">
-                Every submission is live-checked for duplicate titles, HTTPS syllabus authority, YouTube oEmbed embeddability &amp; valid questions.
+                {myRole === 'main_head' || myRole === 'head'
+                  ? 'As Course Head, verified courses publish immediately after passing URL, YouTube oEmbed & question checks.'
+                  : 'Verified courses pass live URL, YouTube oEmbed & question checks, then go to a Course Head for final approval.'}
               </p>
             </div>
           </div>
@@ -268,6 +281,23 @@ export function AddVerifiedCourseModal({
         <form onSubmit={handleVerifyAndAdd} className="flex-1 overflow-y-auto p-6 space-y-6">
           {/* Course Core Fields */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-[#C9D1D9] mr-1">Micro-Course Track:</span>
+              {(['gate', 'dsa'] as const).map((pt) => (
+                <button
+                  key={pt}
+                  type="button"
+                  onClick={() => setProgramType(pt)}
+                  className={`rounded-lg border px-3 py-1 text-xs font-semibold cursor-pointer transition-colors ${
+                    programType === pt
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                      : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
+                  }`}
+                >
+                  {pt === 'gate' ? 'GATE CSE Objective Track' : 'DSA / CS Core Track'}
+                </button>
+              ))}
+            </div>
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-[#C9D1D9]">Course Title *</label>
               <Input
@@ -664,7 +694,9 @@ export function AddVerifiedCourseModal({
                 ) : (
                   <>
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    Verify &amp; Publish Course
+                    {myRole === 'main_head' || myRole === 'head'
+                      ? 'Verify & Publish Course'
+                      : 'Verify & Submit for Approval'}
                   </>
                 )}
               </Button>

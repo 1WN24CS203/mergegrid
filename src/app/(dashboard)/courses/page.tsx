@@ -17,6 +17,7 @@ import {
   Layers,
   ListChecks,
   Loader2,
+  Lock,
   Maximize2,
   Minimize2,
   Play,
@@ -45,6 +46,16 @@ import { GateCbtSimulator } from '@/components/gate/gate-cbt-simulator';
 import { GateTopicPractice } from '@/components/gate/gate-topic-practice';
 import { GateVideoPlayer } from '@/components/gate/gate-video-player';
 import { AddVerifiedCourseModal } from '@/components/gate/add-verified-course-modal';
+import {
+  CourseGovernancePanel,
+  type GovernanceState,
+} from '@/components/gate/course-governance-panel';
+import {
+  GATE_VIDEO_UNLOCK_PCT,
+  readAllTopicVideoProgress,
+  type TopicVideoWatchState,
+} from '@/lib/micro-courses/gate-video-progress';
+import type { StoredMicroCourseSubmission } from '@/lib/course-governance-store';
 import { createClient } from '@/lib/supabase/client';
 import {
   buildSubTopicCbtExam,
@@ -80,8 +91,26 @@ const CUSTOM_INPUTS_STORAGE_KEY = 'mergegrid_course_custom_inputs';
 const ACTIVE_PROBLEM_STORAGE_KEY = 'mergegrid_course_active_problem';
 const GATE_EXAM_DATE_STORAGE_KEY = 'mergegrid_gate_2027_exam_date';
 const GATE_CBT_HISTORY_STORAGE_KEY = 'mergegrid_gate_cbt_attempts';
-const CUSTOM_VERIFIED_COURSES_KEY = 'mergegrid_verified_gate_courses';
 const DEFAULT_GATE_EXAM_DATE = '2027-02-06';
+
+function submissionToCourseBank(sub: StoredMicroCourseSubmission): GateTopicBank {
+  return {
+    id: sub.id,
+    slug: sub.slug,
+    subject: 'Algorithms',
+    title: sub.title,
+    description: sub.description,
+    verifiedMeta: {
+      sourceUrl: sub.sourceUrl,
+      authorityTier: sub.authorityTier,
+      verifiedAt: sub.reviewedAt || sub.createdAt,
+      customSubjectLabel: sub.subjectLabel,
+    },
+    videos: sub.topics.flatMap((t) => t.videos),
+    subTopics: sub.topics,
+    questions: sub.topics.flatMap((t) => t.questions),
+  };
+}
 
 const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
   Easy: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
@@ -121,24 +150,21 @@ export default function MicroCoursesPage() {
   const [activeGateCourse, setActiveGateCourse] = useState<GateTopicBank | null>(null);
   const [activeGateSubTopic, setActiveGateSubTopic] = useState<GateSubTopic | null>(null);
   const [showGateCourseVideo, setShowGateCourseVideo] = useState(false);
-  const [customGateCourses, setCustomGateCourses] = useState<GateTopicBank[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = localStorage.getItem(CUSTOM_VERIFIED_COURSES_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed.filter(
-            (c): c is GateTopicBank =>
-              Boolean(c && c.id && c.verifiedMeta?.sourceUrl && Array.isArray(c.subTopics) && c.subTopics.length > 0)
-          );
-        }
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    return [];
+  const [videoProgressMap, setVideoProgressMap] = useState<Record<string, TopicVideoWatchState>>(() =>
+    readAllTopicVideoProgress()
+  );
+  const [governance, setGovernance] = useState<GovernanceState>({
+    loaded: false,
+    actor: null,
+    myRole: 'member',
+    hasMainHead: true,
+    mainHead: null,
+    heads: [],
+    directoryUsers: [],
   });
+  const [approvedSubmissions, setApprovedSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
+  const [pendingSubmissions, setPendingSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
+  const [mySubmissions, setMySubmissions] = useState<StoredMicroCourseSubmission[]>([]);
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
   const [activeCbtExam, setActiveCbtExam] = useState<GateCbtExam | null>(null);
   const [gateCbtHistory, setGateCbtHistory] = useState<Record<string, GateCbtAttemptRecord>>({});
@@ -153,9 +179,39 @@ export default function MicroCoursesPage() {
   const [consoleTab, setConsoleTab] = useState<'closed' | 'custom' | 'result'>('closed');
   const [customInputText, setCustomInputText] = useState('');
 
-  // Live 60s clock tick + saved GATE 2027 target exam date
+  const refreshGovernanceAndSubmissions = async () => {
+    try {
+      const [govRes, subRes] = await Promise.all([
+        fetch('/api/courses/governance', { cache: 'no-store' }),
+        fetch('/api/courses/submissions', { cache: 'no-store' }),
+      ]);
+      if (govRes.ok) {
+        const g = await govRes.json();
+        setGovernance({
+          loaded: true,
+          actor: g.actor ?? null,
+          myRole: g.myRole ?? 'member',
+          hasMainHead: Boolean(g.hasMainHead),
+          mainHead: g.mainHead ?? null,
+          heads: Array.isArray(g.heads) ? g.heads : [],
+          directoryUsers: Array.isArray(g.directoryUsers) ? g.directoryUsers : [],
+        });
+      }
+      if (subRes.ok) {
+        const s = await subRes.json();
+        setApprovedSubmissions(Array.isArray(s.approvedCourses) ? s.approvedCourses : []);
+        setPendingSubmissions(Array.isArray(s.pendingCourses) ? s.pendingCourses : []);
+        setMySubmissions(Array.isArray(s.mySubmissions) ? s.mySubmissions : []);
+      }
+    } catch {
+      // Non-fatal offline
+    }
+  };
+
+  // Live 60s clock tick + saved GATE 2027 target exam date + governance hydration
   useEffect(() => {
     setNowTs(Date.now());
+    refreshGovernanceAndSubmissions();
     try {
       const savedDate = localStorage.getItem(GATE_EXAM_DATE_STORAGE_KEY);
       if (savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate)) {
@@ -645,6 +701,15 @@ export default function MicroCoursesPage() {
     return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind !== 'challenge' && c.kind !== 'java-special');
   }, [dsaCategoryFilter]);
 
+  const customGateCourses = useMemo(
+    () => approvedSubmissions.filter((s) => s.programType === 'gate').map(submissionToCourseBank),
+    [approvedSubmissions]
+  );
+  const customDsaCourses = useMemo(
+    () => approvedSubmissions.filter((s) => s.programType === 'dsa').map(submissionToCourseBank),
+    [approvedSubmissions]
+  );
+
   const allGateCourses = useMemo(
     () => [...GATE_TOPIC_BANKS, ...customGateCourses],
     [customGateCourses]
@@ -658,33 +723,25 @@ export default function MicroCoursesPage() {
     [allGateCourses]
   );
 
-  const handleAddVerifiedCourse = (verified: GateTopicBank) => {
-    setCustomGateCourses((prev) => {
-      const next = [...prev, verified];
-      try {
-        localStorage.setItem(CUSTOM_VERIFIED_COURSES_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
+  const handleDeleteCustomCourse = async (courseId: string) => {
+    try {
+      const res = await fetch(`/api/courses/submissions?courseId=${encodeURIComponent(courseId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const d = await res.json();
+        toast({ type: 'error', title: 'Delete Failed', message: d.error || 'Not authorized.' });
+        return;
       }
-      return next;
-    });
-  };
-
-  const handleDeleteCustomCourse = (courseId: string) => {
-    setCustomGateCourses((prev) => {
-      const next = prev.filter((c) => c.id !== courseId);
-      try {
-        localStorage.setItem(CUSTOM_VERIFIED_COURSES_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
+      if (activeGateCourse?.id === courseId) {
+        setActiveGateCourse(null);
+        setActiveGateSubTopic(null);
       }
-      return next;
-    });
-    if (activeGateCourse?.id === courseId) {
-      setActiveGateCourse(null);
-      setActiveGateSubTopic(null);
+      await refreshGovernanceAndSubmissions();
+      toast({ type: 'info', title: 'Verified Micro-Course Removed' });
+    } catch {
+      toast({ type: 'error', title: 'Could not delete course' });
     }
-    toast({ type: 'info', title: 'Custom Course Removed' });
   };
 
   const gateCountdown = useMemo(() => {
@@ -752,7 +809,9 @@ export default function MicroCoursesPage() {
         onExit={() => setActiveGateSubTopic(null)}
         onSwitchSubTopic={(st) => setActiveGateSubTopic(st)}
         onLaunchCbtExam={(subTopic, limit) => setActiveCbtExam(buildSubTopicCbtExam(subTopic, limit))}
-        initialShowVideo
+        onVideoProgressUpdated={(topicId, nextState) => {
+          setVideoProgressMap((prev) => ({ ...prev, [topicId]: nextState }));
+        }}
       />
     );
   }
@@ -921,6 +980,9 @@ export default function MicroCoursesPage() {
               const mcqCnt = st.questions.filter((q) => q.type === 'MCQ').length;
               const msqCnt = st.questions.filter((q) => q.type === 'MSQ').length;
               const natCnt = st.questions.filter((q) => q.type === 'NAT').length;
+              const vProg = videoProgressMap[st.id];
+              const watchedPct = vProg?.watchedPct ?? 0;
+              const isTopicUnlocked = Boolean(vProg?.unlocked || watchedPct >= GATE_VIDEO_UNLOCK_PCT);
 
               return (
                 <div
@@ -941,9 +1003,21 @@ export default function MicroCoursesPage() {
                       <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-300">
                         TOPIC {String(st.order).padStart(2, '0')}
                       </span>
-                      <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-emerald-300">
-                        {solved}/{total} Qs
-                      </Badge>
+                      <div className="flex items-center gap-1.5">
+                        <Badge
+                          className={
+                            isTopicUnlocked
+                              ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-mono text-[10px]'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-200 font-mono text-[10px] gap-1'
+                          }
+                        >
+                          {!isTopicUnlocked && <Lock className="h-2.5 w-2.5" />}
+                          {isTopicUnlocked ? `Video ${watchedPct}% ✓` : `Video ${watchedPct}%/${GATE_VIDEO_UNLOCK_PCT}%`}
+                        </Badge>
+                        <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-emerald-300">
+                          {solved}/{total} Qs
+                        </Badge>
+                      </div>
                     </div>
                     <h3 className="text-base font-bold text-white group-hover:text-rose-300 transition-colors">
                       {st.title}
@@ -982,17 +1056,31 @@ export default function MicroCoursesPage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
                         <PlayCircle className="h-3.5 w-3.5 text-rose-400" />
-                        Watch &amp; Solve {total} Qs
+                        {isTopicUnlocked ? `Review Video / Solve ${total} Qs` : `1. Watch Video (${GATE_VIDEO_UNLOCK_PCT}% to Unlock)`}
                         <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
                       </span>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (!isTopicUnlocked) {
+                            toast({
+                              type: 'error',
+                              title: 'Video Required First',
+                              message: `Watch at least ${GATE_VIDEO_UNLOCK_PCT}% of "${st.title}" video before launching CBT.`,
+                            });
+                            setActiveGateSubTopic(st);
+                            return;
+                          }
                           setActiveCbtExam(buildSubTopicCbtExam(st, 30));
                         }}
-                        className="rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer"
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                          isTopicUnlocked
+                            ? 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200'
+                            : 'border-[#30363D] bg-[#0D1117] text-[#8B949E]'
+                        }`}
                       >
+                        {!isTopicUnlocked && <Lock className="h-2.5 w-2.5" />}
                         30-Q CBT
                       </button>
                     </div>
@@ -1653,6 +1741,14 @@ export default function MicroCoursesPage() {
           </button>
         </div>
 
+        {/* Role Governance: Temporary Main Head Claim + Head Management + Approvals */}
+        <CourseGovernancePanel
+          governance={governance}
+          pendingCourses={pendingSubmissions}
+          mySubmissions={mySubmissions}
+          onRefresh={refreshGovernanceAndSubmissions}
+        />
+
         {/* ACTIVE PROGRAM VIEW */}
         {selectedProgram === 'dsa-root-to-high' ? (
           <div className="space-y-4 rounded-2xl border border-[#30363D] bg-[#0F141B] p-5 sm:p-6">
@@ -1680,6 +1776,15 @@ export default function MicroCoursesPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setIsAddCourseModalOpen(true)}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Submit Micro-Course
+                </Button>
                 {savedResume && (
                   <Button
                     size="sm"
@@ -1902,6 +2007,46 @@ export default function MicroCoursesPage() {
                 );
               })}
             </div>
+
+            {customDsaCourses.length > 0 && (
+              <div className="space-y-3 pt-4 border-t border-[#30363D]">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                  <h2 className="text-sm font-bold text-white">
+                    Verified &amp; Approved Community Micro-Courses ({customDsaCourses.length})
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {customDsaCourses.map((mc) => (
+                    <div
+                      key={mc.id}
+                      onClick={() => setActiveGateCourse(mc)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setActiveGateCourse(mc);
+                        }
+                      }}
+                      className="rounded-xl border border-emerald-500/40 bg-gradient-to-br from-[#10201A] via-[#161B22] to-[#121620] p-5 text-left hover:border-emerald-400 cursor-pointer space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge className="border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-[10px] gap-1">
+                          <ShieldCheck className="h-3 w-3" />
+                          Verified &amp; Approved
+                        </Badge>
+                        <span className="font-mono text-xs text-[#8B949E]">
+                          {mc.subTopics.length} Topics · {mc.questions.length} Qs
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold text-white">{mc.title}</h3>
+                      <p className="text-xs text-[#8B949E]">{mc.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           /* GATE CSE 2027 PREP PROGRAM VIEW — PURE MCQ / MSQ / NAT + CBT SIMULATOR */
@@ -2083,7 +2228,10 @@ export default function MicroCoursesPage() {
                             <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-emerald-300">
                               {solved}/{total} Qs
                             </Badge>
-                            {isCustomVerified && (
+                            {isCustomVerified &&
+                              (governance.myRole === 'main_head' ||
+                                governance.myRole === 'head' ||
+                                mySubmissions.some((s) => s.id === gateCourse.id)) && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2169,7 +2317,10 @@ export default function MicroCoursesPage() {
           isOpen={isAddCourseModalOpen}
           onClose={() => setIsAddCourseModalOpen(false)}
           existingTitles={allGateCourses.map((c) => c.title)}
-          onCourseVerified={handleAddVerifiedCourse}
+          myRole={governance.myRole}
+          onSubmissionComplete={() => {
+            refreshGovernanceAndSubmissions();
+          }}
         />
       </div>
     );
