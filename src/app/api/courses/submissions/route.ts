@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  canReviewCourses,
   deleteSubmittedMicroCourse,
   getSessionActor,
   getUserGovernanceRole,
@@ -12,12 +13,12 @@ import { verifyCourseSubmission } from '@/lib/course-verifier';
 
 export async function GET() {
   const actor = await getSessionActor();
-  const role = await getUserGovernanceRole(actor?.userId ?? null);
+  const role = await getUserGovernanceRole(actor);
   const { courses } = await listSubmittedMicroCourses();
 
   const approvedCourses = courses.filter((c) => c.status === 'approved');
-  const isHead = role === 'main_head' || role === 'head';
-  const pendingCourses = isHead ? courses.filter((c) => c.status === 'pending_approval') : [];
+  const isReviewer = canReviewCourses(role);
+  const pendingCourses = isReviewer ? courses.filter((c) => c.status === 'pending_approval') : [];
   const mySubmissions = actor ? courses.filter((c) => c.submittedBy === actor.userId) : [];
 
   return NextResponse.json({
@@ -66,8 +67,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const role = await getUserGovernanceRole(actor.userId);
-  const isHead = role === 'main_head' || role === 'head';
+  const role = await getUserGovernanceRole(actor);
+  const isReviewer = canReviewCourses(role);
   const now = new Date().toISOString();
   const p = verification.verifiedPayload;
 
@@ -82,14 +83,14 @@ export async function POST(req: NextRequest) {
     authorityTier: p.authorityTier,
     topics: p.subTopics,
     verificationChecks: verification.checks ?? [],
-    status: isHead ? 'approved' : 'pending_approval',
+    status: isReviewer ? 'approved' : 'pending_approval',
     submittedBy: actor.userId,
     submittedByName: `${actor.displayName} (@${actor.username})`,
-    reviewedBy: isHead ? actor.userId : null,
-    reviewedByName: isHead ? actor.displayName : null,
-    reviewNote: isHead ? 'Auto-approved on submission by Course Head.' : null,
+    reviewedBy: isReviewer ? actor.userId : null,
+    reviewedByName: isReviewer ? actor.displayName : null,
+    reviewNote: isReviewer ? `Auto-approved on submission by ${role.replace('_', ' ')}.` : null,
     createdAt: now,
-    reviewedAt: isHead ? now : null,
+    reviewedAt: isReviewer ? now : null,
   };
 
   const saved = await saveSubmittedMicroCourse(submission);

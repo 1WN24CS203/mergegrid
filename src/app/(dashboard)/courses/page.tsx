@@ -55,7 +55,7 @@ import {
   readAllTopicVideoProgress,
   type TopicVideoWatchState,
 } from '@/lib/micro-courses/gate-video-progress';
-import type { StoredMicroCourseSubmission } from '@/lib/course-governance-store';
+import type { StoredMicroCourseSubmission } from '@/lib/course-governance-types';
 import { createClient } from '@/lib/supabase/client';
 import {
   buildSubTopicCbtExam,
@@ -157,11 +157,15 @@ export default function MicroCoursesPage() {
     loaded: false,
     actor: null,
     myRole: 'member',
-    hasMainHead: true,
-    mainHead: null,
-    heads: [],
+    founder: null,
+    annualHead: null,
+    leadershipRoster: [],
     directoryUsers: [],
+    reports: [],
+    auditLogs: [],
+    metrics: null,
   });
+  const [showReportForm, setShowReportForm] = useState(false);
   const [approvedSubmissions, setApprovedSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
   const [pendingSubmissions, setPendingSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
   const [mySubmissions, setMySubmissions] = useState<StoredMicroCourseSubmission[]>([]);
@@ -191,10 +195,13 @@ export default function MicroCoursesPage() {
           loaded: true,
           actor: g.actor ?? null,
           myRole: g.myRole ?? 'member',
-          hasMainHead: Boolean(g.hasMainHead),
-          mainHead: g.mainHead ?? null,
-          heads: Array.isArray(g.heads) ? g.heads : [],
+          founder: g.founder ?? null,
+          annualHead: g.annualHead ?? null,
+          leadershipRoster: Array.isArray(g.leadershipRoster) ? g.leadershipRoster : [],
           directoryUsers: Array.isArray(g.directoryUsers) ? g.directoryUsers : [],
+          reports: Array.isArray(g.reports) ? g.reports : [],
+          auditLogs: Array.isArray(g.auditLogs) ? g.auditLogs : [],
+          metrics: g.metrics ?? null,
         });
       }
       if (subRes.ok) {
@@ -1570,6 +1577,41 @@ export default function MicroCoursesPage() {
 
     return (
       <div className="dark space-y-6">
+        {/* Global Micro-Courses Hub Header (Applies to ALL Micro-Courses: DSA + GATE + Community) */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#30363D] bg-[#121720] px-5 py-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300 gap-1 text-[11px]">
+                <Layers className="h-3.5 w-3.5" />
+                Micro-Courses Hub
+              </Badge>
+              {approvedSubmissions.length > 0 && (
+                <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 text-[11px]">
+                  +{approvedSubmissions.length} Verified Community Course{approvedSubmissions.length === 1 ? '' : 's'}
+                </Badge>
+              )}
+            </div>
+            <h1 className="text-xl font-extrabold tracking-tight text-white">
+              Structured Micro-Courses &amp; Verified Community Curriculum
+            </h1>
+            <p className="text-xs text-[#8B949E]">
+              Master DSA &amp; GATE CSE 2027 topic-by-topic, or contribute a complete source-verified &amp; leadership-approved micro-course.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setIsAddCourseModalOpen(true)}
+              className="h-9 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5 px-3.5 cursor-pointer shadow-sm"
+            >
+              <Plus className="h-4 w-4" />
+              Add Verified Micro-Course
+            </Button>
+          </div>
+        </div>
+
         {/* Live Persistent GATE CSE 2027 Countdown Reminder Banner */}
         <Card className="border-rose-500/40 bg-gradient-to-r from-[#221218] via-[#1B1424] to-[#121822] px-5 py-3.5">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -1741,11 +1783,13 @@ export default function MicroCoursesPage() {
           </button>
         </div>
 
-        {/* Role Governance: Temporary Main Head Claim + Head Management + Approvals */}
+        {/* Community Leadership, Annual Rotation, Monitoring & Course Approvals */}
         <CourseGovernancePanel
           governance={governance}
           pendingCourses={pendingSubmissions}
           mySubmissions={mySubmissions}
+          showReportForm={showReportForm}
+          onToggleReportForm={setShowReportForm}
           onRefresh={refreshGovernanceAndSubmissions}
         />
 
@@ -1776,15 +1820,6 @@ export default function MicroCoursesPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => setIsAddCourseModalOpen(true)}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Submit Micro-Course
-                </Button>
                 {savedResume && (
                   <Button
                     size="sm"
@@ -2229,8 +2264,9 @@ export default function MicroCoursesPage() {
                               {solved}/{total} Qs
                             </Badge>
                             {isCustomVerified &&
-                              (governance.myRole === 'main_head' ||
-                                governance.myRole === 'head' ||
+                              (governance.myRole === 'founder' ||
+                                governance.myRole === 'annual_head' ||
+                                governance.myRole === 'curriculum_head' ||
                                 mySubmissions.some((s) => s.id === gateCourse.id)) && (
                               <button
                                 type="button"

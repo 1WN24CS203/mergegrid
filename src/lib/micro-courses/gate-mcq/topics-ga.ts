@@ -6,7 +6,6 @@ const COURSE_ID = 'gate-topic-ga';
 const SUBJECT = 'General Aptitude' as const;
 
 const GA_VIDEOS = [
-  ytPlaylist('GATE General Aptitude Full Course (Amit Khurana)', 'Amit Khurana', 'PLylu_4n32bfT149aN7N900s3JqG8oR1d4'),
   ytPlaylist('GATE General Aptitude Complete Playlist (PrepFusion)', 'PrepFusion', 'PLgF7lRh8Xb_WWuQ39i48DruAyzb_voYYD'),
 ];
 

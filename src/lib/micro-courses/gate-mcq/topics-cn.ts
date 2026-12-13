@@ -1,13 +1,13 @@
 import type { GateCbtQuestion, GateSubTopic } from '../gate-cbt-types';
 import { GATE_TOPIC_CN_QUESTIONS } from './computer-networks';
-import { buildSubTopic, makeMcq, makeMsq, makeNat, ytPlaylist } from './helpers';
+import { buildSubTopic, makeMcq, makeMsq, makeNat, ytPlaylist, ytVideo } from './helpers';
 
 const COURSE_ID = 'gate-topic-computer-networks';
 const SUBJECT = 'Computer Networks' as const;
 
 const CN_VIDEOS = [
   ytPlaylist('Computer Networks Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGFBD2-2joCpWOLUrDLvVV_'),
-  ytPlaylist('Computer Networks Core Lectures (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRgMCUAG0XRwL8TU8gLskQI_'),
+  ytVideo('Introduction to Computer Networks (Neso Academy)', 'Neso Academy', 'VwN91x5i25g'),
 ];
 
 const byId = new Map(GATE_TOPIC_CN_QUESTIONS.map((q) => [q.id, q]));

@@ -573,22 +573,42 @@ REVOKE ALL ON FUNCTION public.delete_my_account() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.delete_my_account() TO authenticated;
 
 -- ====================================================================
--- 9. COURSE GOVERNANCE ROLES & VERIFIED MICRO-COURSES
+-- 9. COMMUNITY LEADERSHIP GOVERNANCE, REPORTS & VERIFIED MICRO-COURSES
 -- ====================================================================
 CREATE TABLE IF NOT EXISTS public.course_governance_roles (
   user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE PRIMARY KEY,
-  role TEXT NOT NULL CHECK (role IN ('main_head', 'head', 'member')),
+  role TEXT NOT NULL,
   is_locked BOOLEAN NOT NULL DEFAULT FALSE,
   appointed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
   display_name TEXT,
   username TEXT,
+  term_year TEXT,
+  term_start TIMESTAMPTZ,
+  term_end TIMESTAMPTZ,
   claimed_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Guarantee at most ONE locked main_head at any time; deleting that user frees the slot
-CREATE UNIQUE INDEX IF NOT EXISTS idx_single_course_main_head
+ALTER TABLE public.course_governance_roles
+  ADD COLUMN IF NOT EXISTS term_year TEXT,
+  ADD COLUMN IF NOT EXISTS term_start TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS term_end TIMESTAMPTZ;
+
+ALTER TABLE public.course_governance_roles
+  DROP CONSTRAINT IF EXISTS course_governance_roles_role_check;
+
+ALTER TABLE public.course_governance_roles
+  ADD CONSTRAINT course_governance_roles_role_check
+  CHECK (role IN ('founder', 'annual_head', 'curriculum_head', 'community_mod', 'community_mentor', 'member'));
+
+DROP INDEX IF EXISTS public.idx_single_course_main_head;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_course_founder
   ON public.course_governance_roles (role)
-  WHERE role = 'main_head';
+  WHERE role = 'founder';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_single_annual_head
+  ON public.course_governance_roles (role)
+  WHERE role = 'annual_head';
 
 CREATE TABLE IF NOT EXISTS public.custom_micro_courses (
   id TEXT PRIMARY KEY,
@@ -610,8 +630,35 @@ CREATE TABLE IF NOT EXISTS public.custom_micro_courses (
   reviewed_at TIMESTAMPTZ
 );
 
+CREATE TABLE IF NOT EXISTS public.community_reports (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL CHECK (category IN ('broken_video', 'question_error', 'spam_or_fake_course', 'community_conduct', 'platform_bug')),
+  target_title TEXT NOT NULL,
+  details TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_review', 'resolved', 'dismissed')),
+  reporter_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  reporter_name TEXT NOT NULL,
+  resolved_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  resolved_by_name TEXT,
+  resolution_note TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  resolved_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS public.governance_audit_logs (
+  id TEXT PRIMARY KEY,
+  action TEXT NOT NULL,
+  actor_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL,
+  target_label TEXT NOT NULL,
+  details TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 ALTER TABLE public.course_governance_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.custom_micro_courses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.community_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.governance_audit_logs ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Course governance roles readable by everyone" ON public.course_governance_roles;
 CREATE POLICY "Course governance roles readable by everyone"
@@ -619,23 +666,34 @@ CREATE POLICY "Course governance roles readable by everyone"
   USING (true);
 
 DROP POLICY IF EXISTS "First user can claim main_head if none exists" ON public.course_governance_roles;
-CREATE POLICY "First user can claim main_head if none exists"
+DROP POLICY IF EXISTS "Founder can register own locked founder row" ON public.course_governance_roles;
+CREATE POLICY "Founder can register own locked founder row"
   ON public.course_governance_roles FOR INSERT
   WITH CHECK (
     auth.uid() = user_id
-    AND role = 'main_head'
-    AND NOT EXISTS (SELECT 1 FROM public.course_governance_roles WHERE role = 'main_head')
+    AND role = 'founder'
+    AND EXISTS (
+      SELECT 1 FROM public.profiles p
+      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+    )
   );
 
 DROP POLICY IF EXISTS "Main head can manage delegated heads" ON public.course_governance_roles;
-CREATE POLICY "Main head can manage delegated heads"
+DROP POLICY IF EXISTS "Founder and Annual Head can manage community roles" ON public.course_governance_roles;
+CREATE POLICY "Founder and Annual Head can manage community roles"
   ON public.course_governance_roles FOR ALL
   USING (
-    EXISTS (
-      SELECT 1 FROM public.course_governance_roles g
-      WHERE g.user_id = auth.uid() AND g.role = 'main_head'
+    (
+      EXISTS (
+        SELECT 1 FROM public.profiles p
+        WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.course_governance_roles g
+        WHERE g.user_id = auth.uid() AND g.role IN ('founder', 'annual_head')
+      )
     )
-    AND role != 'main_head'
+    AND role != 'founder'
   );
 
 DROP POLICY IF EXISTS "Approved micro courses viewable by everyone" ON public.custom_micro_courses;
@@ -645,8 +703,12 @@ CREATE POLICY "Approved micro courses viewable by everyone"
     status = 'approved'
     OR submitted_by = auth.uid()
     OR EXISTS (
+      SELECT 1 FROM public.profiles p
+      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+    )
+    OR EXISTS (
       SELECT 1 FROM public.course_governance_roles g
-      WHERE g.user_id = auth.uid() AND g.role IN ('main_head', 'head')
+      WHERE g.user_id = auth.uid() AND g.role IN ('founder', 'annual_head', 'curriculum_head')
     )
   );
 
@@ -660,7 +722,59 @@ CREATE POLICY "Heads can review micro courses"
   ON public.custom_micro_courses FOR UPDATE
   USING (
     EXISTS (
+      SELECT 1 FROM public.profiles p
+      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+    )
+    OR EXISTS (
       SELECT 1 FROM public.course_governance_roles g
-      WHERE g.user_id = auth.uid() AND g.role IN ('main_head', 'head')
+      WHERE g.user_id = auth.uid() AND g.role IN ('founder', 'annual_head', 'curriculum_head')
+    )
+  );
+
+DROP POLICY IF EXISTS "Community reports readable by leaders and reporter" ON public.community_reports;
+CREATE POLICY "Community reports readable by leaders and reporter"
+  ON public.community_reports FOR SELECT
+  USING (
+    reporter_id = auth.uid()
+    OR EXISTS (
+      SELECT 1 FROM public.profiles p
+      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+    )
+    OR EXISTS (
+      SELECT 1 FROM public.course_governance_roles g
+      WHERE g.user_id = auth.uid() AND g.role IN ('founder', 'annual_head', 'curriculum_head', 'community_mod')
+    )
+  );
+
+DROP POLICY IF EXISTS "Authenticated users can create reports" ON public.community_reports;
+CREATE POLICY "Authenticated users can create reports"
+  ON public.community_reports FOR INSERT
+  WITH CHECK (auth.uid() = reporter_id);
+
+DROP POLICY IF EXISTS "Leaders can resolve reports" ON public.community_reports;
+CREATE POLICY "Leaders can resolve reports"
+  ON public.community_reports FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.profiles p
+      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+    )
+    OR EXISTS (
+      SELECT 1 FROM public.course_governance_roles g
+      WHERE g.user_id = auth.uid() AND g.role IN ('founder', 'annual_head', 'curriculum_head', 'community_mod')
+    )
+  );
+
+DROP POLICY IF EXISTS "Leaders can read and append audit logs" ON public.governance_audit_logs;
+CREATE POLICY "Leaders can read and append audit logs"
+  ON public.governance_audit_logs FOR ALL
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.profiles p
+      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+    )
+    OR EXISTS (
+      SELECT 1 FROM public.course_governance_roles g
+      WHERE g.user_id = auth.uid() AND g.role IN ('founder', 'annual_head', 'curriculum_head', 'community_mod')
     )
   );

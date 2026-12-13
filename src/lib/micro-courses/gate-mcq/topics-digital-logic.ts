@@ -1,13 +1,13 @@
 import type { GateCbtQuestion, GateSubTopic } from '../gate-cbt-types';
 import { GATE_TOPIC_DIGITAL_LOGIC_QUESTIONS } from './digital-logic';
-import { buildSubTopic, makeMcq, makeMsq, makeNat, ytPlaylist } from './helpers';
+import { buildSubTopic, makeMcq, makeMsq, makeNat, ytPlaylist, ytVideo } from './helpers';
 
 const COURSE_ID = 'gate-topic-digital-logic';
 const SUBJECT = 'Digital Logic' as const;
 
 const DL_VIDEOS = [
-  ytPlaylist('Digital Logic Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGmXg4NoX6R31AsC5LeCPHe'),
-  ytPlaylist('Digital Electronics Complete Course (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRjMH3kWf6kwqcTbY798qLUo'),
+  ytPlaylist('Digital Electronics Complete Course (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRjMH3mWf6kwqiTbT798eAOm'),
+  ytVideo('Digital Electronics Introduction (Neso Academy)', 'Neso Academy', 'M0mx8S05v60'),
 ];
 
 const byId = new Map(GATE_TOPIC_DIGITAL_LOGIC_QUESTIONS.map((q) => [q.id, q]));

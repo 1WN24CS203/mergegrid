@@ -6,8 +6,8 @@ const COURSE_ID = 'gate-topic-engg-math';
 const SUBJECT = 'Engineering Math' as const;
 
 const EM_VIDEOS = [
-  ytPlaylist('GATE Engineering Mathematics Full Playlist (Dr. Gajendra Purohit)', 'Dr. Gajendra Purohit', 'PLrOmFbHgf_k4pk-jYRmyhjw'),
-  ytVideo('Engineering Mathematics GATE Overview (Dr. Gajendra Purohit)', 'Dr. Gajendra Purohit', 'Rms-kNWpaHE'),
+  ytVideo('Engineering Mathematics GATE Lecture (Dr. Gajendra Purohit)', 'Dr. Gajendra Purohit', 'Rms-kNWpaHE'),
+  ytPlaylist('Discrete & Mathematical Foundations (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiH2wwES9vPWsEL6ipTaUSl3'),
 ];
 
 const byId = new Map(GATE_TOPIC_ENGG_MATH_QUESTIONS.map((q) => [q.id, q]));

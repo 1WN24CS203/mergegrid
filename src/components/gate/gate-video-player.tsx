@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Clock, ExternalLink, Link2, Lock, PlayCircle, RotateCcw, Tv } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,61 +27,6 @@ interface GateVideoPlayerProps {
   compact?: boolean;
   requiredPct?: number;
   onProgressChange?: (state: TopicVideoWatchState) => void;
-}
-
-interface YTPlayerInstance {
-  getDuration?: () => number;
-  getCurrentTime?: () => number;
-  getPlayerState?: () => number;
-  destroy?: () => void;
-}
-
-declare global {
-  interface Window {
-    YT?: {
-      Player?: new (
-        element: HTMLElement | string,
-        options: {
-          events?: {
-            onReady?: (event: { target: YTPlayerInstance }) => void;
-            onStateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
-          };
-        }
-      ) => YTPlayerInstance;
-      PlayerState?: {
-        ENDED: number;
-        PLAYING: number;
-        PAUSED: number;
-      };
-    };
-    onYouTubeIframeAPIReady?: () => void;
-  }
-}
-
-let ytApiPromise: Promise<void> | null = null;
-
-function loadYouTubeIframeApi(): Promise<void> {
-  if (typeof window === 'undefined') return Promise.resolve();
-  if (window.YT?.Player) return Promise.resolve();
-  if (ytApiPromise) return ytApiPromise;
-
-  ytApiPromise = new Promise<void>((resolve) => {
-    const prevCallback = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      if (prevCallback) prevCallback();
-      resolve();
-    };
-    const existing = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
-    if (!existing) {
-      const tag = document.createElement('script');
-      tag.src = 'https://www.youtube.com/iframe_api';
-      tag.async = true;
-      document.head.appendChild(tag);
-    } else if (window.YT?.Player) {
-      resolve();
-    }
-  });
-  return ytApiPromise;
 }
 
 function readSavedCustomVideo(scopeId: string): StoredCustomVideo | null {
@@ -115,9 +60,6 @@ export function GateVideoPlayer({
   requiredPct = GATE_VIDEO_UNLOCK_PCT,
   onProgressChange,
 }: GateVideoPlayerProps) {
-  const rawId = useId();
-  const iframeDomId = useMemo(() => `yt-player-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawId]);
-
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [customVideo, setCustomVideo] = useState<StoredCustomVideo | null>(() =>
     readSavedCustomVideo(scopeId)
@@ -131,7 +73,8 @@ export function GateVideoPlayer({
   );
   const [isPlaying, setIsPlaying] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const playerRef = useRef<YTPlayerInstance | null>(null);
+  const isPlayingRef = useRef(false);
+  const ytHandshakeOkRef = useRef(false);
   const watchStateRef = useRef<TopicVideoWatchState>(watchState);
   const onProgressRef = useRef(onProgressChange);
 
@@ -148,102 +91,145 @@ export function GateVideoPlayer({
   const activeEmbedUrl = useMemo(() => {
     if (!rawEmbedUrl) return '';
     const sep = rawEmbedUrl.includes('?') ? '&' : '?';
-    const origin = typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : '';
-    return `${rawEmbedUrl}${sep}enablejsapi=1${origin}`;
+    const hasJsApi = rawEmbedUrl.includes('enablejsapi=');
+    return hasJsApi
+      ? `${rawEmbedUrl}${sep}playsinline=1`
+      : `${rawEmbedUrl}${sep}enablejsapi=1&playsinline=1`;
   }, [rawEmbedUrl]);
 
-  // Attach YouTube IFrame API to track real playback seconds while PLAYING
+  const sendYtHandshake = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(
+        JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+        '*'
+      );
+    } catch {
+      // Ignore postMessage errors before iframe navigates
+    }
+  }, []);
+
+  // Listen to native YouTube IFrame postMessage events without mutating React's <iframe> DOM node
   useEffect(() => {
     if (!activeEmbedUrl) return;
     let cancelled = false;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    ytHandshakeOkRef.current = false;
+    isPlayingRef.current = false;
+    queueMicrotask(() => {
+      if (!cancelled) setIsPlaying(false);
+    });
 
-    const tickPlayback = () => {
-      const player = playerRef.current;
-      if (!player) return;
-      const pState = player.getPlayerState?.();
-      const playingNow = pState === 1;
-      setIsPlaying(playingNow);
-      if (!playingNow) return;
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== 'https://www.youtube.com' &&
+        event.origin !== 'https://www.youtube-nocookie.com'
+      ) {
+        return;
+      }
+      if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
+      if (typeof event.data !== 'string') return;
 
-      const rawDur = player.getDuration?.() ?? 0;
-      const dur = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : watchStateRef.current.durationSeconds;
-      const nextWatched = watchStateRef.current.watchedSeconds + 1;
-      const pct =
-        dur > 0
-          ? Math.min(100, Math.round((nextWatched / dur) * 100))
-          : watchStateRef.current.watchedPct;
+      let msg: {
+        event?: string;
+        info?: number | { playerState?: number; duration?: number; currentTime?: number };
+      };
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
 
+      ytHandshakeOkRef.current = true;
+
+      if (msg.event === 'initialDelivery' || msg.event === 'infoDelivery') {
+        const info = typeof msg.info === 'object' && msg.info !== null ? msg.info : null;
+        if (!info) return;
+
+        if (typeof info.duration === 'number' && Number.isFinite(info.duration) && info.duration > 0) {
+          const dur = Math.round(info.duration);
+          if (watchStateRef.current.durationSeconds !== dur) {
+            const pct = Math.min(100, Math.round((watchStateRef.current.watchedSeconds / dur) * 100));
+            const nextState: TopicVideoWatchState = {
+              ...watchStateRef.current,
+              durationSeconds: dur,
+              watchedPct: Math.max(watchStateRef.current.watchedPct, pct),
+              unlocked: Boolean(watchStateRef.current.unlocked || pct >= requiredPct),
+              updatedAt: new Date().toISOString(),
+            };
+            watchStateRef.current = nextState;
+            setWatchState(nextState);
+            saveTopicVideoProgress(scopeId, nextState);
+            onProgressRef.current?.(nextState);
+          }
+        }
+
+        if (typeof info.playerState === 'number') {
+          const playingNow = info.playerState === 1;
+          isPlayingRef.current = playingNow;
+          setIsPlaying(playingNow);
+
+          if (info.playerState === 0) {
+            const dur = watchStateRef.current.durationSeconds;
+            if (dur > 0 && watchStateRef.current.watchedSeconds >= dur * 0.5) {
+              const finished: TopicVideoWatchState = {
+                watchedSeconds: Math.max(watchStateRef.current.watchedSeconds, dur),
+                durationSeconds: dur,
+                watchedPct: 100,
+                unlocked: true,
+                updatedAt: new Date().toISOString(),
+              };
+              watchStateRef.current = finished;
+              setWatchState(finished);
+              saveTopicVideoProgress(scopeId, finished);
+              onProgressRef.current?.(finished);
+            }
+          }
+        }
+      } else if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
+        const playingNow = msg.info === 1;
+        isPlayingRef.current = playingNow;
+        setIsPlaying(playingNow);
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+
+    const handshakeRetry = setInterval(() => {
+      if (!ytHandshakeOkRef.current) {
+        sendYtHandshake();
+      }
+    }, 1500);
+
+    const playbackTick = setInterval(() => {
+      if (!isPlayingRef.current) return;
+      const cur = watchStateRef.current;
+      const nextWatched = cur.watchedSeconds + 1;
+      const effectiveDur = cur.durationSeconds > 0 ? cur.durationSeconds : 600;
+      const pct = Math.min(100, Math.round((nextWatched / effectiveDur) * 100));
       const nextState: TopicVideoWatchState = {
         watchedSeconds: nextWatched,
-        durationSeconds: dur,
-        watchedPct: Math.max(watchStateRef.current.watchedPct, pct),
-        unlocked: Boolean(watchStateRef.current.unlocked || pct >= requiredPct),
+        durationSeconds: cur.durationSeconds,
+        watchedPct: Math.max(cur.watchedPct, pct),
+        unlocked: Boolean(cur.unlocked || pct >= requiredPct),
         updatedAt: new Date().toISOString(),
       };
       watchStateRef.current = nextState;
       setWatchState(nextState);
       saveTopicVideoProgress(scopeId, nextState);
       onProgressRef.current?.(nextState);
-    };
-
-    loadYouTubeIframeApi().then(() => {
-      if (cancelled || !iframeRef.current || !window.YT?.Player) return;
-      try {
-        playerRef.current = new window.YT.Player(iframeRef.current, {
-          events: {
-            onReady: (e) => {
-              const dur = Math.round(e.target.getDuration?.() ?? 0);
-              if (dur > 0 && watchStateRef.current.durationSeconds === 0) {
-                const updated: TopicVideoWatchState = {
-                  ...watchStateRef.current,
-                  durationSeconds: dur,
-                };
-                watchStateRef.current = updated;
-                setWatchState(updated);
-                saveTopicVideoProgress(scopeId, updated);
-              }
-            },
-            onStateChange: (e) => {
-              const playing = e.data === 1;
-              setIsPlaying(playing);
-              if (e.data === 0) {
-                // Video ended: if watched at least 50% of real playback, complete to 100%
-                const dur = Math.round(e.target.getDuration?.() ?? watchStateRef.current.durationSeconds);
-                if (dur > 0 && watchStateRef.current.watchedSeconds >= dur * 0.5) {
-                  const finished: TopicVideoWatchState = {
-                    watchedSeconds: Math.max(watchStateRef.current.watchedSeconds, dur),
-                    durationSeconds: dur,
-                    watchedPct: 100,
-                    unlocked: true,
-                    updatedAt: new Date().toISOString(),
-                  };
-                  watchStateRef.current = finished;
-                  setWatchState(finished);
-                  saveTopicVideoProgress(scopeId, finished);
-                  onProgressRef.current?.(finished);
-                }
-              }
-            },
-          },
-        });
-        pollTimer = setInterval(tickPlayback, 1000);
-      } catch {
-        // Ignore player init error if blocked by CSP/adblock
-      }
-    });
+    }, 1000);
 
     return () => {
       cancelled = true;
-      if (pollTimer) clearInterval(pollTimer);
-      try {
-        playerRef.current?.destroy?.();
-      } catch {
-        // Ignore destroy errors
-      }
-      playerRef.current = null;
+      window.removeEventListener('message', onMessage);
+      clearInterval(handshakeRetry);
+      clearInterval(playbackTick);
+      isPlayingRef.current = false;
     };
-  }, [activeEmbedUrl, scopeId, requiredPct]);
+  }, [activeEmbedUrl, scopeId, requiredPct, sendYtHandshake]);
 
   const handleSaveCustomUrl = (e: React.FormEvent) => {
     e.preventDefault();
@@ -403,9 +389,9 @@ export function GateVideoPlayer({
         <div className={`relative w-full bg-black ${compact ? 'aspect-video max-h-[340px]' : 'aspect-video max-h-[520px]'}`}>
           <iframe
             ref={iframeRef}
-            id={iframeDomId}
             key={activeEmbedUrl}
             src={activeEmbedUrl}
+            onLoad={sendYtHandshake}
             title={`GATE Lecture: ${topicTitle}`}
             className="absolute inset-0 h-full w-full border-0"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

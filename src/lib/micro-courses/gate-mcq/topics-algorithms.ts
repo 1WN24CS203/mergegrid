@@ -26,11 +26,7 @@ const algoAsymptoticTopic = buildSubTopic(
     description:
       'Big-O/Ω/Θ growth comparisons, Master Theorem (all 3 cases & log-extended Case 2), recursion trees & substitution.',
     syllabusTags: ['Big-O / Θ / Ω', 'Master Theorem', 'Recurrences', 'Growth Rates'],
-    videos: [
-      ytVideo('Master Theorem for Dividing Functions (Abdul Bari)', 'Abdul Bari', 'Oa_BUDxVLpc'),
-      ytVideo('Master Theorem Decreasing Functions (Abdul Bari)', 'Abdul Bari', 'gz0wjdaZ-WU'),
-      ...ALGO_BASE_VIDEOS,
-    ],
+    videos: ALGO_BASE_VIDEOS,
   },
   pick(['gq-alg-001']),
   (i, id) => {
@@ -339,8 +335,8 @@ const algoDpTopic = buildSubTopic(
     syllabusTags: ['Matrix Chain Mult', '0/1 Knapsack', 'LCS', 'LIS', 'Coin Change'],
     videos: [
       ytVideo('Matrix Chain Multiplication DP (Abdul Bari)', 'Abdul Bari', 'prx1psByp7U'),
-      ytVideo('0/1 Knapsack Dynamic Programming (Abdul Bari)', 'Abdul Bari', 'nHxBF3CdBsc'),
-      ytVideo('Longest Common Subsequence DP (Abdul Bari)', 'Abdul Bari', 'sSno9r4LJx4'),
+      ytVideo('0/1 Knapsack Dynamic Programming (Abdul Bari)', 'Abdul Bari', 'nLmhmB6NzcM'),
+      ytVideo('Longest Common Subsequence DP (Abdul Bari)', 'Abdul Bari', 'sSno9rV8Rhg'),
       ...ALGO_BASE_VIDEOS,
     ],
   },

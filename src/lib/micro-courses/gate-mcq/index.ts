@@ -1,5 +1,5 @@
 import type { GateCbtExam, GateCbtQuestion, GateSubTopic, GateTopicVideo } from '../gate-cbt-types';
-import { ytPlaylist } from './helpers';
+import { ytPlaylist, ytVideo } from './helpers';
 import { GA_SUBTOPICS } from './topics-ga';
 import { ENGG_MATH_SUBTOPICS } from './topics-engg-math';
 import { DISCRETE_MATH_SUBTOPICS } from './topics-discrete-math';
@@ -61,8 +61,7 @@ export const GATE_TOPIC_BANKS: GateTopicBank[] = [
     'General Aptitude (Quant, Verbal & Logic)',
     '5 topics × 100+ GATE questions each: Number System & Mod, Percentages & Ratios, Speed/Work/Clocks, P&C/Probability & Verbal/Spatial.',
     [
-      ytPlaylist('GATE General Aptitude Full Course (Amit Khurana)', 'Amit Khurana', 'PLylu_4n32bfT149aN7N900s3JqG8oR1d4'),
-      ytPlaylist('GATE General Aptitude Playlist (PrepFusion)', 'PrepFusion', 'PLgF7lRh8Xb_WWuQ39i48DruAyzb_voYYD'),
+      ytPlaylist('GATE General Aptitude Complete Playlist (PrepFusion)', 'PrepFusion', 'PLgF7lRh8Xb_WWuQ39i48DruAyzb_voYYD'),
     ],
     GA_SUBTOPICS
   ),
@@ -72,7 +71,8 @@ export const GATE_TOPIC_BANKS: GateTopicBank[] = [
     'Engineering Mathematics',
     '5 topics × 100+ GATE questions each: Matrices & Determinants, Eigenvalues & Linear Systems, Limits & Calculus, Maxima/Integrals & Probability.',
     [
-      ytPlaylist('GATE Engineering Mathematics (Dr. Gajendra Purohit)', 'Dr. Gajendra Purohit', 'PLrOmFbHgf_k4pk-jYRmyhjw'),
+      ytVideo('Engineering Mathematics GATE Lecture (Dr. Gajendra Purohit)', 'Dr. Gajendra Purohit', 'Rms-kNWpaHE'),
+      ytPlaylist('Discrete & Mathematical Foundations (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiH2wwES9vPWsEL6ipTaUSl3'),
     ],
     ENGG_MATH_SUBTOPICS
   ),
@@ -92,8 +92,8 @@ export const GATE_TOPIC_BANKS: GateTopicBank[] = [
     'Digital Logic',
     '5 topics × 100+ GATE questions each: Number Systems & Codes, Boolean Gates, K-Maps, Combinational (MUX/Adders) & Sequential Circuits.',
     [
-      ytPlaylist('Digital Logic Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGmXg4NoX6R31AsC5LeCPHe'),
-      ytPlaylist('Digital Electronics Course (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRjMH3kWf6kwqcTbY798qLUo'),
+      ytPlaylist('Digital Electronics Complete Course (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRjMH3mWf6kwqiTbT798eAOm'),
+      ytVideo('Digital Electronics Introduction (Neso Academy)', 'Neso Academy', 'M0mx8S05v60'),
     ],
     DIGITAL_LOGIC_SUBTOPICS
   ),
@@ -179,7 +179,7 @@ export const GATE_TOPIC_BANKS: GateTopicBank[] = [
     '6 topics × 100+ GATE questions each: Framing & Error Codes, CSMA/CD & ALOHA, IPv4/CIDR & Fragmentation, Routing, TCP/Congestion & Sliding Window.',
     [
       ytPlaylist('Computer Networks Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGFBD2-2joCpWOLUrDLvVV_'),
-      ytPlaylist('Computer Networks Core Lectures (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRgMCUAG0XRwL8TU8gLskQI_'),
+      ytVideo('Introduction to Computer Networks (Neso Academy)', 'Neso Academy', 'VwN91x5i25g'),
     ],
     CN_SUBTOPICS
   ),

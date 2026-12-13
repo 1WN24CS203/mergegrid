@@ -1,22 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import {
-  claimMainHeadRole,
+  assignCommunityRole,
+  canModerateCommunity,
+  FOUNDER_USERNAME,
+  getCommunityMonitoringMetrics,
   getSessionActor,
+  getUserGovernanceRole,
+  listCommunityReports,
+  listGovernanceAuditLogs,
   listGovernanceRoles,
-  setDelegatedHeadRole,
+  normalizeUsername,
+  submitCommunityReport,
+  updateCommunityReportStatus,
+  type CourseGovernanceRole,
+  type ReportCategory,
+  type ReportStatus,
 } from '@/lib/course-governance-store';
+
+const VALID_ASSIGNABLE_ROLES: CourseGovernanceRole[] = [
+  'annual_head',
+  'curriculum_head',
+  'community_mod',
+  'community_mentor',
+  'member',
+];
+
+const VALID_REPORT_CATEGORIES: ReportCategory[] = [
+  'broken_video',
+  'question_error',
+  'spam_or_fake_course',
+  'community_conduct',
+  'platform_bug',
+];
 
 export async function GET() {
   const actor = await getSessionActor();
-  const { roles } = await listGovernanceRoles();
+  const [{ roles, founder }, myRole] = await Promise.all([
+    listGovernanceRoles(),
+    getUserGovernanceRole(actor),
+  ]);
 
-  const mainHead = roles.find((r) => r.role === 'main_head') ?? null;
-  const heads = roles.filter((r) => r.role === 'head');
-  const myEntry = actor ? roles.find((r) => r.userId === actor.userId) : null;
+  const annualHead = roles.find((r) => r.role === 'annual_head') ?? null;
+  const isLeader = canModerateCommunity(myRole);
 
   let directoryUsers: Array<{ id: string; displayName: string; username: string }> = [];
-  if (myEntry?.role === 'main_head') {
+  if (myRole === 'founder' || myRole === 'annual_head') {
     const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
     if (supabaseUrl && !supabaseUrl.includes('placeholder')) {
       try {
@@ -25,10 +54,14 @@ export async function GET() {
           .from('profiles')
           .select('id, display_name, username')
           .order('created_at', { ascending: false })
-          .limit(50);
+          .limit(60);
         if (Array.isArray(data)) {
           directoryUsers = data
-            .filter((p) => p.id !== actor?.userId)
+            .filter(
+              (p) =>
+                p.id !== actor?.userId &&
+                normalizeUsername(p.username) !== FOUNDER_USERNAME
+            )
             .map((p) => ({
               id: p.id,
               displayName: p.display_name || p.username || 'Member',
@@ -41,13 +74,24 @@ export async function GET() {
     }
   }
 
+  const [reports, auditLogs, metrics] = await Promise.all([
+    listCommunityReports(actor),
+    isLeader ? listGovernanceAuditLogs(actor) : Promise.resolve([]),
+    isLeader ? getCommunityMonitoringMetrics() : Promise.resolve(null),
+  ]);
+
   return NextResponse.json({
-    actor: actor ? { userId: actor.userId, displayName: actor.displayName, username: actor.username } : null,
-    myRole: myEntry?.role ?? 'member',
-    hasMainHead: Boolean(mainHead),
-    mainHead,
-    heads,
+    actor: actor
+      ? { userId: actor.userId, displayName: actor.displayName, username: actor.username }
+      : null,
+    myRole,
+    founder,
+    annualHead,
+    leadershipRoster: roles,
     directoryUsers,
+    reports,
+    auditLogs,
+    metrics,
   });
 }
 
@@ -55,17 +99,25 @@ export async function POST(req: NextRequest) {
   const actor = await getSessionActor();
   if (!actor) {
     return NextResponse.json(
-      { error: 'Please sign in first to claim or manage course governance roles.' },
+      { error: 'Please sign in first to access community governance or reporting.' },
       { status: 401 }
     );
   }
 
   let body: {
     action?: string;
+    role?: string;
+    termYear?: string;
     targetUserId?: string;
     targetDisplayName?: string;
     targetUsername?: string;
     usernameOrId?: string;
+    category?: string;
+    targetTitle?: string;
+    details?: string;
+    reportId?: string;
+    status?: string;
+    resolutionNote?: string;
   };
   try {
     body = await req.json();
@@ -73,18 +125,70 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
   }
 
-  if (body.action === 'claim_main_head') {
-    const result = await claimMainHeadRole(actor);
-    if (!result.ok) {
-      return NextResponse.json({ error: result.error }, { status: 409 });
+  // 1. Submit community monitoring report
+  if (body.action === 'submit_report') {
+    const category = VALID_REPORT_CATEGORIES.includes(body.category as ReportCategory)
+      ? (body.category as ReportCategory)
+      : 'platform_bug';
+    const targetTitle = (body.targetTitle || '').trim();
+    const details = (body.details || '').trim();
+    if (targetTitle.length < 3 || details.length < 8) {
+      return NextResponse.json(
+        { error: 'Please provide a short title and at least 8 characters describing the issue.' },
+        { status: 400 }
+      );
     }
-    return NextResponse.json({ success: true, role: 'main_head', entry: result.entry });
+    const res = await submitCommunityReport({
+      actor,
+      category,
+      targetTitle,
+      details,
+    });
+    if (!res.ok) {
+      return NextResponse.json({ error: res.error || 'Could not submit report.' }, { status: 500 });
+    }
+    return NextResponse.json({ success: true, report: res.report });
   }
 
-  if (body.action === 'appoint_head' || body.action === 'revoke_head') {
+  // 2. Resolve / update community monitoring report
+  if (body.action === 'resolve_report') {
+    const validStatuses: ReportStatus[] = ['open', 'in_review', 'resolved', 'dismissed'];
+    if (!body.reportId || !validStatuses.includes(body.status as ReportStatus)) {
+      return NextResponse.json(
+        { error: 'reportId and valid status are required.' },
+        { status: 400 }
+      );
+    }
+    const res = await updateCommunityReportStatus({
+      actor,
+      reportId: body.reportId,
+      status: body.status as ReportStatus,
+      resolutionNote: body.resolutionNote,
+    });
+    if (!res.ok) {
+      return NextResponse.json({ error: res.error }, { status: 403 });
+    }
+    return NextResponse.json({ success: true });
+  }
+
+  // 3. Appoint / Rotate / Revoke community leadership role
+  if (
+    body.action === 'appoint_role' ||
+    body.action === 'rotate_annual_head' ||
+    body.action === 'revoke_role'
+  ) {
+    const targetRole: CourseGovernanceRole =
+      body.action === 'revoke_role'
+        ? 'member'
+        : body.action === 'rotate_annual_head'
+        ? 'annual_head'
+        : VALID_ASSIGNABLE_ROLES.includes(body.role as CourseGovernanceRole)
+        ? (body.role as CourseGovernanceRole)
+        : 'community_mod';
+
     let targetUserId = (body.targetUserId || '').trim();
     let targetDisplayName = (body.targetDisplayName || '').trim();
-    let targetUsername = (body.targetUsername || '').trim();
+    let targetUsername = normalizeUsername(body.targetUsername);
 
     if (!targetUserId && body.usernameOrId) {
       const lookup = body.usernameOrId.trim().replace(/^@/, '');
@@ -95,12 +199,12 @@ export async function POST(req: NextRequest) {
           const { data: prof } = await supabase
             .from('profiles')
             .select('id, display_name, username')
-            .or(`username.eq.${lookup},id.eq.${lookup}`)
+            .or(`username.ilike.${lookup},id.eq.${lookup}`)
             .maybeSingle();
           if (prof) {
             targetUserId = prof.id;
             targetDisplayName = prof.display_name || prof.username || lookup;
-            targetUsername = prof.username || lookup;
+            targetUsername = normalizeUsername(prof.username) || lookup;
           }
         } catch {
           // Fall through
@@ -110,23 +214,24 @@ export async function POST(req: NextRequest) {
 
     if (!targetUserId) {
       return NextResponse.json(
-        { error: 'Could not find that user profile. Select a registered user or enter an exact username.' },
+        { error: 'Member profile not found. Select a registered member or enter their exact username.' },
         { status: 404 }
       );
     }
 
-    const result = await setDelegatedHeadRole({
+    const result = await assignCommunityRole({
       actor,
       targetUserId,
-      targetDisplayName: targetDisplayName || targetUsername || 'Appointed Head',
-      targetUsername: targetUsername || 'head',
-      grant: body.action === 'appoint_head',
+      targetDisplayName: targetDisplayName || targetUsername || 'Community Leader',
+      targetUsername: targetUsername || 'leader',
+      role: targetRole,
+      termYear: body.termYear,
     });
 
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: 403 });
     }
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, entry: result.entry ?? null });
   }
 
   return NextResponse.json({ error: 'Unknown governance action.' }, { status: 400 });

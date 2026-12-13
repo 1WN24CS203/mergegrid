@@ -19,7 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/toast';
 import type { GateQuestionType } from '@/lib/micro-courses/gate-cbt-types';
 import type { VerificationCheckResult } from '@/app/api/courses/verify/route';
-import type { CourseGovernanceRole, StoredMicroCourseSubmission } from '@/lib/course-governance-store';
+import type { CourseGovernanceRole, StoredMicroCourseSubmission } from '@/lib/course-governance-types';
 
 interface DraftQuestion {
   type: GateQuestionType;
@@ -93,6 +93,9 @@ export function AddVerifiedCourseModal({
   const [isVerifying, setIsVerifying] = useState(false);
   const [checks, setChecks] = useState<VerificationCheckResult[] | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const isReviewer =
+    myRole === 'founder' || myRole === 'annual_head' || myRole === 'curriculum_head';
 
   if (!isOpen) return null;
 
@@ -262,9 +265,9 @@ export function AddVerifiedCourseModal({
             <div>
               <h2 className="text-base font-bold text-white">Submit Whole Verified Micro-Course</h2>
               <p className="text-xs text-[#8B949E]">
-                {myRole === 'main_head' || myRole === 'head'
-                  ? 'As Course Head, verified courses publish immediately after passing URL, YouTube oEmbed & question checks.'
-                  : 'Verified courses pass live URL, YouTube oEmbed & question checks, then go to a Course Head for final approval.'}
+                {isReviewer
+                  ? 'As Course Leadership, verified courses publish immediately after passing URL, YouTube oEmbed & question checks.'
+                  : 'Verified courses pass live URL, YouTube oEmbed & question checks, then go to Leadership for final approval.'}
               </p>
             </div>
           </div>
@@ -694,7 +697,7 @@ export function AddVerifiedCourseModal({
                 ) : (
                   <>
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    {myRole === 'main_head' || myRole === 'head'
+                    {isReviewer
                       ? 'Verify & Publish Course'
                       : 'Verify & Submit for Approval'}
                   </>
