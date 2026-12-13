@@ -1,16 +1,26 @@
-import type { GateCbtExam, GateCbtQuestion } from '../gate-cbt-types';
-import { GATE_TOPIC_GA_QUESTIONS } from './ga';
-import { GATE_TOPIC_ENGG_MATH_QUESTIONS } from './engg-math';
-import { GATE_TOPIC_DISCRETE_MATH_QUESTIONS } from './discrete-math';
-import { GATE_TOPIC_DIGITAL_LOGIC_QUESTIONS } from './digital-logic';
-import { GATE_TOPIC_COA_QUESTIONS } from './coa';
-import { GATE_TOPIC_CDS_QUESTIONS } from './c-ds';
-import { GATE_TOPIC_ALGORITHMS_QUESTIONS } from './algorithms';
-import { GATE_TOPIC_TOC_QUESTIONS } from './toc';
-import { GATE_TOPIC_COMPILER_QUESTIONS } from './compiler-design';
-import { GATE_TOPIC_OS_QUESTIONS } from './operating-systems';
-import { GATE_TOPIC_DBMS_QUESTIONS } from './dbms';
-import { GATE_TOPIC_CN_QUESTIONS } from './computer-networks';
+import type { GateCbtExam, GateCbtQuestion, GateSubTopic, GateTopicVideo } from '../gate-cbt-types';
+import { ytPlaylist } from './helpers';
+import { GA_SUBTOPICS } from './topics-ga';
+import { ENGG_MATH_SUBTOPICS } from './topics-engg-math';
+import { DISCRETE_MATH_SUBTOPICS } from './topics-discrete-math';
+import { DIGITAL_LOGIC_SUBTOPICS } from './topics-digital-logic';
+import { COA_SUBTOPICS } from './topics-coa';
+import { CDS_SUBTOPICS } from './topics-cds';
+import { ALGORITHMS_SUBTOPICS } from './topics-algorithms';
+import { TOC_SUBTOPICS } from './topics-toc';
+import { COMPILER_SUBTOPICS } from './topics-compiler-design';
+import { OS_SUBTOPICS } from './topics-os';
+import { DBMS_SUBTOPICS } from './topics-dbms';
+import { CN_SUBTOPICS } from './topics-cn';
+
+export * from './helpers';
+
+export interface GateVerifiedMeta {
+  sourceUrl: string;
+  authorityTier: string;
+  verifiedAt: string;
+  customSubjectLabel?: string;
+}
 
 export interface GateTopicBank {
   id: string;
@@ -18,107 +28,164 @@ export interface GateTopicBank {
   subject: GateCbtQuestion['subject'];
   title: string;
   description: string;
+  videos: GateTopicVideo[];
+  subTopics: GateSubTopic[];
   questions: GateCbtQuestion[];
+  verifiedMeta?: GateVerifiedMeta;
+}
+
+function makeCourse(
+  id: string,
+  subject: GateCbtQuestion['subject'],
+  title: string,
+  description: string,
+  videos: GateTopicVideo[],
+  subTopics: GateSubTopic[]
+): GateTopicBank {
+  return {
+    id,
+    slug: id,
+    subject,
+    title,
+    description,
+    videos,
+    subTopics,
+    questions: subTopics.flatMap((t) => t.questions),
+  };
 }
 
 export const GATE_TOPIC_BANKS: GateTopicBank[] = [
-  {
-    id: 'gate-topic-ga',
-    slug: 'gate-topic-ga',
-    subject: "General Aptitude",
-    title: "General Aptitude (Quant, Verbal & Logic)",
-    description: "100+ GATE General Aptitude questions: Percentages, Profit & Loss, Speed-Time, Ratios, Mixtures, Permutations, Probability, Clocks, Verbal & Logic.",
-    questions: GATE_TOPIC_GA_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-engg-math',
-    slug: 'gate-topic-engg-math',
-    subject: "Engineering Math",
-    title: "Engineering Mathematics",
-    description: "100+ GATE Engg Math questions: Determinants, Rank, Eigenvalues, Trace, Limits, Derivatives, Integrals, Binomial, Poisson & Conditional Probability.",
-    questions: GATE_TOPIC_ENGG_MATH_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-discrete-math',
-    slug: 'gate-topic-discrete-math',
-    subject: "Discrete Math",
-    title: "Discrete Mathematics & Graph Theory",
-    description: "100+ GATE Discrete Math questions: Propositional Logic, Sets, Relations, Posets, Inclusion-Exclusion, Pigeonhole, Recurrences & Graph Theory.",
-    questions: GATE_TOPIC_DISCRETE_MATH_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-digital-logic',
-    slug: 'gate-topic-digital-logic',
-    subject: "Digital Logic",
-    title: "Digital Logic",
-    description: "100+ GATE Digital Logic questions: Base Conversions, Gray Code, Hamming Distance, 2s Complement, Booth’s Algorithm, MUX, Decoders & Counters.",
-    questions: GATE_TOPIC_DIGITAL_LOGIC_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-coa',
-    slug: 'gate-topic-coa',
-    subject: "COA",
-    title: "Computer Organization & Architecture",
-    description: "100+ GATE COA questions: Cache Tag/Index/Offset, Cache Hit Simulation, TLB EMAT, Pipelines, Speedup, ISA Encoding & Addressing Modes.",
-    questions: GATE_TOPIC_COA_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-c-ds',
-    slug: 'gate-topic-c-ds',
-    subject: "C & Data Structures",
-    title: "C Programming & Data Structures",
-    description: "100+ GATE C & DS questions: C Bitwise/Pointers, Recursion Traces, Postfix Eval, Stacks/Queues, Trees, AVL, Heaps & Hash Probing.",
-    questions: GATE_TOPIC_CDS_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-algorithms',
-    slug: 'gate-topic-algorithms',
-    subject: "Algorithms",
-    title: "Design & Analysis of Algorithms",
-    description: "100+ GATE DAA questions: Asymptotics, Master Theorem, Inversions, Huffman, MCM, 0/1 Knapsack, LCS, Dijkstra, MST & NP-Completeness.",
-    questions: GATE_TOPIC_ALGORITHMS_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-toc',
-    slug: 'gate-topic-toc',
-    subject: "TOC",
-    title: "Theory of Computation",
-    description: "100+ GATE TOC questions: Minimal DFAs, Regular Closures, Myhill-Nerode, Modulo Acceptors, CFG/CYK, PDA, Turing Machines & Decidability.",
-    questions: GATE_TOPIC_TOC_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-compiler-design',
-    slug: 'gate-topic-compiler-design',
-    subject: "Compiler Design",
-    title: "Compiler Design",
-    description: "100+ GATE Compiler Design questions: Lexer Tokenization, Left Recursion, Operator Precedence, LL/LR Hierarchy, Basic Block Leaders & DAG CSE.",
-    questions: GATE_TOPIC_COMPILER_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-operating-systems',
-    slug: 'gate-topic-operating-systems',
-    subject: "Operating Systems",
-    title: "Operating Systems",
-    description: "100+ GATE OS questions: fork() Trees, Semaphores, FCFS/SJF/SRTF/RR Scheduling, Banker’s Safety, FIFO/LRU Paging, Address Translation & Disk SCAN/SSTF.",
-    questions: GATE_TOPIC_OS_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-dbms',
-    slug: 'gate-topic-dbms',
-    subject: "DBMS",
-    title: "Database Management Systems",
-    description: "100+ GATE DBMS questions: Joins, SQL GROUP BY/HAVING, B+ Tree Capacity, FD Closures, Candidate Keys, 2NF/3NF/BCNF & Conflict Serializability.",
-    questions: GATE_TOPIC_DBMS_QUESTIONS,
-  },
-  {
-    id: 'gate-topic-computer-networks',
-    slug: 'gate-topic-computer-networks',
-    subject: "Computer Networks",
-    title: "Computer Networks",
-    description: "100+ GATE CN questions: CIDR Subnets, IPv4 Fragmentation, Selective Repeat, Bit Stuffing, Token Bucket, TCP Congestion & Hamming Syndrome.",
-    questions: GATE_TOPIC_CN_QUESTIONS,
-  }
+  makeCourse(
+    'gate-topic-ga',
+    'General Aptitude',
+    'General Aptitude (Quant, Verbal & Logic)',
+    '5 topics × 100+ GATE questions each: Number System & Mod, Percentages & Ratios, Speed/Work/Clocks, P&C/Probability & Verbal/Spatial.',
+    [
+      ytPlaylist('GATE General Aptitude Full Course (Amit Khurana)', 'Amit Khurana', 'PLylu_4n32bfT149aN7N900s3JqG8oR1d4'),
+      ytPlaylist('GATE General Aptitude Playlist (PrepFusion)', 'PrepFusion', 'PLgF7lRh8Xb_WWuQ39i48DruAyzb_voYYD'),
+    ],
+    GA_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-engg-math',
+    'Engineering Math',
+    'Engineering Mathematics',
+    '5 topics × 100+ GATE questions each: Matrices & Determinants, Eigenvalues & Linear Systems, Limits & Calculus, Maxima/Integrals & Probability.',
+    [
+      ytPlaylist('GATE Engineering Mathematics (Dr. Gajendra Purohit)', 'Dr. Gajendra Purohit', 'PLrOmFbHgf_k4pk-jYRmyhjw'),
+    ],
+    ENGG_MATH_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-discrete-math',
+    'Discrete Math',
+    'Discrete Mathematics & Graph Theory',
+    '6 topics × 100+ GATE questions each: Logic, Sets & Relations, Posets & Groups, Combinatorics, Recurrences & Graph Theory.',
+    [
+      ytPlaylist('Discrete Mathematics Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiH2wwES9vPWsEL6ipTaUSl3'),
+    ],
+    DISCRETE_MATH_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-digital-logic',
+    'Digital Logic',
+    'Digital Logic',
+    '5 topics × 100+ GATE questions each: Number Systems & Codes, Boolean Gates, K-Maps, Combinational (MUX/Adders) & Sequential Circuits.',
+    [
+      ytPlaylist('Digital Logic Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGmXg4NoX6R31AsC5LeCPHe'),
+      ytPlaylist('Digital Electronics Course (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRjMH3kWf6kwqcTbY798qLUo'),
+    ],
+    DIGITAL_LOGIC_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-coa',
+    'COA',
+    'Computer Organization & Architecture',
+    '5 topics × 100+ GATE questions each: ISA & Addressing, Control Unit & ALU, Pipelining & Hazards, Cache Memory & I/O/DMA.',
+    [
+      ytPlaylist('Computer Organization & Architecture (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiHMonh3G6QNKq53C6oNXGrX'),
+    ],
+    COA_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-c-ds',
+    'C & Data Structures',
+    'C Programming & Data Structures',
+    '6 topics × 100+ GATE questions each: C Pointers & Arrays, Recursion, Stacks/Queues/LL, Binary Trees & BST, AVL & Heaps, Hashing & Graphs.',
+    [
+      ytPlaylist('Programming in C (Jenny’s Lectures)', 'Jenny’s Lectures', 'PLdo5W4Nhv31a8UcMN9-35ghv8qyFWD9_S'),
+      ytPlaylist('Data Structures & Algorithms (Jenny’s Lectures)', 'Jenny’s Lectures', 'PLdo5W4Nhv31bbKJzrsKfMpo_grxuLl8LU'),
+    ],
+    CDS_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-algorithms',
+    'Algorithms',
+    'Design & Analysis of Algorithms',
+    '6 topics × 100+ GATE questions each: Asymptotics & Master Theorem, Sorting & D&C, Greedy, Dynamic Programming, Graph Paths & NP-Completeness.',
+    [
+      ytPlaylist('Algorithms Complete Course (Abdul Bari)', 'Abdul Bari', 'PLDN4rrl48XKpZkf03iYFl-O29szjTrs_O'),
+      ytPlaylist('Design & Analysis of Algorithms (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiHcmS4i14bI0VrMbZTUvlTa'),
+    ],
+    ALGORITHMS_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-toc',
+    'TOC',
+    'Theory of Computation',
+    '5 topics × 100+ GATE questions each: DFA/NFA & Regex, Pumping & Myhill-Nerode, CFG/CNF & PDA, CFL Closures & CYK, Turing Machines & Decidability.',
+    [
+      ytPlaylist('Theory of Computation (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiFM9Lj5G9G_76adtyb4ef7i'),
+      ytPlaylist('Theory of Computation (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRgp46KUv4ZY69yXmpwKOIev'),
+    ],
+    TOC_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-compiler-design',
+    'Compiler Design',
+    'Compiler Design',
+    '5 topics × 100+ GATE questions each: Lexical Analysis, LL(1) & Left Recursion, LR/SLR/LALR/CLR Parsing, SDT & Type Checking, 3-Address IR & Optimization.',
+    [
+      ytPlaylist('Compiler Design Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiEKtKSIHYusizkESC42diyc'),
+    ],
+    COMPILER_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-operating-systems',
+    'Operating Systems',
+    'Operating Systems',
+    '6 topics × 100+ GATE questions each: Processes & fork(), CPU Scheduling, Semaphores & Sync, Deadlocks & Banker’s, Memory & Paging, Virtual Memory & Disk.',
+    [
+      ytPlaylist('Operating System Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGz9donHRrE9I3Mwn6XdP8p'),
+      ytPlaylist('Operating Systems Full Course (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRiVhbXDGLXDk_OQAeuVcp2O'),
+    ],
+    OS_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-dbms',
+    'DBMS',
+    'Database Management Systems',
+    '6 topics × 100+ GATE questions each: ER & Relational Algebra, SQL & Joins, FDs & Candidate Keys, Normalization (BCNF/3NF), B/B+ Trees & Transactions.',
+    [
+      ytPlaylist('DBMS Complete GATE Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiFAN6I8CuViBuCdJgiOkT2Y'),
+      ytPlaylist('SQL Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiHqU4HKL7-SITyuSIcD93id'),
+    ],
+    DBMS_SUBTOPICS
+  ),
+  makeCourse(
+    'gate-topic-computer-networks',
+    'Computer Networks',
+    'Computer Networks',
+    '6 topics × 100+ GATE questions each: Framing & Error Codes, CSMA/CD & ALOHA, IPv4/CIDR & Fragmentation, Routing, TCP/Congestion & Sliding Window.',
+    [
+      ytPlaylist('Computer Networks Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGFBD2-2joCpWOLUrDLvVV_'),
+      ytPlaylist('Computer Networks Core Lectures (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRgMCUAG0XRwL8TU8gLskQI_'),
+    ],
+    CN_SUBTOPICS
+  ),
 ];
+
+export const ALL_GATE_SUBTOPICS: GateSubTopic[] = GATE_TOPIC_BANKS.flatMap((c) => c.subTopics);
 
 export const ALL_GATE_TOPIC_QUESTIONS: GateCbtQuestion[] = GATE_TOPIC_BANKS.flatMap((t) => t.questions);
 
@@ -128,7 +195,21 @@ export function buildTopicCbtExam(topic: GateTopicBank, limit?: number): GateCbt
   return {
     id: `gate-cbt-${topic.slug}-${qs.length}`,
     title: `${topic.title} · CBT Practice Exam (${qs.length} Qs)`,
-    subtitle: `Timed GATE CBT simulation strictly covering ${topic.subject} (${qs.length} MCQ/MSQ/NAT questions).`,
+    subtitle: `Timed GATE CBT simulation covering ${topic.subject} (${qs.length} MCQ/MSQ/NAT questions).`,
+    badge: `${qs.length} Qs · ${totalMarks}M`,
+    durationMinutes: Math.max(30, Math.round(qs.length * 2.5)),
+    totalMarks,
+    questions: qs,
+  };
+}
+
+export function buildSubTopicCbtExam(subTopic: GateSubTopic, limit?: number): GateCbtExam {
+  const qs = limit ? subTopic.questions.slice(0, limit) : subTopic.questions;
+  const totalMarks = qs.reduce((s, q) => s + q.marks, 0);
+  return {
+    id: `gate-cbt-${subTopic.slug}-${qs.length}`,
+    title: `${subTopic.title} · Topic CBT (${qs.length} Qs)`,
+    subtitle: `Timed GATE CBT simulation strictly covering ${subTopic.title} in ${subTopic.subject}.`,
     badge: `${qs.length} Qs · ${totalMarks}M`,
     durationMinutes: Math.max(30, Math.round(qs.length * 2.5)),
     totalMarks,

@@ -11,7 +11,7 @@ import {
   ChevronRight,
   Clock,
   Code2,
-  FileText,
+  ExternalLink,
   Flame,
   GraduationCap,
   Layers,
@@ -20,11 +20,15 @@ import {
   Maximize2,
   Minimize2,
   Play,
+  PlayCircle,
+  Plus,
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Terminal,
+  Trash2,
   Trophy,
   X,
   AlertCircle,
@@ -39,9 +43,11 @@ import { useToast } from '@/components/ui/toast';
 import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { GateCbtSimulator } from '@/components/gate/gate-cbt-simulator';
 import { GateTopicPractice } from '@/components/gate/gate-topic-practice';
+import { GateVideoPlayer } from '@/components/gate/gate-video-player';
+import { AddVerifiedCourseModal } from '@/components/gate/add-verified-course-modal';
 import { createClient } from '@/lib/supabase/client';
 import {
-  ALL_GATE_TOPIC_QUESTIONS,
+  buildSubTopicCbtExam,
   buildTopicCbtExam,
   CourseModule,
   CourseProblem,
@@ -51,6 +57,7 @@ import {
   GATE_TOPIC_BANKS,
   GateCbtAttemptRecord,
   GateCbtExam,
+  GateSubTopic,
   GateTopicBank,
   IterationTrackId,
   MICRO_COURSES,
@@ -73,6 +80,7 @@ const CUSTOM_INPUTS_STORAGE_KEY = 'mergegrid_course_custom_inputs';
 const ACTIVE_PROBLEM_STORAGE_KEY = 'mergegrid_course_active_problem';
 const GATE_EXAM_DATE_STORAGE_KEY = 'mergegrid_gate_2027_exam_date';
 const GATE_CBT_HISTORY_STORAGE_KEY = 'mergegrid_gate_cbt_attempts';
+const CUSTOM_VERIFIED_COURSES_KEY = 'mergegrid_verified_gate_courses';
 const DEFAULT_GATE_EXAM_DATE = '2027-02-06';
 
 const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
@@ -110,7 +118,28 @@ export default function MicroCoursesPage() {
 
   const [solvedIds, setSolvedIds] = useState<Set<string>>(new Set());
   const [activeProblem, setActiveProblem] = useState<CourseProblem | null>(null);
-  const [activeGateTopic, setActiveGateTopic] = useState<GateTopicBank | null>(null);
+  const [activeGateCourse, setActiveGateCourse] = useState<GateTopicBank | null>(null);
+  const [activeGateSubTopic, setActiveGateSubTopic] = useState<GateSubTopic | null>(null);
+  const [showGateCourseVideo, setShowGateCourseVideo] = useState(false);
+  const [customGateCourses, setCustomGateCourses] = useState<GateTopicBank[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(CUSTOM_VERIFIED_COURSES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (c): c is GateTopicBank =>
+              Boolean(c && c.id && c.verifiedMeta?.sourceUrl && Array.isArray(c.subTopics) && c.subTopics.length > 0)
+          );
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
+  const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
   const [activeCbtExam, setActiveCbtExam] = useState<GateCbtExam | null>(null);
   const [gateCbtHistory, setGateCbtHistory] = useState<Record<string, GateCbtAttemptRecord>>({});
   const [selectedLang, setSelectedLang] = useState<SupportedLanguage>('cpp');
@@ -616,6 +645,48 @@ export default function MicroCoursesPage() {
     return DSA_DATA_STRUCTURES_COURSES.filter((c) => c.kind !== 'challenge' && c.kind !== 'java-special');
   }, [dsaCategoryFilter]);
 
+  const allGateCourses = useMemo(
+    () => [...GATE_TOPIC_BANKS, ...customGateCourses],
+    [customGateCourses]
+  );
+  const allGateSubTopics = useMemo(
+    () => allGateCourses.flatMap((c) => c.subTopics),
+    [allGateCourses]
+  );
+  const allGateQuestions = useMemo(
+    () => allGateCourses.flatMap((c) => c.questions),
+    [allGateCourses]
+  );
+
+  const handleAddVerifiedCourse = (verified: GateTopicBank) => {
+    setCustomGateCourses((prev) => {
+      const next = [...prev, verified];
+      try {
+        localStorage.setItem(CUSTOM_VERIFIED_COURSES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteCustomCourse = (courseId: string) => {
+    setCustomGateCourses((prev) => {
+      const next = prev.filter((c) => c.id !== courseId);
+      try {
+        localStorage.setItem(CUSTOM_VERIFIED_COURSES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+    if (activeGateCourse?.id === courseId) {
+      setActiveGateCourse(null);
+      setActiveGateSubTopic(null);
+    }
+    toast({ type: 'info', title: 'Custom Course Removed' });
+  };
+
   const gateCountdown = useMemo(() => {
     const examTargetMs = new Date(`${gateExamDate}T09:30:00+05:30`).getTime();
     const startMs = new Date(`${GATE_CSE_2027_START_ISO}T00:00:00+05:30`).getTime();
@@ -624,13 +695,13 @@ export default function MicroCoursesPage() {
     const hoursLeft = Math.floor((msLeft % 86400000) / 3600000);
     const minsLeft = Math.floor((msLeft % 3600000) / 60000);
     const elapsedDays = Math.max(1, Math.floor(Math.max(0, nowTs - startMs) / 86400000) + 1);
-    const gateTotal = ALL_GATE_TOPIC_QUESTIONS.length;
-    const gateSolved = ALL_GATE_TOPIC_QUESTIONS.filter((q) => solvedIds.has(q.id)).length;
+    const gateTotal = allGateQuestions.length;
+    const gateSolved = allGateQuestions.filter((q) => solvedIds.has(q.id)).length;
     const gateRemaining = Math.max(0, gateTotal - gateSolved);
     const dailyPace = daysLeft > 0 ? Math.max(1, Math.ceil(gateRemaining / daysLeft)) : gateRemaining;
     const pct = gateTotal > 0 ? Math.round((gateSolved / gateTotal) * 100) : 0;
     return { daysLeft, hoursLeft, minsLeft, elapsedDays, gateTotal, gateSolved, gateRemaining, dailyPace, pct };
-  }, [gateExamDate, nowTs, solvedIds]);
+  }, [gateExamDate, nowTs, solvedIds, allGateQuestions]);
 
   const handleSaveGateCbtAttempt = (record: GateCbtAttemptRecord) => {
     setGateCbtHistory((prev) => {
@@ -668,17 +739,270 @@ export default function MicroCoursesPage() {
   }
 
   // =========================================================================
-  // GATE SUBJECT TOPIC PRACTICE (100+ MCQ/MSQ/NAT PER TOPIC, NO CODING)
+  // GATE SUB-TOPIC PRACTICE (100+ MCQ/MSQ/NAT PER TOPIC + INLINE YT VIDEO)
   // =========================================================================
-  if (activeGateTopic) {
+  if (activeGateCourse && activeGateSubTopic) {
     return (
       <GateTopicPractice
-        topic={activeGateTopic}
+        key={activeGateSubTopic.id}
+        course={activeGateCourse}
+        topic={activeGateSubTopic}
         solvedIds={solvedIds}
         onMarkSolved={markProblemSolved}
-        onExit={() => setActiveGateTopic(null)}
-        onLaunchCbtExam={(topic, limit) => setActiveCbtExam(buildTopicCbtExam(topic, limit))}
+        onExit={() => setActiveGateSubTopic(null)}
+        onSwitchSubTopic={(st) => setActiveGateSubTopic(st)}
+        onLaunchCbtExam={(subTopic, limit) => setActiveCbtExam(buildSubTopicCbtExam(subTopic, limit))}
+        initialShowVideo
       />
+    );
+  }
+
+  // =========================================================================
+  // GATE COURSE TOPICS HUB (COURSE DIVIDED BY EVERY TOPIC + 100+ Qs + YT VIDEO)
+  // =========================================================================
+  if (activeGateCourse) {
+    const totalCourseQs = activeGateCourse.questions.length;
+    const solvedCourseQs = activeGateCourse.questions.filter((q) => solvedIds.has(q.id)).length;
+    const coursePct = totalCourseQs > 0 ? Math.round((solvedCourseQs / totalCourseQs) * 100) : 0;
+
+    return (
+      <div className="dark space-y-6">
+        {/* Top Breadcrumb + Quick Course Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setActiveGateCourse(null);
+                setShowGateCourseVideo(false);
+              }}
+              className="h-8 border-[#30363D] bg-[#161B22] text-[#E6EDF3] hover:bg-[#21262D] gap-1.5 text-xs cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              All GATE Courses
+            </Button>
+            <ChevronRight className="h-3.5 w-3.5 text-[#8B949E]" />
+            <span className="font-semibold text-white">{activeGateCourse.title}</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {allGateCourses.map((gc, idx) => (
+              <button
+                key={gc.id}
+                type="button"
+                onClick={() => {
+                  setActiveGateCourse(gc);
+                  setShowGateCourseVideo(false);
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                  gc.id === activeGateCourse.id
+                    ? 'border-rose-500 bg-rose-500/15 text-rose-300'
+                    : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
+                }`}
+              >
+                #{String(idx + 1).padStart(2, '0')} {gc.verifiedMeta?.customSubjectLabel || gc.subject}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Course Header Card */}
+        <Card className="border-rose-500/30 bg-gradient-to-br from-[#23141E] via-[#141720] to-[#0D1117] p-6">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-2 max-w-3xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className="border-rose-500/40 bg-rose-500/15 text-rose-300 gap-1">
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  GATE CSE 2027 · {activeGateCourse.verifiedMeta?.customSubjectLabel || activeGateCourse.subject}
+                </Badge>
+                {activeGateCourse.verifiedMeta && (
+                  <a
+                    href={activeGateCourse.verifiedMeta.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                  >
+                    <ShieldCheck className="h-3 w-3" />
+                    {activeGateCourse.verifiedMeta.authorityTier}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 font-mono text-[11px]">
+                  {activeGateCourse.subTopics.length} Topics
+                </Badge>
+                <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-mono text-[11px]">
+                  {totalCourseQs} Objective Qs
+                </Badge>
+                <Badge className="border-rose-500/30 bg-rose-500/10 text-rose-200 gap-1 text-[11px]">
+                  <PlayCircle className="h-3 w-3" />
+                  Inline YT Lectures
+                </Badge>
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                {activeGateCourse.title}
+              </h1>
+              <p className="text-sm text-[#C9D1D9]/80">{activeGateCourse.description}</p>
+            </div>
+
+            <div className="min-w-[270px] rounded-xl border border-[#30363D] bg-[#0D1117]/90 p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#8B949E]">Course Progress</span>
+                <span className="font-mono font-semibold text-emerald-400">
+                  {solvedCourseQs}/{totalCourseQs} ({coursePct}%)
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[#21262D]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500 transition-all duration-300"
+                  style={{ width: `${coursePct}%` }}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const nextTopic =
+                      activeGateCourse.subTopics.find((st) => st.questions.some((q) => !solvedIds.has(q.id))) ||
+                      activeGateCourse.subTopics[0];
+                    setActiveGateSubTopic(nextTopic);
+                  }}
+                  className="bg-rose-600 text-white hover:bg-rose-500 text-xs gap-1 cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Practice Next
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowGateCourseVideo((v) => !v)}
+                  className="border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20 text-xs gap-1 cursor-pointer"
+                >
+                  <PlayCircle className="h-3.5 w-3.5" />
+                  {showGateCourseVideo ? 'Hide Playlist' : 'Course Video'}
+                </Button>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setActiveCbtExam(buildTopicCbtExam(activeGateCourse, 30))}
+                className="w-full border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 text-xs gap-1.5 cursor-pointer"
+              >
+                <Calculator className="h-3.5 w-3.5" />
+                Launch Full-Course 30-Q CBT Mock
+              </Button>
+            </div>
+          </div>
+        </Card>
+
+        {/* Optional Inline Course-Level YouTube Player */}
+        {showGateCourseVideo && (
+          <GateVideoPlayer
+            key={activeGateCourse.id}
+            scopeId={activeGateCourse.id}
+            topicTitle={activeGateCourse.title}
+            videos={activeGateCourse.videos}
+          />
+        )}
+
+        {/* All Topics Inside This GATE Course */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-[#8B949E]">
+              Topics in {activeGateCourse.subject} ({activeGateCourse.subTopics.length} Topics · 100+ Qs &amp; Embedded YT Video Each)
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {activeGateCourse.subTopics.map((st) => {
+              const total = st.questions.length;
+              const solved = st.questions.filter((q) => solvedIds.has(q.id)).length;
+              const pct = total > 0 ? Math.round((solved / total) * 100) : 0;
+              const mcqCnt = st.questions.filter((q) => q.type === 'MCQ').length;
+              const msqCnt = st.questions.filter((q) => q.type === 'MSQ').length;
+              const natCnt = st.questions.filter((q) => q.type === 'NAT').length;
+
+              return (
+                <div
+                  key={st.id}
+                  onClick={() => setActiveGateSubTopic(st)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveGateSubTopic(st);
+                    }
+                  }}
+                  className="group flex flex-col justify-between rounded-xl border border-[#30363D] bg-[#161B22] p-5 text-left transition-all hover:-translate-y-0.5 hover:border-rose-500/70 hover:bg-[#1C1822] cursor-pointer"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-300">
+                        TOPIC {String(st.order).padStart(2, '0')}
+                      </span>
+                      <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-emerald-300">
+                        {solved}/{total} Qs
+                      </Badge>
+                    </div>
+                    <h3 className="text-base font-bold text-white group-hover:text-rose-300 transition-colors">
+                      {st.title}
+                    </h3>
+                    <p className="text-xs text-[#8B949E] leading-relaxed">{st.description}</p>
+                    <div className="flex flex-wrap gap-1">
+                      {st.syllabusTags.slice(0, 4).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[10px] text-[#C9D1D9]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                      <span className="rounded bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 text-sky-300">
+                        MCQ: {mcqCnt}
+                      </span>
+                      <span className="rounded bg-fuchsia-500/10 border border-fuchsia-500/20 px-2 py-0.5 text-fuchsia-300">
+                        MSQ: {msqCnt}
+                      </span>
+                      <span className="rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-emerald-300">
+                        NAT: {natCnt}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-[#30363D] space-y-2.5">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
+                        <PlayCircle className="h-3.5 w-3.5 text-rose-400" />
+                        Watch &amp; Solve {total} Qs
+                        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveCbtExam(buildSubTopicCbtExam(st, 30));
+                        }}
+                        className="rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer"
+                      >
+                        30-Q CBT
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -1226,10 +1550,10 @@ export default function MicroCoursesPage() {
                 size="sm"
                 onClick={() => {
                   setSelectedProgram('gate-cse-2027');
-                  const nextTopic =
-                    GATE_TOPIC_BANKS.find((tb) => tb.questions.some((q) => !solvedIds.has(q.id))) ||
-                    GATE_TOPIC_BANKS[0];
-                  setActiveGateTopic(nextTopic);
+                  const nextCourse =
+                    allGateCourses.find((tb) => tb.questions.some((q) => !solvedIds.has(q.id))) ||
+                    allGateCourses[0];
+                  setActiveGateCourse(nextCourse);
                 }}
                 className="h-8 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
               >
@@ -1307,7 +1631,7 @@ export default function MicroCoursesPage() {
                 </div>
                 <h2 className="text-xl font-extrabold text-white">GATE CSE 2027 Prep</h2>
                 <p className="text-xs text-[#8B949E] leading-relaxed">
-                  100% pure GATE objective format (MCQ · MSQ · NAT — zero coding): 12 GATE subjects with 100+ questions per topic (1,200+ total) + TCS iON CBT Practice Exams.
+                  100% pure GATE objective format (MCQ · MSQ · NAT — zero coding): {allGateCourses.length} GATE courses divided across {allGateSubTopics.length} topics with inline YouTube lectures &amp; verified custom courses.
                 </p>
               </div>
               <Badge className="shrink-0 border-rose-500/30 bg-rose-500/15 text-rose-300 font-mono">
@@ -1316,7 +1640,7 @@ export default function MicroCoursesPage() {
             </div>
             <div className="mt-4 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                <span>{GATE_TOPIC_BANKS.length} Topics (100 Qs/topic) • {GATE_CBT_EXAMS.length} CBT Mocks</span>
+                <span>{allGateCourses.length} Courses · {allGateSubTopics.length} Topics • {GATE_CBT_EXAMS.length} CBT Mocks</span>
                 <span className="text-rose-300 font-semibold">{gateCountdown.pct}%</span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
@@ -1597,10 +1921,10 @@ export default function MicroCoursesPage() {
                   </Badge>
                 </div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-white">
-                  GATE CSE 2027 Prep — 12 Subjects × 100+ MCQs &amp; CBT Exams
+                  GATE CSE 2027 Prep — {allGateCourses.length} Courses × {allGateSubTopics.length} Topics &amp; YT Lectures
                 </h1>
                 <p className="text-sm text-[#C9D1D9]/80">
-                  Practice authentic GATE format across all 12 subjects ({ALL_GATE_TOPIC_QUESTIONS.length} MCQ, MSQ &amp; NAT questions with GATE Scientific Calculator &amp; step-by-step explanations) plus timed TCS iON CBT Mock Exams.
+                  Every GATE course is split into syllabus topics with 100+ MCQ, MSQ &amp; NAT questions and an inline YouTube video player per topic ({allGateQuestions.length.toLocaleString()} total questions) plus timed TCS iON CBT Mock Exams.
                 </p>
               </div>
 
@@ -1692,66 +2016,119 @@ export default function MicroCoursesPage() {
               </div>
             </div>
 
-            {/* Section 2: All 12 GATE Topics — 100+ Pure MCQ/MSQ/NAT Questions Each */}
+            {/* Section 2: All GATE Courses Divided by Topics + Verified Custom Courses */}
             <div className="space-y-3 pt-2 border-t border-[#30363D]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ListChecks className="h-4 w-4 text-rose-400" />
                   <h2 className="text-base font-bold text-white">
-                    Subject-Wise Objective Practice ({GATE_TOPIC_BANKS.length} Topics · 100+ Qs Each)
+                    GATE Micro-Courses ({allGateCourses.length} Courses · {allGateSubTopics.length} Topics · Video/Topic)
                   </h2>
                 </div>
-                <span className="text-xs text-[#8B949E]">
-                  Click any topic to solve MCQs/MSQs/NATs interactively or launch a timed Topic CBT
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-[#8B949E]">
+                    Open any course to watch YT lectures &amp; solve topic Qs
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setIsAddCourseModalOpen(true)}
+                    className="h-8 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Verified Course
+                  </Button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {GATE_TOPIC_BANKS.map((topic, idx) => {
-                  const total = topic.questions.length;
-                  const solved = topic.questions.filter((q) => solvedIds.has(q.id)).length;
+                {allGateCourses.map((gateCourse, idx) => {
+                  const total = gateCourse.questions.length;
+                  const solved = gateCourse.questions.filter((q) => solvedIds.has(q.id)).length;
                   const pct = total > 0 ? Math.round((solved / total) * 100) : 0;
-                  const mcqCnt = topic.questions.filter((q) => q.type === 'MCQ').length;
-                  const msqCnt = topic.questions.filter((q) => q.type === 'MSQ').length;
-                  const natCnt = topic.questions.filter((q) => q.type === 'NAT').length;
+                  const isCustomVerified = Boolean(gateCourse.verifiedMeta);
 
                   return (
                     <div
-                      key={topic.id}
-                      onClick={() => setActiveGateTopic(topic)}
+                      key={gateCourse.id}
+                      onClick={() => setActiveGateCourse(gateCourse)}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setActiveGateTopic(topic);
+                          setActiveGateCourse(gateCourse);
                         }
                       }}
-                      className="group flex flex-col justify-between rounded-xl border border-[#30363D] bg-[#161B22] p-5 text-left transition-all hover:-translate-y-0.5 hover:border-rose-500/70 hover:bg-[#1C1822] cursor-pointer"
+                      className={`group flex flex-col justify-between rounded-xl border p-5 text-left transition-all hover:-translate-y-0.5 cursor-pointer ${
+                        isCustomVerified
+                          ? 'border-emerald-500/40 bg-gradient-to-br from-[#10201A] via-[#161B22] to-[#121620] hover:border-emerald-400'
+                          : 'border-[#30363D] bg-[#161B22] hover:border-rose-500/70 hover:bg-[#1C1822]'
+                      }`}
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-300">
-                            TOPIC {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-emerald-300">
-                            {solved}/{total} Qs
-                          </Badge>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-rose-300">
+                              COURSE {String(idx + 1).padStart(2, '0')} · {gateCourse.subTopics.length} TOPICS
+                            </span>
+                            {isCustomVerified && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                <ShieldCheck className="h-3 w-3" />
+                                Verified
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Badge className="border-[#30363D] bg-[#0D1117] font-mono text-xs text-emerald-300">
+                              {solved}/{total} Qs
+                            </Badge>
+                            {isCustomVerified && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteCustomCourse(gateCourse.id);
+                                }}
+                                title="Remove custom verified course"
+                                className="rounded p-1 text-[#8B949E] hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <h3 className="text-base font-bold text-white group-hover:text-rose-300 transition-colors">
-                          {topic.title}
+                          {gateCourse.title}
                         </h3>
-                        <p className="text-xs text-[#8B949E] leading-relaxed">{topic.description}</p>
-                        <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-                          <span className="rounded bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 text-sky-300">
-                            MCQ: {mcqCnt}
-                          </span>
-                          <span className="rounded bg-fuchsia-500/10 border border-fuchsia-500/20 px-2 py-0.5 text-fuchsia-300">
-                            MSQ: {msqCnt}
-                          </span>
-                          <span className="rounded bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-emerald-300">
-                            NAT: {natCnt}
-                          </span>
+                        <p className="text-xs text-[#8B949E] leading-relaxed">{gateCourse.description}</p>
+                        {gateCourse.verifiedMeta && (
+                          <a
+                            href={gateCourse.verifiedMeta.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-[11px] text-emerald-300 hover:underline"
+                          >
+                            <ShieldCheck className="h-3 w-3" />
+                            {gateCourse.verifiedMeta.authorityTier}
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                        <div className="flex flex-wrap gap-1">
+                          {gateCourse.subTopics.slice(0, 3).map((st) => (
+                            <span
+                              key={st.id}
+                              className="rounded border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[10px] text-[#C9D1D9]"
+                            >
+                              {st.order}. {st.title.split('(')[0].trim()}
+                            </span>
+                          ))}
+                          {gateCourse.subTopics.length > 3 && (
+                            <span className="rounded border border-[#30363D] bg-[#0D1117] px-2 py-0.5 text-[10px] text-[#8B949E]">
+                              +{gateCourse.subTopics.length - 3} topics
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -1763,16 +2140,16 @@ export default function MicroCoursesPage() {
                           />
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-rose-300 flex items-center gap-1">
-                            <FileText className="h-3.5 w-3.5" />
-                            Practice {total} Qs
+                          <span className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
+                            <PlayCircle className="h-3.5 w-3.5 text-rose-400" />
+                            Explore {gateCourse.subTopics.length} Topics
                             <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-1" />
                           </span>
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setActiveCbtExam(buildTopicCbtExam(topic, 30));
+                              setActiveCbtExam(buildTopicCbtExam(gateCourse, 30));
                             }}
                             className="rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer"
                           >
@@ -1787,6 +2164,13 @@ export default function MicroCoursesPage() {
             </div>
           </div>
         )}
+
+        <AddVerifiedCourseModal
+          isOpen={isAddCourseModalOpen}
+          onClose={() => setIsAddCourseModalOpen(false)}
+          existingTitles={allGateCourses.map((c) => c.title)}
+          onCourseVerified={handleAddVerifiedCourse}
+        />
       </div>
     );
   }

@@ -7,27 +7,33 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Eraser,
   Flame,
+  PanelTop,
   Play,
-  RotateCcw,
+  PlayCircle,
   Sparkles,
   X,
   XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import type { GateCbtQuestion, GateQuestionType } from '@/lib/micro-courses/gate-cbt-types';
+import { GateVideoPlayer } from '@/components/gate/gate-video-player';
+import type { GateCbtQuestion, GateQuestionType, GateSubTopic } from '@/lib/micro-courses/gate-cbt-types';
 import type { GateTopicBank } from '@/lib/micro-courses/gate-mcq';
 
 type AnswerValue = number | number[] | string;
 
 interface GateTopicPracticeProps {
-  topic: GateTopicBank;
+  course: GateTopicBank;
+  topic: GateSubTopic;
   solvedIds: Set<string>;
   onMarkSolved: (questionId: string) => void;
   onExit: () => void;
-  onLaunchCbtExam: (topic: GateTopicBank, limit?: number) => void;
+  onSwitchSubTopic: (subTopic: GateSubTopic) => void;
+  onLaunchCbtExam: (topic: GateSubTopic, limit?: number) => void;
+  initialShowVideo?: boolean;
 }
 
 function evaluateSciExpr(raw: string): string {
@@ -93,17 +99,22 @@ function formatCorrectAnswer(q: GateCbtQuestion): string {
 }
 
 export function GateTopicPractice({
+  course,
   topic,
   solvedIds,
   onMarkSolved,
   onExit,
+  onSwitchSubTopic,
   onLaunchCbtExam,
+  initialShowVideo = true,
 }: GateTopicPracticeProps) {
   const [filterType, setFilterType] = useState<'ALL' | GateQuestionType | 'SOLVED' | 'TODO'>('ALL');
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
   const [checkedState, setCheckedState] = useState<Record<string, boolean>>({});
   const [showCalc, setShowCalc] = useState(false);
+  const [showVideo, setShowVideo] = useState(initialShowVideo);
+  const [videoLayout, setVideoLayout] = useState<'top' | 'split'>('top');
   const [calcExpr, setCalcExpr] = useState('');
   const [calcOut, setCalcOut] = useState('0');
 
@@ -242,64 +253,150 @@ export function GateTopicPractice({
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col">
       {/* Sticky Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#0b1120]/95 backdrop-blur px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onExit}
-            className="text-slate-300 hover:text-white hover:bg-slate-800/80"
-          >
-            <ArrowLeft className="h-4 w-4 mr-1.5" />
-            All GATE Topics
-          </Button>
-          <div className="h-5 w-px bg-slate-800 hidden sm:block" />
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm sm:text-base font-bold text-white leading-tight">{topic.title}</h1>
-              <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 text-[10px]">
-                {topic.questions.length} Objective Qs
-              </Badge>
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#0b1120]/95 backdrop-blur px-4 sm:px-6 py-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onExit}
+              className="text-slate-300 hover:text-white hover:bg-slate-800/80 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4 mr-1.5" />
+              {course.subject} Topics
+            </Button>
+            <div className="h-5 w-px bg-slate-800 hidden sm:block" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className="bg-rose-500/15 text-rose-300 border-rose-500/30 text-[10px] font-mono">
+                  TOPIC {String(topic.order).padStart(2, '0')}
+                </Badge>
+                <h1 className="text-sm sm:text-base font-bold text-white leading-tight">{topic.title}</h1>
+                <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 text-[10px]">
+                  {topic.questions.length} Objective Qs
+                </Badge>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                {course.title} · {solvedCount}/{topic.questions.length} Solved
+              </p>
             </div>
-            <p className="text-[11px] text-slate-400">
-              Pure GATE format (MCQ · MSQ · NAT) · Zero Coding Compiler · {solvedCount}/{topic.questions.length} Solved
-            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowVideo((v) => !v)}
+              className={`border-slate-700 text-xs cursor-pointer ${
+                showVideo
+                  ? 'bg-rose-600/20 text-rose-200 border-rose-500/50'
+                  : 'bg-slate-900 text-slate-300 hover:text-white'
+              }`}
+            >
+              <PlayCircle className="h-3.5 w-3.5 mr-1.5 text-rose-400" />
+              {showVideo ? 'Hide Video' : 'Watch Topic Video'}
+            </Button>
+            {showVideo && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setVideoLayout((l) => (l === 'top' ? 'split' : 'top'))}
+                className="hidden lg:inline-flex border-slate-700 bg-slate-900 text-slate-300 hover:text-white text-xs cursor-pointer"
+                title="Switch video layout between Top Theater and Side-by-Side"
+              >
+                {videoLayout === 'top' ? (
+                  <>
+                    <Columns2 className="h-3.5 w-3.5 mr-1.5 text-sky-400" />
+                    Side-by-Side
+                  </>
+                ) : (
+                  <>
+                    <PanelTop className="h-3.5 w-3.5 mr-1.5 text-sky-400" />
+                    Theater Top
+                  </>
+                )}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowCalc((v) => !v)}
+              className={`border-slate-700 text-xs cursor-pointer ${showCalc ? 'bg-violet-600/20 text-violet-200 border-violet-500/50' : 'bg-slate-900 text-slate-300 hover:text-white'}`}
+            >
+              <Calculator className="h-3.5 w-3.5 mr-1.5" />
+              GATE Calculator
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => onLaunchCbtExam(topic, 30)}
+              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5 mr-1.5" />
+              30-Q CBT Mock
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onLaunchCbtExam(topic)}
+              className="border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 text-xs cursor-pointer"
+            >
+              Full {topic.questions.length}-Q CBT
+            </Button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowCalc((v) => !v)}
-            className={`border-slate-700 text-xs ${showCalc ? 'bg-violet-600/20 text-violet-200 border-violet-500/50' : 'bg-slate-900 text-slate-300 hover:text-white'}`}
-          >
-            <Calculator className="h-3.5 w-3.5 mr-1.5" />
-            GATE Calculator
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => onLaunchCbtExam(topic, 30)}
-            className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs"
-          >
-            <Play className="h-3.5 w-3.5 mr-1.5" />
-            30-Q CBT Mock
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onLaunchCbtExam(topic)}
-            className="border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 text-xs"
-          >
-            Full {topic.questions.length}-Q CBT
-          </Button>
+        {/* Sibling Topics Strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {course.subTopics.map((st) => {
+            const stSolved = st.questions.filter((q) => solvedIds.has(q.id)).length;
+            const active = st.id === topic.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => onSwitchSubTopic(st)}
+                className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'border-rose-500 bg-rose-500/15 text-rose-200 font-semibold'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:text-white hover:border-slate-700'
+                }`}
+              >
+                {st.order}. {st.title.split('(')[0].trim()} ({stSolved}/{st.questions.length})
+              </button>
+            );
+          })}
         </div>
       </header>
 
       {/* Main Content */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 sm:p-6 max-w-[1520px] w-full mx-auto">
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
+        {showVideo && videoLayout === 'top' && (
+          <div className="lg:col-span-12">
+            <GateVideoPlayer
+              key={topic.id}
+              scopeId={topic.id}
+              topicTitle={topic.title}
+              videos={topic.videos}
+            />
+          </div>
+        )}
+
+        {showVideo && videoLayout === 'split' && (
+          <div className="lg:col-span-5 space-y-4">
+            <div className="lg:sticky lg:top-28">
+              <GateVideoPlayer
+                key={topic.id}
+                scopeId={topic.id}
+                topicTitle={topic.title}
+                videos={topic.videos}
+                compact
+              />
+            </div>
+          </div>
+        )}
+
         {/* Left/Center Question Canvas */}
-        <div className="lg:col-span-8 flex flex-col gap-4">
+        <div className={`${showVideo && videoLayout === 'split' ? 'lg:col-span-4' : 'lg:col-span-8'} flex flex-col gap-4`}>
           {currentQ ? (
             <div className="rounded-2xl border border-slate-800/90 bg-[#0d1424] p-5 sm:p-6 shadow-xl">
               {/* Meta Strip */}
@@ -561,7 +658,7 @@ export function GateTopicPractice({
         </div>
 
         {/* Right Sidebar: Palette + Calculator */}
-        <div className="lg:col-span-4 space-y-4">
+        <div className={`${showVideo && videoLayout === 'split' ? 'lg:col-span-3' : 'lg:col-span-4'} space-y-4`}>
           {showCalc && (
             <div className="rounded-2xl border border-violet-500/40 bg-[#0d1424] p-4 shadow-xl">
               <div className="flex items-center justify-between mb-3">
@@ -658,8 +755,8 @@ export function GateTopicPractice({
               ))}
             </div>
 
-            {/* 1..100 Grid */}
-            <div className="grid grid-cols-10 gap-1.5 max-h-[380px] overflow-y-auto pr-1">
+            {/* 1..100+ Grid */}
+            <div className={`grid gap-1.5 max-h-[380px] overflow-y-auto pr-1 ${showVideo && videoLayout === 'split' ? 'grid-cols-5 sm:grid-cols-6' : 'grid-cols-8 sm:grid-cols-10'}`}>
               {filteredQuestions.map((q, idx) => {
                 const isActive = idx === safeIdx;
                 const isSolved = solvedIds.has(q.id);

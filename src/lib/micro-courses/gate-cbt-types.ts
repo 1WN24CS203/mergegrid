@@ -27,6 +27,28 @@ export interface GateCbtQuestion {
   correctNatValue?: number;
   natTolerance?: number;
   explanation: string;
+  topicId?: string;
+  topicTitle?: string;
+}
+
+export interface GateTopicVideo {
+  label: string;
+  channel: string;
+  youtubeUrl: string;
+  embedUrl: string;
+}
+
+export interface GateSubTopic {
+  id: string;
+  slug: string;
+  courseId: string;
+  subject: GateCbtQuestion['subject'];
+  order: number;
+  title: string;
+  description: string;
+  syllabusTags: string[];
+  videos: GateTopicVideo[];
+  questions: GateCbtQuestion[];
 }
 
 export interface GateCbtExam {
