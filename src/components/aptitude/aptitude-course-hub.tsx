@@ -21,9 +21,13 @@ import { Input } from '@/components/ui/input';
 import {
   APTITUDE_COURSE_META,
   APTITUDE_MODULES,
+  getAllAptitudeLessons,
   getAptitudeLessonById,
+  type AptitudeLesson,
+  type AptitudeModule,
   type ExamTargetMode,
 } from '@/data/aptitudeCourseData';
+import { prepareRandomizedAptitudeAttempt } from '@/lib/micro-courses/question-randomizer';
 import {
   CheatSheetDrawer,
   VirtualScientificCalculator,
@@ -81,6 +85,11 @@ export function AptitudeCourseHub() {
   >('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
+  const [mixedSprintBundle, setMixedSprintBundle] = useState<{
+    runKey: string;
+    module: AptitudeModule;
+    lesson: AptitudeLesson;
+  } | null>(null);
   const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
   const [resultsMap, setResultsMap] = useState<
@@ -99,10 +108,42 @@ export function AptitudeCourseHub() {
     });
   }, []);
 
+  const launchMixedFullSprint = useCallback(() => {
+    const allLessons = getAllAptitudeLessons();
+    const fullPool = allLessons.flatMap((l) => l.timedQuestions);
+    const sampled = prepareRandomizedAptitudeAttempt(
+      'full-oa-mixed-cbt',
+      fullPool,
+      15,
+    );
+    const baseLesson = allLessons[0];
+    const baseModule = APTITUDE_MODULES[0];
+    const runKey = `mixed-sprint-${Date.now()}`;
+    setMixedSprintBundle({
+      runKey,
+      module: {
+        ...baseModule,
+        id: 'full-oa-mixed-cbt',
+        title: 'Mixed All-Module OA Speed Mock (10-Test Cooldown)',
+      },
+      lesson: {
+        ...baseLesson,
+        id: 'full-oa-mixed-cbt',
+        moduleId: 'full-oa-mixed-cbt',
+        title: '15-Q Randomized OA & GATE Full Mock Sprint',
+        subtitle:
+          'Drawn from all 5 modules & 26 lessons with 10-test no-repeat rotation and mutated repeat values.',
+        timedQuestions: sampled,
+      },
+    });
+  }, []);
+
   const activeLessonBundle = useMemo(() => {
+    if (mixedSprintBundle) return mixedSprintBundle;
     if (!activeLessonId) return null;
-    return getAptitudeLessonById(activeLessonId);
-  }, [activeLessonId]);
+    const found = getAptitudeLessonById(activeLessonId);
+    return found ? { ...found, runKey: found.lesson.id } : null;
+  }, [activeLessonId, mixedSprintBundle]);
 
   const aggregateStats = useMemo(() => {
     const entries = Object.values(resultsMap);
@@ -153,17 +194,24 @@ export function AptitudeCourseHub() {
     <div className="space-y-6">
       {activeLessonBundle ? (
         <AptitudeSpeedWorkspace
-          key={activeLessonBundle.lesson.id}
+          key={activeLessonBundle.runKey}
           module={activeLessonBundle.module}
           lesson={activeLessonBundle.lesson}
+          initialStage={mixedSprintBundle ? 4 : 1}
           examMode={examMode}
           onExamModeChange={setExamMode}
           onOpenCheatSheet={() => setCheatSheetOpen(true)}
           onToggleCalculator={() => setCalculatorOpen((o) => !o)}
           calculatorOpen={calculatorOpen}
           cheatSheetOpen={cheatSheetOpen}
-          onBackToCurriculum={() => setActiveLessonId(null)}
-          onSelectSiblingLesson={(id) => setActiveLessonId(id)}
+          onBackToCurriculum={() => {
+            setMixedSprintBundle(null);
+            setActiveLessonId(null);
+          }}
+          onSelectSiblingLesson={(id) => {
+            setMixedSprintBundle(null);
+            setActiveLessonId(id);
+          }}
           onSaveResult={handleSaveResult}
         />
       ) : (
@@ -225,6 +273,14 @@ export function AptitudeCourseHub() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={launchMixedFullSprint}
+                  className="h-9 bg-amber-400 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                >
+                  <Zap className="mr-1.5 h-3.5 w-3.5" />
+                  15-Q Random OA Mock (10-Test Cooldown)
+                </Button>
                 <Button
                   size="sm"
                   variant="outline"

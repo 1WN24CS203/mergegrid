@@ -27,7 +27,12 @@ import {
   readTopicVideoProgress,
   type TopicVideoWatchState,
 } from '@/lib/micro-courses/gate-video-progress';
+import {
+  prepareRandomizedGateQuestions,
+  type RandomizedGateQuestion,
+} from '@/lib/micro-courses/question-randomizer';
 import type { GateCbtQuestion, GateQuestionType, GateSubTopic } from '@/lib/micro-courses/gate-cbt-types';
+import { RotateCcw } from 'lucide-react';
 import type { GateTopicBank } from '@/lib/micro-courses/gate-mcq';
 
 type AnswerValue = number | number[] | string;
@@ -120,6 +125,9 @@ export function GateTopicPractice({
     readTopicVideoProgress(topic.id)
   );
   const [activeStep, setActiveStep] = useState<'video' | 'questions'>('video');
+  const [practiceQuestions, setPracticeQuestions] = useState<RandomizedGateQuestion[]>(() =>
+    prepareRandomizedGateQuestions(`gate-practice:${topic.id}`, topic.questions)
+  );
   const [filterType, setFilterType] = useState<'ALL' | GateQuestionType | 'SOLVED' | 'TODO'>('ALL');
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
@@ -156,13 +164,27 @@ export function GateTopicPractice({
   };
 
   const filteredQuestions = useMemo(() => {
-    return topic.questions.filter((q) => {
+    return practiceQuestions.filter((q) => {
       if (filterType === 'ALL') return true;
       if (filterType === 'SOLVED') return solvedIds.has(q.id);
       if (filterType === 'TODO') return !solvedIds.has(q.id);
       return q.type === filterType;
     });
-  }, [topic.questions, filterType, solvedIds]);
+  }, [practiceQuestions, filterType, solvedIds]);
+
+  const handleReshuffleSet = () => {
+    setPracticeQuestions(
+      prepareRandomizedGateQuestions(`gate-practice:${topic.id}`, topic.questions)
+    );
+    setCurrentIndex(0);
+    setAnswers({});
+    setCheckedState({});
+    toast({
+      type: 'success',
+      title: 'Randomized Question Set Loaded',
+      message: 'Questions reshuffled with 10-test repeat suppression & updated values on repeats.',
+    });
+  };
 
   const safeIdx = Math.min(currentIndex, Math.max(0, filteredQuestions.length - 1));
   const currentQ = filteredQuestions[safeIdx];
@@ -468,16 +490,26 @@ export function GateTopicPractice({
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-emerald-200 flex items-center gap-2 font-medium">
                 <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                Step 2 of 2 · Topic Questions Unlocked ({videoProgress.watchedPct}% lecture watched)
+                Step 2 of 2 · Randomized Qs ({videoProgress.watchedPct}% watched)
               </span>
-              <button
-                type="button"
-                onClick={() => setActiveStep('video')}
-                className="text-sky-300 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
-              >
-                <PlayCircle className="h-3.5 w-3.5" />
-                Review Lecture Video
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleReshuffleSet}
+                  className="text-amber-300 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  New Randomized Set
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveStep('video')}
+                  className="text-sky-300 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  <PlayCircle className="h-3.5 w-3.5" />
+                  Review Lecture Video
+                </button>
+              </div>
             </div>
           {currentQ ? (
             <div className="rounded-2xl border border-slate-800/90 bg-[#0d1424] p-5 sm:p-6 shadow-xl">
@@ -501,6 +533,11 @@ export function GateTopicPractice({
                   <Badge variant="outline" className="border-slate-700 text-slate-300 text-xs">
                     {currentQ.marks} Mark{currentQ.marks > 1 ? 's' : ''} ({negScheme})
                   </Badge>
+                  {currentQ.variantBadge && (
+                    <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 font-mono text-[10px]">
+                      {currentQ.variantBadge}
+                    </Badge>
+                  )}
                   {solvedIds.has(currentQ.id) && (
                     <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-xs">
                       <CheckCircle2 className="h-3 w-3 mr-1" /> Solved

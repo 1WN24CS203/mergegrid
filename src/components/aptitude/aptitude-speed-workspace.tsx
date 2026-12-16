@@ -36,6 +36,11 @@ import type {
   AptitudeTimedQuestion,
   ExamTargetMode,
 } from '@/data/aptitudeCourseData';
+import {
+  prepareRandomizedAptitudeAttempt,
+  shuffleArray,
+  type RandomizedAptitudeQuestion,
+} from '@/lib/micro-courses/question-randomizer';
 
 export type WorkspaceStage = 1 | 2 | 3 | 4;
 
@@ -52,6 +57,7 @@ export interface LessonDrillResult {
 interface AptitudeSpeedWorkspaceProps {
   module: AptitudeModule;
   lesson: AptitudeLesson;
+  initialStage?: WorkspaceStage;
   examMode: ExamTargetMode;
   onExamModeChange: (mode: ExamTargetMode) => void;
   onOpenCheatSheet: () => void;
@@ -86,6 +92,7 @@ function normalizeDrillText(value: string): string {
 export function AptitudeSpeedWorkspace({
   module,
   lesson,
+  initialStage = 1,
   examMode,
   onExamModeChange,
   onOpenCheatSheet,
@@ -96,7 +103,7 @@ export function AptitudeSpeedWorkspace({
   onSelectSiblingLesson,
   onSaveResult,
 }: AptitudeSpeedWorkspaceProps) {
-  const [stage, setStage] = useState<WorkspaceStage>(1);
+  const [stage, setStage] = useState<WorkspaceStage>(initialStage);
 
   // Key sibling transitions cleanly without setState-in-effect by letting parent
   // mount with key={lesson.id} OR resetting via explicit switch helper
@@ -122,10 +129,13 @@ export function AptitudeSpeedWorkspace({
   } | null>(null);
   const drillInputRef = useRef<HTMLInputElement>(null);
 
-  const activeFlashPrompt =
-    lesson.flashDrills[drillIdx % lesson.flashDrills.length];
+  const [flashQueue, setFlashQueue] = useState(() =>
+    shuffleArray(lesson.flashDrills),
+  );
+  const activeFlashPrompt = flashQueue[drillIdx % flashQueue.length];
 
   const startFlashDrill = useCallback(() => {
+    setFlashQueue(shuffleArray(lesson.flashDrills));
     setDrillRunning(true);
     setDrillFinished(false);
     setDrillTimeLeft(30);
@@ -139,7 +149,7 @@ export function AptitudeSpeedWorkspace({
     setTimeout(() => {
       drillInputRef.current?.focus();
     }, 30);
-  }, []);
+  }, [lesson.flashDrills]);
 
   useEffect(() => {
     if (!drillRunning) return;
@@ -255,10 +265,15 @@ export function AptitudeSpeedWorkspace({
     revealedStepsCount[activeWalkthrough.id] ?? 1;
 
   // =========================================================================
-  // STAGE 4 STATE: "Beat-the-OA-Clock" Speed Simulator
+  // STAGE 4 STATE: "Beat-the-OA-Clock" Speed Simulator (Randomized + 10-Test Cooldown)
   // =========================================================================
-  const [simQueue, setSimQueue] = useState<AptitudeTimedQuestion[]>(
-    () => lesson.timedQuestions,
+  const [simQueue, setSimQueue] = useState<RandomizedAptitudeQuestion[]>(() =>
+    lesson.timedQuestions.map((q) => ({
+      ...q,
+      isRepeatWithin10: false,
+      repeatAppearancesInLast10: 0,
+      valuesChanged: false,
+    })),
   );
   const [simStatus, setSimStatus] = useState<'ready' | 'running' | 'summary'>(
     'ready',
@@ -276,11 +291,16 @@ export function AptitudeSpeedWorkspace({
 
   const startSimulator = useCallback(
     (customQueue?: AptitudeTimedQuestion[]) => {
-      const queueToRun =
+      const sourcePool =
         customQueue && customQueue.length > 0
           ? customQueue
           : lesson.timedQuestions;
-      setSimQueue(queueToRun);
+      const scopeId =
+        customQueue && customQueue.length > 0 && customQueue !== lesson.timedQuestions
+          ? `${lesson.id}:redrill`
+          : lesson.id;
+      const randomized = prepareRandomizedAptitudeAttempt(scopeId, sourcePool);
+      setSimQueue(randomized);
       setSimStatus('running');
       setSimIndex(0);
       setQuestionElapsedSec(0);
@@ -289,7 +309,7 @@ export function AptitudeSpeedWorkspace({
       setAttempts([]);
       setShowElimHint(false);
     },
-    [lesson.timedQuestions],
+    [lesson.id, lesson.timedQuestions],
   );
 
   // Per-question stopwatch ticking smoothly every 0.5s while awaiting selection
@@ -1213,6 +1233,11 @@ export function AptitudeSpeedWorkspace({
                     <Badge className="border-[#30363D] bg-[#0D1117] text-[11px] text-[#8B949E]">
                       {currentQuestion.difficulty}
                     </Badge>
+                    {currentQuestion.variantBadge && (
+                      <Badge className="border-amber-500/40 bg-amber-500/15 font-mono text-[10px] text-amber-300">
+                        {currentQuestion.variantBadge}
+                      </Badge>
+                    )}
                     {examMode === 'gate-entrance' && (
                       <Badge className="border-violet-500/40 bg-violet-500/15 font-mono text-[10px] text-violet-300">
                         FORMAT: {currentQuestion.format}

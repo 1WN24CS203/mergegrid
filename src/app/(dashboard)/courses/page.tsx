@@ -49,9 +49,9 @@ import { AddVerifiedCourseModal } from '@/components/gate/add-verified-course-mo
 import { AptitudeCourseHub } from '@/components/aptitude/aptitude-course-hub';
 import { APTITUDE_COURSE_META } from '@/data/aptitudeCourseData';
 import {
-  CourseGovernancePanel,
-  type GovernanceState,
-} from '@/components/gate/course-governance-panel';
+  prepareRandomizedCbtExam,
+  shuffleArray,
+} from '@/lib/micro-courses/question-randomizer';
 import {
   GATE_VIDEO_UNLOCK_PCT,
   readAllTopicVideoProgress,
@@ -155,24 +155,34 @@ export default function MicroCoursesPage() {
   const [videoProgressMap, setVideoProgressMap] = useState<Record<string, TopicVideoWatchState>>(() =>
     readAllTopicVideoProgress()
   );
-  const [governance, setGovernance] = useState<GovernanceState>({
-    loaded: false,
-    actor: null,
-    myRole: 'member',
-    founder: null,
-    annualHead: null,
-    leadershipRoster: [],
-    directoryUsers: [],
-    reports: [],
-    auditLogs: [],
-    metrics: null,
-  });
-  const [showReportForm, setShowReportForm] = useState(false);
   const [approvedSubmissions, setApprovedSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
-  const [pendingSubmissions, setPendingSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
   const [mySubmissions, setMySubmissions] = useState<StoredMicroCourseSubmission[]>([]);
   const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
   const [activeCbtExam, setActiveCbtExam] = useState<GateCbtExam | null>(null);
+  const [activeCbtSpec, setActiveCbtSpec] = useState<
+    | { kind: 'static'; exam: GateCbtExam }
+    | { kind: 'topic'; course: GateTopicBank; limit?: number }
+    | { kind: 'subtopic'; subTopic: GateSubTopic; limit?: number }
+    | null
+  >(null);
+  const [cbtRunKey, setCbtRunKey] = useState(0);
+
+  const launchCbt = (
+    spec:
+      | { kind: 'static'; exam: GateCbtExam }
+      | { kind: 'topic'; course: GateTopicBank; limit?: number }
+      | { kind: 'subtopic'; subTopic: GateSubTopic; limit?: number }
+  ) => {
+    setActiveCbtSpec(spec);
+    const nextExam =
+      spec.kind === 'static'
+        ? prepareRandomizedCbtExam(spec.exam)
+        : spec.kind === 'topic'
+          ? buildTopicCbtExam(spec.course, spec.limit)
+          : buildSubTopicCbtExam(spec.subTopic, spec.limit);
+    setCbtRunKey((k) => k + 1);
+    setActiveCbtExam(nextExam);
+  };
   const [gateCbtHistory, setGateCbtHistory] = useState<Record<string, GateCbtAttemptRecord>>({});
   const [selectedLang, setSelectedLang] = useState<SupportedLanguage>('cpp');
   const [userCode, setUserCode] = useState('');
@@ -185,31 +195,12 @@ export default function MicroCoursesPage() {
   const [consoleTab, setConsoleTab] = useState<'closed' | 'custom' | 'result'>('closed');
   const [customInputText, setCustomInputText] = useState('');
 
-  const refreshGovernanceAndSubmissions = async () => {
+  const refreshSubmissions = async () => {
     try {
-      const [govRes, subRes] = await Promise.all([
-        fetch('/api/courses/governance', { cache: 'no-store' }),
-        fetch('/api/courses/submissions', { cache: 'no-store' }),
-      ]);
-      if (govRes.ok) {
-        const g = await govRes.json();
-        setGovernance({
-          loaded: true,
-          actor: g.actor ?? null,
-          myRole: g.myRole ?? 'member',
-          founder: g.founder ?? null,
-          annualHead: g.annualHead ?? null,
-          leadershipRoster: Array.isArray(g.leadershipRoster) ? g.leadershipRoster : [],
-          directoryUsers: Array.isArray(g.directoryUsers) ? g.directoryUsers : [],
-          reports: Array.isArray(g.reports) ? g.reports : [],
-          auditLogs: Array.isArray(g.auditLogs) ? g.auditLogs : [],
-          metrics: g.metrics ?? null,
-        });
-      }
+      const subRes = await fetch('/api/courses/submissions', { cache: 'no-store' });
       if (subRes.ok) {
         const s = await subRes.json();
         setApprovedSubmissions(Array.isArray(s.approvedCourses) ? s.approvedCourses : []);
-        setPendingSubmissions(Array.isArray(s.pendingCourses) ? s.pendingCourses : []);
         setMySubmissions(Array.isArray(s.mySubmissions) ? s.mySubmissions : []);
       }
     } catch {
@@ -217,10 +208,10 @@ export default function MicroCoursesPage() {
     }
   };
 
-  // Live 60s clock tick + saved GATE 2027 target exam date + governance hydration
+  // Live 60s clock tick + saved GATE 2027 target exam date + submissions hydration
   useEffect(() => {
     setNowTs(Date.now());
-    refreshGovernanceAndSubmissions();
+    refreshSubmissions();
     try {
       const savedDate = localStorage.getItem(GATE_EXAM_DATE_STORAGE_KEY);
       if (savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate)) {
@@ -746,7 +737,7 @@ export default function MicroCoursesPage() {
         setActiveGateCourse(null);
         setActiveGateSubTopic(null);
       }
-      await refreshGovernanceAndSubmissions();
+      await refreshSubmissions();
       toast({ type: 'info', title: 'Verified Micro-Course Removed' });
     } catch {
       toast({ type: 'error', title: 'Could not delete course' });
@@ -797,9 +788,16 @@ export default function MicroCoursesPage() {
   if (activeCbtExam) {
     return (
       <GateCbtSimulator
+        key={cbtRunKey}
         exam={activeCbtExam}
-        onExit={() => setActiveCbtExam(null)}
+        onExit={() => {
+          setActiveCbtExam(null);
+          setActiveCbtSpec(null);
+        }}
         onCompleteAttempt={handleSaveGateCbtAttempt}
+        onRetake={() => {
+          if (activeCbtSpec) launchCbt(activeCbtSpec);
+        }}
       />
     );
   }
@@ -817,7 +815,7 @@ export default function MicroCoursesPage() {
         onMarkSolved={markProblemSolved}
         onExit={() => setActiveGateSubTopic(null)}
         onSwitchSubTopic={(st) => setActiveGateSubTopic(st)}
-        onLaunchCbtExam={(subTopic, limit) => setActiveCbtExam(buildSubTopicCbtExam(subTopic, limit))}
+        onLaunchCbtExam={(subTopic, limit) => launchCbt({ kind: 'subtopic', subTopic, limit })}
         onVideoProgressUpdated={(topicId, nextState) => {
           setVideoProgressMap((prev) => ({ ...prev, [topicId]: nextState }));
         }}
@@ -953,7 +951,7 @@ export default function MicroCoursesPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => setActiveCbtExam(buildTopicCbtExam(activeGateCourse, 30))}
+                onClick={() => launchCbt({ kind: 'topic', course: activeGateCourse, limit: 30 })}
                 className="w-full border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 text-xs gap-1.5 cursor-pointer"
               >
                 <Calculator className="h-3.5 w-3.5" />
@@ -1081,7 +1079,7 @@ export default function MicroCoursesPage() {
                             setActiveGateSubTopic(st);
                             return;
                           }
-                          setActiveCbtExam(buildSubTopicCbtExam(st, 30));
+                          launchCbt({ kind: 'subtopic', subTopic: st, limit: 30 });
                         }}
                         className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1 ${
                           isTopicUnlocked
@@ -1597,7 +1595,7 @@ export default function MicroCoursesPage() {
               Structured Micro-Courses &amp; Verified Community Curriculum
             </h1>
             <p className="text-xs text-[#8B949E]">
-              Master DSA &amp; GATE CSE 2027 topic-by-topic, or contribute a complete source-verified &amp; leadership-approved micro-course.
+              Master DSA, GATE CSE 2027 &amp; OA Speed-Mastery topic-by-topic, or submit a source-verified micro-course.
             </p>
           </div>
 
@@ -1827,16 +1825,6 @@ export default function MicroCoursesPage() {
             </div>
           </button>
         </div>
-
-        {/* Community Leadership, Annual Rotation, Monitoring & Course Approvals */}
-        <CourseGovernancePanel
-          governance={governance}
-          pendingCourses={pendingSubmissions}
-          mySubmissions={mySubmissions}
-          showReportForm={showReportForm}
-          onToggleReportForm={setShowReportForm}
-          onRefresh={refreshGovernanceAndSubmissions}
-        />
 
         {/* ACTIVE PROGRAM VIEW */}
         {selectedProgram === 'dsa-root-to-high' ? (
@@ -2195,7 +2183,7 @@ export default function MicroCoursesPage() {
                   return (
                     <button
                       key={exam.id}
-                      onClick={() => setActiveCbtExam(exam)}
+                      onClick={() => launchCbt({ kind: 'static', exam })}
                       className={`group flex flex-col justify-between rounded-xl border p-5 text-left transition-all hover:-translate-y-0.5 cursor-pointer ${
                         isFullMock
                           ? 'border-amber-500/40 bg-gradient-to-br from-[#231912] via-[#161B22] to-[#121620] hover:border-amber-400'
@@ -2311,10 +2299,7 @@ export default function MicroCoursesPage() {
                               {solved}/{total} Qs
                             </Badge>
                             {isCustomVerified &&
-                              (governance.myRole === 'founder' ||
-                                governance.myRole === 'annual_head' ||
-                                governance.myRole === 'curriculum_head' ||
-                                mySubmissions.some((s) => s.id === gateCourse.id)) && (
+                              mySubmissions.some((s) => s.id === gateCourse.id) && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2380,7 +2365,7 @@ export default function MicroCoursesPage() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setActiveCbtExam(buildTopicCbtExam(gateCourse, 30));
+                              launchCbt({ kind: 'topic', course: gateCourse, limit: 30 });
                             }}
                             className="rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition-colors cursor-pointer"
                           >
@@ -2400,9 +2385,8 @@ export default function MicroCoursesPage() {
           isOpen={isAddCourseModalOpen}
           onClose={() => setIsAddCourseModalOpen(false)}
           existingTitles={allGateCourses.map((c) => c.title)}
-          myRole={governance.myRole}
           onSubmissionComplete={() => {
-            refreshGovernanceAndSubmissions();
+            refreshSubmissions();
           }}
         />
       </div>
@@ -2542,22 +2526,38 @@ export default function MicroCoursesPage() {
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-            <Button
-              size="sm"
-              onClick={() => {
-                const pool = activeModule ? activeModuleProblems : course.problems;
-                const nextTodo = pool.find((p) => !solvedIds.has(p.id)) || pool[0];
-                openProblem(nextTodo);
-              }}
-              className="w-full bg-sky-600 text-white hover:bg-sky-500 text-xs gap-1.5"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {solvedCourseCount === 0
-                ? 'Start From #01'
-                : solvedCourseCount === course.totalProblems
-                ? 'Review Problems'
-                : 'Continue Next Problem'}
-            </Button>
+            <div className="flex flex-col gap-2">
+              <Button
+                size="sm"
+                onClick={() => {
+                  const pool = activeModule ? activeModuleProblems : course.problems;
+                  const nextTodo = pool.find((p) => !solvedIds.has(p.id)) || pool[0];
+                  openProblem(nextTodo);
+                }}
+                className="w-full bg-sky-600 text-white hover:bg-sky-500 text-xs gap-1.5"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {solvedCourseCount === 0
+                  ? 'Start From #01'
+                  : solvedCourseCount === course.totalProblems
+                  ? 'Review Problems'
+                  : 'Continue Next Problem'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const pool = activeModule ? activeModuleProblems : course.problems;
+                  const unseen = pool.filter((p) => !solvedIds.has(p.id));
+                  const picked = shuffleArray(unseen.length > 0 ? unseen : pool)[0];
+                  if (picked) openProblem(picked);
+                }}
+                className="w-full border-[#30363D] bg-[#0D1117] text-amber-300 hover:bg-[#21262D] text-xs gap-1.5"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Random Unseen Problem
+              </Button>
+            </div>
           </div>
         </div>
       </Card>

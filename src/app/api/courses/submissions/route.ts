@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  canReviewCourses,
   deleteSubmittedMicroCourse,
   getSessionActor,
-  getUserGovernanceRole,
   listSubmittedMicroCourses,
   reviewSubmittedMicroCourse,
   saveSubmittedMicroCourse,
@@ -13,18 +11,13 @@ import { verifyCourseSubmission } from '@/lib/course-verifier';
 
 export async function GET() {
   const actor = await getSessionActor();
-  const role = await getUserGovernanceRole(actor);
   const { courses } = await listSubmittedMicroCourses();
 
   const approvedCourses = courses.filter((c) => c.status === 'approved');
-  const isReviewer = canReviewCourses(role);
-  const pendingCourses = isReviewer ? courses.filter((c) => c.status === 'pending_approval') : [];
   const mySubmissions = actor ? courses.filter((c) => c.submittedBy === actor.userId) : [];
 
   return NextResponse.json({
-    myRole: role,
     approvedCourses,
-    pendingCourses,
     mySubmissions,
   });
 }
@@ -67,8 +60,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const role = await getUserGovernanceRole(actor);
-  const isReviewer = canReviewCourses(role);
   const now = new Date().toISOString();
   const p = verification.verifiedPayload;
 
@@ -83,14 +74,14 @@ export async function POST(req: NextRequest) {
     authorityTier: p.authorityTier,
     topics: p.subTopics,
     verificationChecks: verification.checks ?? [],
-    status: isReviewer ? 'approved' : 'pending_approval',
+    status: 'approved',
     submittedBy: actor.userId,
     submittedByName: `${actor.displayName} (@${actor.username})`,
-    reviewedBy: isReviewer ? actor.userId : null,
-    reviewedByName: isReviewer ? actor.displayName : null,
-    reviewNote: isReviewer ? `Auto-approved on submission by ${role.replace('_', ' ')}.` : null,
+    reviewedBy: null,
+    reviewedByName: 'Automated Course Verifier',
+    reviewNote: 'Auto-approved upon passing official URL, YouTube oEmbed & question checks.',
     createdAt: now,
-    reviewedAt: isReviewer ? now : null,
+    reviewedAt: now,
   };
 
   const saved = await saveSubmittedMicroCourse(submission);

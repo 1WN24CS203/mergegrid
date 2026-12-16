@@ -189,13 +189,15 @@ export const ALL_GATE_SUBTOPICS: GateSubTopic[] = GATE_TOPIC_BANKS.flatMap((c) =
 
 export const ALL_GATE_TOPIC_QUESTIONS: GateCbtQuestion[] = GATE_TOPIC_BANKS.flatMap((t) => t.questions);
 
+import { prepareRandomizedGateQuestions } from '../question-randomizer';
+
 export function buildTopicCbtExam(topic: GateTopicBank, limit?: number): GateCbtExam {
-  const qs = limit ? topic.questions.slice(0, limit) : topic.questions;
+  const qs = prepareRandomizedGateQuestions(`gate-topic:${topic.slug}`, topic.questions, limit);
   const totalMarks = qs.reduce((s, q) => s + q.marks, 0);
   return {
     id: `gate-cbt-${topic.slug}-${qs.length}`,
     title: `${topic.title} · CBT Practice Exam (${qs.length} Qs)`,
-    subtitle: `Timed GATE CBT simulation covering ${topic.subject} (${qs.length} MCQ/MSQ/NAT questions).`,
+    subtitle: `Randomized GATE CBT simulation covering ${topic.subject} (${qs.length} MCQ/MSQ/NAT questions, 10-test no-repeat rotation).`,
     badge: `${qs.length} Qs · ${totalMarks}M`,
     durationMinutes: Math.max(30, Math.round(qs.length * 2.5)),
     totalMarks,
@@ -204,12 +206,12 @@ export function buildTopicCbtExam(topic: GateTopicBank, limit?: number): GateCbt
 }
 
 export function buildSubTopicCbtExam(subTopic: GateSubTopic, limit?: number): GateCbtExam {
-  const qs = limit ? subTopic.questions.slice(0, limit) : subTopic.questions;
+  const qs = prepareRandomizedGateQuestions(`gate-subtopic:${subTopic.slug}`, subTopic.questions, limit);
   const totalMarks = qs.reduce((s, q) => s + q.marks, 0);
   return {
     id: `gate-cbt-${subTopic.slug}-${qs.length}`,
     title: `${subTopic.title} · Topic CBT (${qs.length} Qs)`,
-    subtitle: `Timed GATE CBT simulation strictly covering ${subTopic.title} in ${subTopic.subject}.`,
+    subtitle: `Randomized GATE CBT simulation strictly covering ${subTopic.title} in ${subTopic.subject} (10-test cooldown).`,
     badge: `${qs.length} Qs · ${totalMarks}M`,
     durationMinutes: Math.max(30, Math.round(qs.length * 2.5)),
     totalMarks,

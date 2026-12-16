@@ -43,6 +43,7 @@ interface GateCbtSimulatorProps {
   exam: GateCbtExam;
   onExit: () => void;
   onCompleteAttempt: (record: GateCbtAttemptRecord) => void;
+  onRetake?: () => void;
 }
 
 function roundTwo(val: number): number {
@@ -83,7 +84,7 @@ function evaluateSciExpr(raw: string): string {
   }
 }
 
-export function GateCbtSimulator({ exam, onExit, onCompleteAttempt }: GateCbtSimulatorProps) {
+export function GateCbtSimulator({ exam, onExit, onCompleteAttempt, onRetake }: GateCbtSimulatorProps) {
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
   const [visitedIds, setVisitedIds] = useState<Set<string>>(() =>
@@ -122,14 +123,6 @@ export function GateCbtSimulator({ exam, onExit, onCompleteAttempt }: GateCbtSim
     }, 1000);
     return () => clearInterval(t);
   }, [isSubmitted]);
-
-  // Auto-submit when timer hits 0
-  useEffect(() => {
-    if (!isSubmitted && secondsLeft === 0) {
-      finalizeExam();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft, isSubmitted]);
 
   const jumpToQuestion = (idx: number) => {
     if (idx < 0 || idx >= exam.questions.length) return;
@@ -359,6 +352,18 @@ export function GateCbtSimulator({ exam, onExit, onCompleteAttempt }: GateCbtSim
     });
   };
 
+  // Auto-submit when timer hits 0
+  useEffect(() => {
+    if (!isSubmitted && secondsLeft === 0) {
+      const t = window.setTimeout(() => {
+        finalizeExam();
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft, isSubmitted]);
+
   const resetExam = () => {
     setAnswers({});
     setMarkedIds(new Set());
@@ -459,11 +464,11 @@ export function GateCbtSimulator({ exam, onExit, onCompleteAttempt }: GateCbtSim
             </Button>
             <Button
               size="sm"
-              onClick={resetExam}
+              onClick={() => (onRetake ? onRetake() : resetExam())}
               className="bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Retake This CBT Exam
+              Retake (New Randomized Set)
             </Button>
           </div>
         </Card>
@@ -712,6 +717,11 @@ export function GateCbtSimulator({ exam, onExit, onCompleteAttempt }: GateCbtSim
                   ? 'MSQ (Multiple Select)'
                   : 'NAT (Numerical Answer)'}
               </Badge>
+              {(currentQ as { variantBadge?: string }).variantBadge && (
+                <Badge className="border-amber-500/40 bg-amber-500/15 text-amber-300 font-mono text-[10px]">
+                  {(currentQ as { variantBadge?: string }).variantBadge}
+                </Badge>
+              )}
             </div>
             <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-xs">
               Marks: {negText}

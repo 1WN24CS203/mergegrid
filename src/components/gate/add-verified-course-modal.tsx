@@ -46,7 +46,7 @@ interface AddVerifiedCourseModalProps {
   isOpen: boolean;
   onClose: () => void;
   existingTitles: string[];
-  myRole: CourseGovernanceRole;
+  myRole?: CourseGovernanceRole;
   onSubmissionComplete: (submission: StoredMicroCourseSubmission) => void;
 }
 
@@ -79,7 +79,6 @@ export function AddVerifiedCourseModal({
   isOpen,
   onClose,
   existingTitles,
-  myRole,
   onSubmissionComplete,
 }: AddVerifiedCourseModalProps) {
   const { toast } = useToast();
@@ -93,9 +92,6 @@ export function AddVerifiedCourseModal({
   const [isVerifying, setIsVerifying] = useState(false);
   const [checks, setChecks] = useState<VerificationCheckResult[] | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
-
-  const isReviewer =
-    myRole === 'founder' || myRole === 'annual_head' || myRole === 'curriculum_head';
 
   if (!isOpen) return null;
 
@@ -231,14 +227,8 @@ export function AddVerifiedCourseModal({
       onSubmissionComplete(data.submission);
       toast({
         type: 'success',
-        title:
-          data.submission.status === 'approved'
-            ? 'Verified & Published!'
-            : 'Verified & Queued for Head Approval',
-        message:
-          data.submission.status === 'approved'
-            ? `${data.submission.title} passed all verification checks and is now live.`
-            : `${data.submission.title} passed all verification checks and is awaiting approval by the Course Head.`,
+        title: 'Verified & Published!',
+        message: `${data.submission.title} passed all verification checks and is now live.`,
       });
       onClose();
     } catch {
@@ -265,9 +255,7 @@ export function AddVerifiedCourseModal({
             <div>
               <h2 className="text-base font-bold text-white">Submit Whole Verified Micro-Course</h2>
               <p className="text-xs text-[#8B949E]">
-                {isReviewer
-                  ? 'As Course Leadership, verified courses publish immediately after passing URL, YouTube oEmbed & question checks.'
-                  : 'Verified courses pass live URL, YouTube oEmbed & question checks, then go to Leadership for final approval.'}
+                Verified courses pass live official URL, YouTube oEmbed &amp; question-bank checks and publish immediately.
               </p>
             </div>
           </div>
