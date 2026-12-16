@@ -62,3 +62,4 @@ export const APTITUDE_COURSE_META = {
   lessonCount: getAllAptitudeLessons().length,
   questionCount: getTotalAptitudeQuestionCount(),
 } as const;
+

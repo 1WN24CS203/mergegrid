@@ -263,3 +263,4 @@ export const CORE_SPEED_FORMULAS: CheatSheetFormulaItem[] = [
     oaShortcut: 'Middle term must have >=150 total across premises, and conclusion cannot spend 100 from 50 income.',
   },
 ];
+
