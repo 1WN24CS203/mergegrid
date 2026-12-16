@@ -685,9 +685,7 @@ export function AddVerifiedCourseModal({
                 ) : (
                   <>
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    {isReviewer
-                      ? 'Verify & Publish Course'
-                      : 'Verify & Submit for Approval'}
+                    Verify &amp; Publish Course
                   </>
                 )}
               </Button>
