@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,15 +8,18 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Eraser,
   Flame,
   ListChecks,
   Lock,
   Play,
   PlayCircle,
+  RotateCcw,
   Sparkles,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -31,8 +34,12 @@ import {
   prepareRandomizedGateQuestions,
   type RandomizedGateQuestion,
 } from '@/lib/micro-courses/question-randomizer';
+import {
+  calculateChessTimeBonus,
+  MCQ_SPRINT_TIMER_CONFIG,
+  type ChessBonusTier,
+} from '@/lib/micro-courses/progressive-timer';
 import type { GateCbtQuestion, GateQuestionType, GateSubTopic } from '@/lib/micro-courses/gate-cbt-types';
-import { RotateCcw } from 'lucide-react';
 import type { GateTopicBank } from '@/lib/micro-courses/gate-mcq';
 
 type AnswerValue = number | number[] | string;
@@ -124,7 +131,7 @@ export function GateTopicPractice({
   const [videoProgress, setVideoProgress] = useState<TopicVideoWatchState>(() =>
     readTopicVideoProgress(topic.id)
   );
-  const [activeStep, setActiveStep] = useState<'video' | 'questions'>('video');
+  const [activeStep, setActiveStep] = useState<'video' | 'questions' | 'mcq-sprint'>('video');
   const [practiceQuestions, setPracticeQuestions] = useState<RandomizedGateQuestion[]>(() =>
     prepareRandomizedGateQuestions(`gate-practice:${topic.id}`, topic.questions)
   );
@@ -135,6 +142,153 @@ export function GateTopicPractice({
   const [showCalc, setShowCalc] = useState(false);
   const [calcExpr, setCalcExpr] = useState('');
   const [calcOut, setCalcOut] = useState('0');
+
+  // Step 3: Progressive Chess-Clock MCQ Sprint State
+  const [sprintStatus, setSprintStatus] = useState<'ready' | 'running' | 'summary'>('ready');
+  const [sprintQueue, setSprintQueue] = useState<RandomizedGateQuestion[]>([]);
+  const [sprintIdx, setSprintIdx] = useState(0);
+  const [sprintTimeLeft, setSprintTimeLeft] = useState(MCQ_SPRINT_TIMER_CONFIG.initialSeconds);
+  const [sprintBonusTotal, setSprintBonusTotal] = useState(0);
+  const [sprintStreak, setSprintStreak] = useState(0);
+  const [sprintBestStreak, setSprintBestStreak] = useState(0);
+  const [sprintFlash, setSprintFlash] = useState<{
+    isCorrect: boolean;
+    pickedIdx: number;
+    bonusSec: number;
+    tier: ChessBonusTier;
+  } | null>(null);
+  const [sprintResults, setSprintResults] = useState<
+    Array<{
+      id: string;
+      prompt: string;
+      isCorrect: boolean;
+      responseSec: number;
+      bonusSec: number;
+      tier: ChessBonusTier;
+      correctAnswer: string;
+    }>
+  >([]);
+  const sprintPromptStartRef = useRef<number>(0);
+
+  const topicMcqPool = useMemo(
+    () => topic.questions.filter((q) => q.type === 'MCQ' && q.options && q.options.length >= 2),
+    [topic.questions]
+  );
+
+  const startGateMcqSprint = useCallback(() => {
+    const sampled = prepareRandomizedGateQuestions(`gate-mcq-sprint:${topic.id}`, topicMcqPool);
+    setSprintQueue(sampled);
+    setSprintStatus('running');
+    setSprintIdx(0);
+    setSprintTimeLeft(MCQ_SPRINT_TIMER_CONFIG.initialSeconds);
+    setSprintBonusTotal(0);
+    setSprintStreak(0);
+    setSprintBestStreak(0);
+    setSprintFlash(null);
+    setSprintResults([]);
+    sprintPromptStartRef.current = Date.now();
+  }, [topic.id, topicMcqPool]);
+
+  useEffect(() => {
+    if (activeStep !== 'mcq-sprint' || sprintStatus !== 'running') return;
+    const timer = window.setInterval(() => {
+      setSprintTimeLeft((prev) => {
+        if (prev <= 1) {
+          setSprintStatus('summary');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeStep, sprintStatus]);
+
+  const activeSprintQ = sprintQueue[sprintIdx];
+
+  const handleAnswerSprintMcq = useCallback(
+    (optIdx: number) => {
+      if (sprintStatus !== 'running' || sprintFlash !== null || !activeSprintQ) return;
+      const responseSec = Math.max(
+        0.5,
+        Number(((Date.now() - (sprintPromptStartRef.current || Date.now())) / 1000).toFixed(1))
+      );
+      const isCorrect = optIdx === activeSprintQ.correctMcqIndex;
+      const bonus = isCorrect
+        ? calculateChessTimeBonus(responseSec, MCQ_SPRINT_TIMER_CONFIG)
+        : { bonusSeconds: 0, tier: 'CLUTCH' as ChessBonusTier };
+
+      if (isCorrect) {
+        onMarkSolved(activeSprintQ.id);
+        setSprintBonusTotal((b) => b + bonus.bonusSeconds);
+        setSprintTimeLeft((t) => Math.min(MCQ_SPRINT_TIMER_CONFIG.maxBankSeconds, t + bonus.bonusSeconds));
+        setSprintStreak((st) => {
+          const next = st + 1;
+          setSprintBestStreak((best) => Math.max(best, next));
+          return next;
+        });
+      } else {
+        setSprintStreak(0);
+      }
+
+      setSprintFlash({
+        isCorrect,
+        pickedIdx: optIdx,
+        bonusSec: bonus.bonusSeconds,
+        tier: bonus.tier,
+      });
+
+      setSprintResults((prev) => [
+        ...prev,
+        {
+          id: activeSprintQ.id,
+          prompt: activeSprintQ.prompt,
+          isCorrect,
+          responseSec,
+          bonusSec: bonus.bonusSeconds,
+          tier: bonus.tier,
+          correctAnswer: formatCorrectAnswer(activeSprintQ),
+        },
+      ]);
+
+      window.setTimeout(() => {
+        setSprintFlash(null);
+        setSprintIdx((i) => {
+          const next = i + 1;
+          if (next >= sprintQueue.length) {
+            setSprintStatus('summary');
+            return i;
+          }
+          sprintPromptStartRef.current = Date.now();
+          return next;
+        });
+      }, 420);
+    },
+    [sprintStatus, sprintFlash, activeSprintQ, sprintQueue.length, onMarkSolved]
+  );
+
+  useEffect(() => {
+    if (activeStep !== 'mcq-sprint' || sprintStatus !== 'running') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
+      const k = e.key.toUpperCase();
+      if (k === '1' || k === 'A') {
+        e.preventDefault();
+        handleAnswerSprintMcq(0);
+      } else if (k === '2' || k === 'B') {
+        e.preventDefault();
+        handleAnswerSprintMcq(1);
+      } else if (k === '3' || k === 'C') {
+        e.preventDefault();
+        handleAnswerSprintMcq(2);
+      } else if (k === '4' || k === 'D') {
+        e.preventDefault();
+        handleAnswerSprintMcq(3);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeStep, sprintStatus, handleAnswerSprintMcq]);
 
   const isQuestionsUnlocked = videoProgress.unlocked || videoProgress.watchedPct >= GATE_VIDEO_UNLOCK_PCT;
 
@@ -151,12 +305,12 @@ export function GateTopicPractice({
     }
   };
 
-  const handleStepSelect = (step: 'video' | 'questions') => {
-    if (step === 'questions' && !isQuestionsUnlocked) {
+  const handleStepSelect = (step: 'video' | 'questions' | 'mcq-sprint') => {
+    if ((step === 'questions' || step === 'mcq-sprint') && !isQuestionsUnlocked) {
       toast({
         type: 'error',
         title: 'Watch Video First',
-        message: `Watch at least ${GATE_VIDEO_UNLOCK_PCT}% of the topic lecture video (${videoProgress.watchedPct}% watched so far) to unlock questions.`,
+        message: `Watch at least ${GATE_VIDEO_UNLOCK_PCT}% of the topic lecture video (${videoProgress.watchedPct}% watched so far) to unlock questions and MCQ sprint.`,
       });
       return;
     }
@@ -374,6 +528,24 @@ export function GateTopicPractice({
                 )}
                 2. Questions ({topic.questions.length})
               </button>
+              <button
+                type="button"
+                onClick={() => handleStepSelect('mcq-sprint')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeStep === 'mcq-sprint'
+                    ? 'bg-amber-500 text-slate-950'
+                    : isQuestionsUnlocked
+                      ? 'text-amber-300 hover:bg-amber-500/15'
+                      : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                {isQuestionsUnlocked ? (
+                  <Zap className="h-3.5 w-3.5" />
+                ) : (
+                  <Lock className="h-3 w-3" />
+                )}
+                3. MCQ Sprint ({topicMcqPool.length})
+              </button>
             </div>
 
             {activeStep === 'questions' && (
@@ -482,6 +654,165 @@ export function GateTopicPractice({
             videos={topic.videos}
             onProgressChange={handleVideoProgress}
           />
+        </div>
+      ) : activeStep === 'mcq-sprint' ? (
+        <div className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 space-y-5">
+          <div className="rounded-2xl border border-amber-500/35 bg-[#0d1424] p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Zap className="h-4 w-4 text-amber-400" />
+                  <h2 className="text-base font-bold text-white">
+                    Step 3 · {topic.title} MCQ Chess-Clock Sprint
+                  </h2>
+                  <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 font-mono text-[10px]">
+                    30s + {MCQ_SPRINT_TIMER_CONFIG.minBonusSeconds}–{MCQ_SPRINT_TIMER_CONFIG.maxBonusSeconds}s / CORRECT
+                  </Badge>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Progressive Fischer Chess Clock: faster correct MCQ answers earn up to +16s added back to your live timer.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+                <div className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-emerald-400" />
+                  <strong className={sprintTimeLeft <= 8 ? 'text-rose-400' : 'text-emerald-300'}>
+                    {sprintTimeLeft}s
+                  </strong>
+                  {sprintFlash?.isCorrect && (
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                      +{sprintFlash.bonusSec}s {sprintFlash.tier}
+                    </span>
+                  )}
+                </div>
+                <div className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5">
+                  Added: <strong className="text-emerald-300">+{sprintBonusTotal}s</strong>
+                </div>
+                <div className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5">
+                  Streak: <strong className="text-amber-300">{sprintStreak}🔥</strong>
+                </div>
+              </div>
+            </div>
+
+            {sprintStatus === 'ready' && (
+              <div className="py-10 text-center space-y-3">
+                <Zap className="h-10 w-10 text-amber-400 mx-auto" />
+                <h3 className="text-lg font-bold text-white">
+                  {topicMcqPool.length} Randomized GATE MCQs · Progressive Chess Timer
+                </h3>
+                <p className="text-xs text-slate-400 max-w-lg mx-auto">
+                  Starts with 30s on the clock and adds +{MCQ_SPRINT_TIMER_CONFIG.minBonusSeconds}s to +{MCQ_SPRINT_TIMER_CONFIG.maxBonusSeconds}s per correct MCQ based on solve speed. Keys 1–4 or A–D select immediately.
+                </p>
+                <Button
+                  onClick={startGateMcqSprint}
+                  disabled={topicMcqPool.length === 0}
+                  className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-6 cursor-pointer"
+                >
+                  <Play className="h-4 w-4 mr-1.5" />
+                  Start MCQ Sprint
+                </Button>
+              </div>
+            )}
+
+            {sprintStatus === 'running' && activeSprintQ && activeSprintQ.options && (
+              <div className="space-y-4">
+                <div className="h-2 w-full rounded-full bg-slate-900 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-700 ${sprintTimeLeft <= 8 ? 'bg-rose-500' : 'bg-emerald-400'}`}
+                    style={{ width: `${Math.min(100, (sprintTimeLeft / 60) * 100)}%` }}
+                  />
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-[#070b14] p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Badge className="bg-slate-800 text-white font-mono text-xs">
+                        MCQ #{sprintIdx + 1} / {sprintQueue.length}
+                      </Badge>
+                      {activeSprintQ.variantBadge && (
+                        <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 font-mono text-[10px]">
+                          {activeSprintQ.variantBadge}
+                        </Badge>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-400">Keys 1–4 or A–D</span>
+                  </div>
+                  <p className="text-sm sm:text-base font-medium text-slate-100 whitespace-pre-wrap">
+                    {activeSprintQ.prompt}
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    {activeSprintQ.options.map((opt, idx) => {
+                      const isPicked = sprintFlash?.pickedIdx === idx;
+                      const isWinner = idx === activeSprintQ.correctMcqIndex;
+                      let cls = 'border-slate-800 bg-slate-900/60 text-slate-200 hover:border-amber-400/70';
+                      if (sprintFlash) {
+                        if (isWinner) cls = 'border-emerald-500 bg-emerald-500/20 text-emerald-100';
+                        else if (isPicked) cls = 'border-rose-500 bg-rose-500/20 text-rose-100';
+                        else cls = 'border-slate-800/50 bg-slate-900/30 text-slate-500';
+                      }
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          disabled={sprintFlash !== null}
+                          onClick={() => handleAnswerSprintMcq(idx)}
+                          className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left text-xs sm:text-sm transition-all cursor-pointer ${cls}`}
+                        >
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-700 bg-slate-950 font-mono text-xs font-bold text-amber-300">
+                            {idx + 1} / {String.fromCharCode(65 + idx)}
+                          </span>
+                          <span>{opt}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {sprintStatus === 'summary' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white">GATE MCQ Chess-Clock Sprint Summary</h3>
+                    <p className="text-xs text-slate-400">
+                      Solved <strong className="text-emerald-300">{sprintResults.filter((r) => r.isCorrect).length}</strong> / {sprintResults.length} · Bonus Won: <strong className="text-emerald-300">+{sprintBonusTotal}s</strong> · Best Streak: <strong className="text-amber-300">{sprintBestStreak}</strong>
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={startGateMcqSprint} className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer">
+                      <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Sprint Again
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setActiveStep('questions')} className="border-slate-700 text-xs text-slate-200 cursor-pointer">
+                      Back to Questions
+                    </Button>
+                  </div>
+                </div>
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                  {sprintResults.map((r, i) => (
+                    <div key={`${r.id}-${i}`} className="rounded-xl border border-slate-800 bg-[#070b14] p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 text-slate-100 font-medium">
+                          {r.isCorrect ? <CheckCircle2 className="h-4 w-4 text-emerald-400" /> : <XCircle className="h-4 w-4 text-rose-400" />}
+                          Q{i + 1}: {r.prompt}
+                        </span>
+                        <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                          <Badge className="bg-slate-800 text-slate-300">{r.responseSec.toFixed(1)}s</Badge>
+                          {r.isCorrect && (
+                            <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
+                              +{r.bonusSec}s {r.tier}
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                      {!r.isCorrect && (
+                        <p className="mt-1 text-[11px] text-amber-300">Answer: {r.correctAnswer}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 sm:p-6 max-w-[1520px] w-full mx-auto">

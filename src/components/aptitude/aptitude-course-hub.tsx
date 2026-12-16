@@ -87,6 +87,7 @@ export function AptitudeCourseHub() {
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [mixedSprintBundle, setMixedSprintBundle] = useState<{
     runKey: string;
+    targetStage: 4 | 5;
     module: AptitudeModule;
     lesson: AptitudeLesson;
   } | null>(null);
@@ -108,31 +109,35 @@ export function AptitudeCourseHub() {
     });
   }, []);
 
-  const launchMixedFullSprint = useCallback(() => {
+  const launchMixedFullSprint = useCallback((targetStage: 4 | 5) => {
     const allLessons = getAllAptitudeLessons();
     const fullPool = allLessons.flatMap((l) => l.timedQuestions);
     const sampled = prepareRandomizedAptitudeAttempt(
-      'full-oa-mixed-cbt',
+      targetStage === 4 ? 'full-oa-mcq-sprint' : 'full-oa-mixed-cbt',
       fullPool,
       15,
     );
     const baseLesson = allLessons[0];
     const baseModule = APTITUDE_MODULES[0];
-    const runKey = `mixed-sprint-${Date.now()}`;
+    const runKey = `mixed-sprint-${targetStage}-${Date.now()}`;
     setMixedSprintBundle({
       runKey,
+      targetStage,
       module: {
         ...baseModule,
-        id: 'full-oa-mixed-cbt',
+        id: targetStage === 4 ? 'full-oa-mcq-sprint' : 'full-oa-mixed-cbt',
         title: 'Mixed All-Module OA Speed Mock (10-Test Cooldown)',
       },
       lesson: {
         ...baseLesson,
-        id: 'full-oa-mixed-cbt',
-        moduleId: 'full-oa-mixed-cbt',
-        title: '15-Q Randomized OA & GATE Full Mock Sprint',
+        id: targetStage === 4 ? 'full-oa-mcq-sprint' : 'full-oa-mixed-cbt',
+        moduleId: targetStage === 4 ? 'full-oa-mcq-sprint' : 'full-oa-mixed-cbt',
+        title:
+          targetStage === 4
+            ? '15-Q MCQ Chess-Clock Blitz Sprint'
+            : '15-Q Randomized OA & GATE Full Mock Simulator',
         subtitle:
-          'Drawn from all 5 modules & 26 lessons with 10-test no-repeat rotation and mutated repeat values.',
+          'Drawn across all 5 modules & 26 lessons with 10-test no-repeat rotation, progressive chess-clock timing, and mutated repeats.',
         timedQuestions: sampled,
       },
     });
@@ -197,7 +202,7 @@ export function AptitudeCourseHub() {
           key={activeLessonBundle.runKey}
           module={activeLessonBundle.module}
           lesson={activeLessonBundle.lesson}
-          initialStage={mixedSprintBundle ? 4 : 1}
+          initialStage={mixedSprintBundle ? mixedSprintBundle.targetStage : 1}
           examMode={examMode}
           onExamModeChange={setExamMode}
           onOpenCheatSheet={() => setCheatSheetOpen(true)}
@@ -234,11 +239,12 @@ export function AptitudeCourseHub() {
                 Sub-30s Heuristic Engine for Amazon, Goldman Sachs, TCS NQT, Cisco &amp; GATE GA
               </h2>
               <p className="text-xs leading-relaxed text-[#8B949E] sm:text-sm">
-                Every lesson follows a 4-Stage Interactive Speed Loop:{' '}
+                Every lesson follows a 5-Step Speed Engine:{' '}
                 <strong className="text-[#F0F6FC]">Trap vs. Trick</strong> -&gt;{' '}
-                <strong className="text-[#F0F6FC]">30s Reflex Warmup</strong> -&gt;{' '}
-                <strong className="text-[#F0F6FC]">Graded Walkthroughs</strong> -&gt;{' '}
-                <strong className="text-[#F0F6FC]">Beat-the-OA-Clock Simulator</strong>.
+                <strong className="text-[#F0F6FC]">Chess-Clock Reflex</strong> -&gt;{' '}
+                <strong className="text-[#F0F6FC]">Walkthroughs</strong> -&gt;{' '}
+                <strong className="text-amber-300">MCQ Chess Sprint</strong> -&gt;{' '}
+                <strong className="text-[#F0F6FC]">Speed Simulator</strong>.
               </p>
             </div>
 
@@ -275,11 +281,20 @@ export function AptitudeCourseHub() {
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  onClick={launchMixedFullSprint}
+                  onClick={() => launchMixedFullSprint(4)}
                   className="h-9 bg-amber-400 text-xs font-bold text-slate-950 hover:bg-amber-300"
                 >
                   <Zap className="mr-1.5 h-3.5 w-3.5" />
-                  15-Q Random OA Mock (10-Test Cooldown)
+                  15-Q MCQ Chess Sprint
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => launchMixedFullSprint(5)}
+                  className="h-9 border-amber-500/40 bg-amber-500/10 text-xs font-bold text-amber-300 hover:bg-amber-500/20"
+                >
+                  <Flame className="mr-1.5 h-3.5 w-3.5" />
+                  15-Q Full Speed Mock
                 </Button>
                 <Button
                   size="sm"
@@ -455,7 +470,7 @@ export function AptitudeCourseHub() {
                             <div className="flex flex-wrap items-center gap-2 text-[10px] text-[#8B949E]">
                               <span className="flex items-center gap-1">
                                 <Layers className="h-3 w-3 text-sky-400" />
-                                4 Stages
+                                5 Steps · MCQ Sprint
                               </span>
                               <span>·</span>
                               <span className="flex items-center gap-1">

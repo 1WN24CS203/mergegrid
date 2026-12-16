@@ -41,8 +41,14 @@ import {
   shuffleArray,
   type RandomizedAptitudeQuestion,
 } from '@/lib/micro-courses/question-randomizer';
+import {
+  calculateChessTimeBonus,
+  FLASH_SPRINT_TIMER_CONFIG,
+  MCQ_SPRINT_TIMER_CONFIG,
+  type ChessBonusTier,
+} from '@/lib/micro-courses/progressive-timer';
 
-export type WorkspaceStage = 1 | 2 | 3 | 4;
+export type WorkspaceStage = 1 | 2 | 3 | 4 | 5;
 
 export interface LessonDrillResult {
   lessonId: string;
@@ -116,13 +122,21 @@ export function AptitudeSpeedWorkspace({
   // =========================================================================
   const [drillRunning, setDrillRunning] = useState(false);
   const [drillFinished, setDrillFinished] = useState(false);
-  const [drillTimeLeft, setDrillTimeLeft] = useState(30);
+  const [drillTimeLeft, setDrillTimeLeft] = useState(
+    FLASH_SPRINT_TIMER_CONFIG.initialSeconds,
+  );
   const [drillIdx, setDrillIdx] = useState(0);
   const [drillInput, setDrillInput] = useState('');
   const [drillScore, setDrillScore] = useState(0);
   const [drillAttempts, setDrillAttempts] = useState(0);
   const [drillStreak, setDrillStreak] = useState(0);
   const [drillBestStreak, setDrillBestStreak] = useState(0);
+  const [drillTotalBonusSec, setDrillTotalBonusSec] = useState(0);
+  const [drillLastBonus, setDrillLastBonus] = useState<{
+    bonusSec: number;
+    tier: ChessBonusTier;
+  } | null>(null);
+  const drillPromptStartRef = useRef<number>(0);
   const [drillFeedback, setDrillFeedback] = useState<{
     isCorrect: boolean;
     message: string;
@@ -138,13 +152,16 @@ export function AptitudeSpeedWorkspace({
     setFlashQueue(shuffleArray(lesson.flashDrills));
     setDrillRunning(true);
     setDrillFinished(false);
-    setDrillTimeLeft(30);
+    setDrillTimeLeft(FLASH_SPRINT_TIMER_CONFIG.initialSeconds);
     setDrillIdx(0);
     setDrillInput('');
     setDrillScore(0);
     setDrillAttempts(0);
     setDrillStreak(0);
     setDrillBestStreak(0);
+    setDrillTotalBonusSec(0);
+    setDrillLastBonus(null);
+    drillPromptStartRef.current = Date.now();
     setDrillFeedback(null);
     setTimeout(() => {
       drillInputRef.current?.focus();
@@ -178,10 +195,24 @@ export function AptitudeSpeedWorkspace({
       ].map(normalizeDrillText);
 
       const isCorrect = validList.includes(cleaned);
+      const responseSec = Math.max(
+        0.5,
+        (Date.now() - (drillPromptStartRef.current || Date.now())) / 1000,
+      );
+      drillPromptStartRef.current = Date.now();
       setDrillAttempts((c) => c + 1);
 
       if (isCorrect) {
+        const { bonusSeconds, tier } = calculateChessTimeBonus(
+          responseSec,
+          FLASH_SPRINT_TIMER_CONFIG,
+        );
         setDrillScore((s) => s + 1);
+        setDrillTotalBonusSec((b) => b + bonusSeconds);
+        setDrillLastBonus({ bonusSec: bonusSeconds, tier });
+        setDrillTimeLeft((t) =>
+          Math.min(FLASH_SPRINT_TIMER_CONFIG.maxBankSeconds, t + bonusSeconds),
+        );
         setDrillStreak((st) => {
           const next = st + 1;
           setDrillBestStreak((best) => Math.max(best, next));
@@ -189,13 +220,14 @@ export function AptitudeSpeedWorkspace({
         });
         setDrillFeedback({
           isCorrect: true,
-          message: `Hit! ${activeFlashPrompt.explanation}`,
+          message: `+${bonusSeconds}s (${tier} in ${responseSec.toFixed(1)}s)! ${activeFlashPrompt.explanation}`,
         });
       } else {
+        setDrillLastBonus(null);
         setDrillStreak(0);
         setDrillFeedback({
           isCorrect: false,
-          message: `Expected "${activeFlashPrompt.answer}" — ${activeFlashPrompt.explanation}`,
+          message: `+0s — Expected "${activeFlashPrompt.answer}". ${activeFlashPrompt.explanation}`,
         });
       }
 
@@ -265,8 +297,198 @@ export function AptitudeSpeedWorkspace({
     revealedStepsCount[activeWalkthrough.id] ?? 1;
 
   // =========================================================================
-  // STAGE 4 STATE: "Beat-the-OA-Clock" Speed Simulator (Randomized + 10-Test Cooldown)
+  // STAGE 4 STATE: MCQ Speed Sprint (Separate Step · Progressive Chess Clock)
   // =========================================================================
+  const [mcqSprintStatus, setMcqSprintStatus] = useState<
+    'ready' | 'running' | 'summary'
+  >('ready');
+  const [mcqSprintQueue, setMcqSprintQueue] = useState<
+    RandomizedAptitudeQuestion[]
+  >([]);
+  const [mcqSprintIdx, setMcqSprintIdx] = useState(0);
+  const [mcqSprintTimeLeft, setMcqSprintTimeLeft] = useState(
+    MCQ_SPRINT_TIMER_CONFIG.initialSeconds,
+  );
+  const [mcqSprintStreak, setMcqSprintStreak] = useState(0);
+  const [mcqSprintBestStreak, setMcqSprintBestStreak] = useState(0);
+  const [mcqSprintBonusEarned, setMcqSprintBonusEarned] = useState(0);
+  const [mcqSprintLastFlash, setMcqSprintLastFlash] = useState<{
+    isCorrect: boolean;
+    pickedIdx: number;
+    bonusSec: number;
+    tier: ChessBonusTier;
+    responseSec: number;
+  } | null>(null);
+  const [mcqSprintRecords, setMcqSprintRecords] = useState<
+    Array<{
+      questionId: string;
+      questionText: string;
+      isCorrect: boolean;
+      responseSec: number;
+      bonusSec: number;
+      tier: ChessBonusTier;
+      correctLabel: string;
+      eliminationHint: string;
+    }>
+  >([]);
+  const mcqPromptStartRef = useRef<number>(0);
+
+  const activeMcqSprintQ =
+    mcqSprintQueue.length > 0
+      ? mcqSprintQueue[mcqSprintIdx % mcqSprintQueue.length]
+      : undefined;
+
+  const startMcqSprint = useCallback(() => {
+    const randomized = prepareRandomizedAptitudeAttempt(
+      `${lesson.id}:mcq-sprint`,
+      lesson.timedQuestions,
+    );
+    setMcqSprintQueue(randomized);
+    setMcqSprintStatus('running');
+    setMcqSprintIdx(0);
+    setMcqSprintTimeLeft(MCQ_SPRINT_TIMER_CONFIG.initialSeconds);
+    setMcqSprintStreak(0);
+    setMcqSprintBestStreak(0);
+    setMcqSprintBonusEarned(0);
+    setMcqSprintLastFlash(null);
+    setMcqSprintRecords([]);
+    mcqPromptStartRef.current = Date.now();
+  }, [lesson.id, lesson.timedQuestions]);
+
+  useEffect(() => {
+    if (stage !== 4 || mcqSprintStatus !== 'running') return;
+    const t = window.setInterval(() => {
+      setMcqSprintTimeLeft((prev) => {
+        if (prev <= 1) {
+          setMcqSprintStatus('summary');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [stage, mcqSprintStatus]);
+
+  const handleAnswerMcqSprint = useCallback(
+    (optIdx: number) => {
+      if (
+        mcqSprintStatus !== 'running' ||
+        mcqSprintLastFlash !== null ||
+        !activeMcqSprintQ
+      ) {
+        return;
+      }
+      const responseSec = Math.max(
+        0.5,
+        Number(
+          (
+            (Date.now() - (mcqPromptStartRef.current || Date.now())) /
+            1000
+          ).toFixed(1),
+        ),
+      );
+      const isCorrect = optIdx === activeMcqSprintQ.correctIndex;
+      const bonus = isCorrect
+        ? calculateChessTimeBonus(responseSec, MCQ_SPRINT_TIMER_CONFIG)
+        : { bonusSeconds: 0, tier: 'CLUTCH' as ChessBonusTier };
+
+      if (isCorrect) {
+        setMcqSprintBonusEarned((tot) => tot + bonus.bonusSeconds);
+        setMcqSprintTimeLeft((t) =>
+          Math.min(
+            MCQ_SPRINT_TIMER_CONFIG.maxBankSeconds,
+            t + bonus.bonusSeconds,
+          ),
+        );
+        setMcqSprintStreak((st) => {
+          const next = st + 1;
+          setMcqSprintBestStreak((b) => Math.max(b, next));
+          return next;
+        });
+      } else {
+        setMcqSprintStreak(0);
+      }
+
+      setMcqSprintLastFlash({
+        isCorrect,
+        pickedIdx: optIdx,
+        bonusSec: bonus.bonusSeconds,
+        tier: bonus.tier,
+        responseSec,
+      });
+
+      setMcqSprintRecords((prev) => [
+        ...prev,
+        {
+          questionId: activeMcqSprintQ.id,
+          questionText: activeMcqSprintQ.question,
+          isCorrect,
+          responseSec,
+          bonusSec: bonus.bonusSeconds,
+          tier: bonus.tier,
+          correctLabel: `(${OPTION_LETTERS[activeMcqSprintQ.correctIndex]}) ${activeMcqSprintQ.options[activeMcqSprintQ.correctIndex]}`,
+          eliminationHint: activeMcqSprintQ.eliminationHint,
+        },
+      ]);
+
+      window.setTimeout(() => {
+        setMcqSprintLastFlash(null);
+        setMcqSprintIdx((idx) => {
+          const nextIdx = idx + 1;
+          if (nextIdx >= mcqSprintQueue.length) {
+            setMcqSprintStatus('summary');
+            return idx;
+          }
+          mcqPromptStartRef.current = Date.now();
+          return nextIdx;
+        });
+      }, 420);
+    },
+    [mcqSprintStatus, mcqSprintLastFlash, activeMcqSprintQ, mcqSprintQueue.length],
+  );
+
+  // Hotkeys 1-4 / A-D in Stage 4 MCQ Sprint
+  useEffect(() => {
+    if (stage !== 4 || mcqSprintStatus !== 'running' || cheatSheetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest('[data-aptitude-calc="true"]') ||
+        target?.tagName === 'INPUT'
+      ) {
+        return;
+      }
+      const key = e.key.toUpperCase();
+      if (key === '1' || key === 'A') {
+        e.preventDefault();
+        handleAnswerMcqSprint(0);
+      } else if (key === '2' || key === 'B') {
+        e.preventDefault();
+        handleAnswerMcqSprint(1);
+      } else if (key === '3' || key === 'C') {
+        e.preventDefault();
+        handleAnswerMcqSprint(2);
+      } else if (key === '4' || key === 'D') {
+        e.preventDefault();
+        handleAnswerMcqSprint(3);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [stage, mcqSprintStatus, cheatSheetOpen, handleAnswerMcqSprint]);
+
+  // =========================================================================
+  // STAGE 5 STATE: "Beat-the-OA-Clock" Speed Simulator (Randomized + 10-Test Cooldown)
+  // =========================================================================
+  const [simClockMode, setSimClockMode] = useState<'per-q-pace' | 'chess-clock'>(
+    'per-q-pace',
+  );
+  const [simChessBankSec, setSimChessBankSec] = useState(
+    MCQ_SPRINT_TIMER_CONFIG.initialSeconds,
+  );
+  const [simLastChessBonus, setSimLastChessBonus] = useState<number | null>(
+    null,
+  );
   const [simQueue, setSimQueue] = useState<RandomizedAptitudeQuestion[]>(() =>
     lesson.timedQuestions.map((q) => ({
       ...q,
@@ -304,6 +526,8 @@ export function AptitudeSpeedWorkspace({
       setSimStatus('running');
       setSimIndex(0);
       setQuestionElapsedSec(0);
+      setSimChessBankSec(MCQ_SPRINT_TIMER_CONFIG.initialSeconds);
+      setSimLastChessBonus(null);
       setSelectedOptionIdx(null);
       setNatInputValue('');
       setAttempts([]);
@@ -312,9 +536,9 @@ export function AptitudeSpeedWorkspace({
     [lesson.id, lesson.timedQuestions],
   );
 
-  // Per-question stopwatch ticking smoothly every 0.5s while awaiting selection
+  // Per-question stopwatch + optional chess clock ticking smoothly while awaiting selection
   useEffect(() => {
-    if (stage !== 4 || simStatus !== 'running' || selectedOptionIdx !== null) {
+    if (stage !== 5 || simStatus !== 'running' || selectedOptionIdx !== null) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -322,6 +546,27 @@ export function AptitudeSpeedWorkspace({
     }, 500);
     return () => window.clearInterval(timer);
   }, [stage, simStatus, selectedOptionIdx]);
+
+  useEffect(() => {
+    if (
+      stage !== 5 ||
+      simStatus !== 'running' ||
+      simClockMode !== 'chess-clock' ||
+      selectedOptionIdx !== null
+    ) {
+      return;
+    }
+    const clock = window.setInterval(() => {
+      setSimChessBankSec((prev) => {
+        if (prev <= 1) {
+          setSimStatus('summary');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(clock);
+  }, [stage, simStatus, simClockMode, selectedOptionIdx]);
 
   const handleSelectOption = useCallback(
     (optIdx: number) => {
@@ -333,6 +578,21 @@ export function AptitudeSpeedWorkspace({
         return;
       }
       const isCorrect = optIdx === currentQuestion.correctIndex;
+      const solveSec = Math.max(0.5, questionElapsedSec);
+      if (simClockMode === 'chess-clock') {
+        if (isCorrect) {
+          const { bonusSeconds } = calculateChessTimeBonus(
+            solveSec,
+            MCQ_SPRINT_TIMER_CONFIG,
+          );
+          setSimLastChessBonus(bonusSeconds);
+          setSimChessBankSec((b) =>
+            Math.min(MCQ_SPRINT_TIMER_CONFIG.maxBankSeconds, b + bonusSeconds),
+          );
+        } else {
+          setSimLastChessBonus(0);
+        }
+      }
       setSelectedOptionIdx(optIdx);
       setAttempts((prev) => [
         ...prev,
@@ -342,7 +602,7 @@ export function AptitudeSpeedWorkspace({
           selectedIndex: optIdx,
           correctIndex: currentQuestion.correctIndex,
           isCorrect,
-          elapsedSec: Math.max(0.5, questionElapsedSec),
+          elapsedSec: solveSec,
           difficulty: currentQuestion.difficulty,
           companyTag: currentQuestion.companyTag,
           eliminationHint: currentQuestion.eliminationHint,
@@ -350,7 +610,13 @@ export function AptitudeSpeedWorkspace({
         },
       ]);
     },
-    [simStatus, selectedOptionIdx, currentQuestion, questionElapsedSec],
+    [
+      simStatus,
+      selectedOptionIdx,
+      currentQuestion,
+      questionElapsedSec,
+      simClockMode,
+    ],
   );
 
   const handleSubmitNat = useCallback(() => {
@@ -408,10 +674,10 @@ export function AptitudeSpeedWorkspace({
     }
   }, [simStatus, simIndex, simQueue.length, attempts, onSaveResult, lesson.id]);
 
-  // Keyboard shortcuts for Stage 4 Simulator: 1-4 / A-D to pick option, Space / Enter to advance!
+  // Keyboard shortcuts for Stage 5 Simulator: 1-4 / A-D to pick option, Space / Enter to advance!
   useEffect(() => {
     if (
-      stage !== 4 ||
+      stage !== 5 ||
       simStatus !== 'running' ||
       cheatSheetOpen
     ) {
@@ -633,8 +899,8 @@ export function AptitudeSpeedWorkspace({
           </div>
         </div>
 
-        {/* 4-Stage Navigation Stepper */}
-        <div className="mt-5 grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {/* 5-Stage Navigation Stepper */}
+        <div className="mt-5 grid grid-cols-2 gap-2 lg:grid-cols-5">
           {[
             {
               id: 1 as WorkspaceStage,
@@ -645,7 +911,7 @@ export function AptitudeSpeedWorkspace({
             {
               id: 2 as WorkspaceStage,
               tag: 'STAGE 02',
-              title: '30s Reflex Flash-Drill',
+              title: 'Reflex Sprint (Chess Clock)',
               icon: Flame,
             },
             {
@@ -657,6 +923,12 @@ export function AptitudeSpeedWorkspace({
             {
               id: 4 as WorkspaceStage,
               tag: 'STAGE 04',
+              title: 'MCQ Sprint (Chess Clock)',
+              icon: Zap,
+            },
+            {
+              id: 5 as WorkspaceStage,
+              tag: 'STAGE 05',
               title: `Speed Simulator (${lesson.timedQuestions.length} Qs)`,
               icon: Gauge,
             },
@@ -852,7 +1124,7 @@ export function AptitudeSpeedWorkspace({
                   {lesson.flashDrillTitle}
                 </h3>
                 <Badge className="border-amber-500/30 bg-amber-500/10 font-mono text-[10px] text-amber-300">
-                  30s MUSCLE MEMORY
+                  CHESS CLOCK: 30s + {FLASH_SPRINT_TIMER_CONFIG.minBonusSeconds}–{FLASH_SPRINT_TIMER_CONFIG.maxBonusSeconds}s / HIT
                 </Badge>
               </div>
               <p className="mt-1 text-xs text-[#8B949E]">
@@ -860,9 +1132,9 @@ export function AptitudeSpeedWorkspace({
               </p>
             </div>
 
-            <div className="flex items-center gap-3 font-mono">
-              <div className="rounded-lg border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-xs">
-                Timer:{' '}
+            <div className="flex flex-wrap items-center gap-2.5 font-mono">
+              <div className="flex items-center gap-1.5 rounded-lg border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-xs">
+                Chess Clock:{' '}
                 <strong
                   className={
                     drillTimeLeft <= 8 ? 'text-rose-400' : 'text-emerald-300'
@@ -870,6 +1142,15 @@ export function AptitudeSpeedWorkspace({
                 >
                   {drillTimeLeft}s
                 </strong>
+                {drillLastBonus && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    +{drillLastBonus.bonusSec}s {drillLastBonus.tier}
+                  </span>
+                )}
+              </div>
+              <div className="rounded-lg border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-xs">
+                Added:{' '}
+                <strong className="text-emerald-300">+{drillTotalBonusSec}s</strong>
               </div>
               <div className="rounded-lg border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-xs">
                 Score:{' '}
@@ -886,17 +1167,23 @@ export function AptitudeSpeedWorkspace({
           {!drillRunning && !drillFinished && (
             <div className="py-10 text-center">
               <p className="mx-auto max-w-md text-xs text-[#8B949E]">
-                Build raw reflex before word problems.{' '}
+                Starts at <strong className="text-[#F0F6FC]">30s</strong> with a{' '}
+                <strong className="text-emerald-300">Progressive Chess Timer</strong>:
+                every correct answer adds{' '}
+                <strong className="text-emerald-300">
+                  +{FLASH_SPRINT_TIMER_CONFIG.minBonusSeconds}s to +{FLASH_SPRINT_TIMER_CONFIG.maxBonusSeconds}s
+                </strong>{' '}
+                depending on how fast you solve it.{' '}
                 {lesson.flashDrillMode === 'text-input'
-                  ? 'Type answers directly using keyboard number keys and press Enter.'
-                  : 'Tap 1–4 or A–D on your keyboard for instant choice reflexes.'}
+                  ? 'Type answers directly and press Enter.'
+                  : 'Tap 1–4 or A–D on your keyboard.'}
               </p>
               <Button
                 onClick={startFlashDrill}
                 className="mt-4 bg-amber-400 font-bold text-slate-950 hover:bg-amber-300"
               >
                 <Play className="mr-1.5 h-4 w-4" />
-                Start 30s Reflex Sprint
+                Start Chess-Clock Reflex Sprint (30s+)
               </Button>
             </div>
           )}
@@ -907,9 +1194,11 @@ export function AptitudeSpeedWorkspace({
               <div className="mb-5 h-2 w-full overflow-hidden rounded-full bg-[#0D1117]">
                 <div
                   className={`h-full transition-all duration-1000 ${
-                    drillTimeLeft <= 8 ? 'bg-rose-500' : 'bg-amber-400'
+                    drillTimeLeft <= 8 ? 'bg-rose-500' : 'bg-emerald-400'
                   }`}
-                  style={{ width: `${(drillTimeLeft / 30) * 100}%` }}
+                  style={{
+                    width: `${Math.min(100, (drillTimeLeft / 45) * 100)}%`,
+                  }}
                 />
               </div>
 
@@ -986,12 +1275,14 @@ export function AptitudeSpeedWorkspace({
             <div className="py-6 text-center">
               <Trophy className="mx-auto h-9 w-9 text-amber-400" />
               <h4 className="mt-2 text-lg font-bold text-[#F0F6FC]">
-                30s Warmup Complete!
+                Chess-Clock Reflex Sprint Complete!
               </h4>
               <p className="mt-1 text-xs text-[#8B949E]">
                 You solved{' '}
                 <strong className="text-emerald-300">{drillScore}</strong> /{' '}
-                {drillAttempts} reflex prompts · Best Streak:{' '}
+                {drillAttempts} prompts · Bonus Time Earned:{' '}
+                <strong className="text-emerald-300">+{drillTotalBonusSec}s</strong>{' '}
+                · Best Streak:{' '}
                 <strong className="text-amber-300">{drillBestStreak}</strong>
               </p>
               <div className="mt-5 flex justify-center gap-2.5">
@@ -1001,7 +1292,7 @@ export function AptitudeSpeedWorkspace({
                   className="border-[#30363D] bg-[#0D1117] text-xs text-[#F0F6FC] hover:bg-[#21262D]"
                 >
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                  Run Another 30s Sprint
+                  Run Fresh Chess-Clock Sprint
                 </Button>
                 <Button
                   onClick={() => switchStage(3)}
@@ -1159,62 +1450,326 @@ export function AptitudeSpeedWorkspace({
                 </div>
               )}
 
-              <Button
-                onClick={() => {
-                  switchStage(4);
-                  startSimulator(lesson.timedQuestions);
-                }}
-                className="ml-auto bg-emerald-500 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-              >
-                Launch Beat-the-OA-Clock Simulator
-                <ChevronRight className="ml-1.5 h-4 w-4" />
-              </Button>
+              <div className="flex flex-wrap gap-2 ml-auto">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    switchStage(4);
+                    startMcqSprint();
+                  }}
+                  className="border-amber-500/40 bg-amber-500/10 text-xs font-bold text-amber-300 hover:bg-amber-500/20"
+                >
+                  <Zap className="mr-1.5 h-3.5 w-3.5" />
+                  Start MCQ Speed Sprint (Stage 4)
+                </Button>
+                <Button
+                  onClick={() => {
+                    switchStage(5);
+                    startSimulator(lesson.timedQuestions);
+                  }}
+                  className="bg-emerald-500 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Launch Beat-the-OA-Clock Simulator
+                  <ChevronRight className="ml-1.5 h-4 w-4" />
+                </Button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
       {/* ===================================================================== */}
-      {/* STAGE 4: Beat-the-OA-Clock Speed Simulator + Post-Drill Telemetry     */}
+      {/* STAGE 4: MCQ Speed Sprint (Separate Step · Progressive Chess Clock)   */}
       {/* ===================================================================== */}
       {stage === 4 && (
+        <div className="rounded-2xl border border-amber-500/35 bg-[#161B22] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#30363D] pb-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Zap className="h-4 w-4 text-amber-400" />
+                <h3 className="text-base font-bold text-[#F0F6FC]">
+                  MCQ Speed Sprint (Blitz Elimination Step)
+                </h3>
+                <Badge className="border-emerald-500/40 bg-emerald-500/15 font-mono text-[10px] text-emerald-300">
+                  CHESS CLOCK: 30s + {MCQ_SPRINT_TIMER_CONFIG.minBonusSeconds}–{MCQ_SPRINT_TIMER_CONFIG.maxBonusSeconds}s / CORRECT
+                </Badge>
+              </div>
+              <p className="mt-1 text-xs text-[#8B949E]">
+                Fast single-keystroke MCQs (`1–4` or `A–D`). Faster right answers add more Fischer bonus seconds to keep your clock alive!
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 font-mono text-xs">
+              <div className="flex items-center gap-1.5 rounded-lg border border-[#30363D] bg-[#0D1117] px-3 py-1.5">
+                <Clock className="h-3.5 w-3.5 text-emerald-400" />
+                <strong
+                  className={
+                    mcqSprintTimeLeft <= 8 ? 'text-rose-400' : 'text-emerald-300'
+                  }
+                >
+                  {mcqSprintTimeLeft}s
+                </strong>
+                {mcqSprintLastFlash?.isCorrect && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    +{mcqSprintLastFlash.bonusSec}s {mcqSprintLastFlash.tier}
+                  </span>
+                )}
+              </div>
+              <div className="rounded-lg border border-[#30363D] bg-[#0D1117] px-3 py-1.5">
+                Added:{' '}
+                <strong className="text-emerald-300">
+                  +{mcqSprintBonusEarned}s
+                </strong>
+              </div>
+              <div className="rounded-lg border border-[#30363D] bg-[#0D1117] px-3 py-1.5">
+                Streak:{' '}
+                <strong className="text-amber-300">{mcqSprintStreak}🔥</strong>
+              </div>
+            </div>
+          </div>
+
+          {mcqSprintStatus === 'ready' && (
+            <div className="py-10 text-center">
+              <Zap className="mx-auto h-10 w-10 text-amber-400" />
+              <h4 className="mt-3 text-lg font-bold text-[#F0F6FC]">
+                Rapid-Fire MCQ Chess-Clock Sprint
+              </h4>
+              <p className="mx-auto mt-1.5 max-w-xl text-xs text-[#8B949E]">
+                Starts with <strong className="text-[#F0F6FC]">30s</strong> on
+                the clock. Solve &le;3s for{' '}
+                <strong className="text-emerald-300">+16s (BLITZ)</strong>, &le;8s
+                for <strong className="text-emerald-300">+12s (FAST)</strong>, or
+                longer correct solves for <strong className="text-sky-300">+5–8s</strong>.
+                Questions auto-randomize &amp; mutate on repeats!
+              </p>
+              <Button
+                onClick={startMcqSprint}
+                className="mt-5 bg-amber-400 px-6 font-bold text-slate-950 hover:bg-amber-300"
+              >
+                <Play className="mr-1.5 h-4 w-4" />
+                Start MCQ Sprint ({lesson.timedQuestions.length} Q Pool)
+              </Button>
+            </div>
+          )}
+
+          {mcqSprintStatus === 'running' && activeMcqSprintQ && (
+            <div className="space-y-4 pt-4">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#0D1117]">
+                <div
+                  className={`h-full transition-all duration-700 ${
+                    mcqSprintTimeLeft <= 8 ? 'bg-rose-500' : 'bg-emerald-400'
+                  }`}
+                  style={{
+                    width: `${Math.min(100, (mcqSprintTimeLeft / 60) * 100)}%`,
+                  }}
+                />
+              </div>
+
+              <div className="rounded-xl border border-[#30363D] bg-[#0D1117] p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Badge className="border-[#30363D] bg-[#161B22] font-mono text-[11px] text-[#F0F6FC]">
+                      MCQ #{mcqSprintIdx + 1} / {mcqSprintQueue.length}
+                    </Badge>
+                    <Badge className="border-sky-500/30 bg-sky-500/10 text-[10px] text-sky-300">
+                      {activeMcqSprintQ.companyTag}
+                    </Badge>
+                    {activeMcqSprintQ.variantBadge && (
+                      <Badge className="border-amber-500/40 bg-amber-500/15 font-mono text-[10px] text-amber-300">
+                        {activeMcqSprintQ.variantBadge}
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="font-mono text-[11px] text-[#8B949E]">
+                    Press 1–4 or A–D to snap answer
+                  </span>
+                </div>
+
+                <p className="text-sm font-semibold leading-relaxed text-[#F0F6FC] sm:text-base">
+                  {activeMcqSprintQ.question}
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {activeMcqSprintQ.options.map((opt, idx) => {
+                    const isPicked = mcqSprintLastFlash?.pickedIdx === idx;
+                    const isWinner = idx === activeMcqSprintQ.correctIndex;
+                    let cls =
+                      'border-[#30363D] bg-[#161B22] text-[#F0F6FC] hover:border-amber-400/70 hover:bg-amber-400/10';
+                    if (mcqSprintLastFlash) {
+                      if (isWinner) {
+                        cls =
+                          'border-emerald-500 bg-emerald-500/20 text-emerald-200';
+                      } else if (isPicked) {
+                        cls = 'border-rose-500 bg-rose-500/20 text-rose-200';
+                      } else {
+                        cls = 'border-[#30363D]/50 bg-[#161B22]/40 text-[#8B949E]';
+                      }
+                    }
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        disabled={mcqSprintLastFlash !== null}
+                        onClick={() => handleAnswerMcqSprint(idx)}
+                        className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-left text-xs font-medium transition-all ${cls}`}
+                      >
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#30363D] bg-[#0D1117] font-mono text-[11px] font-bold text-amber-300">
+                          {idx + 1} / {OPTION_LETTERS[idx]}
+                        </span>
+                        <span>{opt}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {mcqSprintStatus === 'summary' && (
+            <div className="space-y-4 pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-lg font-bold text-[#F0F6FC]">
+                    MCQ Chess-Clock Sprint Summary
+                  </h4>
+                  <p className="text-xs text-[#8B949E]">
+                    Answered{' '}
+                    <strong className="text-emerald-300">
+                      {mcqSprintRecords.filter((r) => r.isCorrect).length}
+                    </strong>{' '}
+                    / {mcqSprintRecords.length} MCQs correctly · Time Won:{' '}
+                    <strong className="text-emerald-300">
+                      +{mcqSprintBonusEarned}s
+                    </strong>{' '}
+                    · Best Streak:{' '}
+                    <strong className="text-amber-300">
+                      {mcqSprintBestStreak}
+                    </strong>
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={startMcqSprint}
+                    className="border-[#30363D] bg-[#0D1117] text-xs text-[#F0F6FC] hover:bg-[#21262D]"
+                  >
+                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                    Sprint Again (Randomized)
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      switchStage(5);
+                      startSimulator(lesson.timedQuestions);
+                    }}
+                    className="bg-emerald-500 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  >
+                    Stage 5: Full Speed Simulator
+                    <ChevronRight className="ml-1.5 h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                {mcqSprintRecords.map((rec, i) => (
+                  <div
+                    key={`${rec.questionId}-${i}`}
+                    className="rounded-xl border border-[#30363D] bg-[#0D1117] p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-medium text-[#F0F6FC]">
+                        {rec.isCorrect ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        ) : (
+                          <XCircle className="h-4 w-4 text-rose-400" />
+                        )}
+                        Q{i + 1}: {rec.questionText}
+                      </span>
+                      <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                        <Badge className="border-[#30363D] bg-[#161B22] text-[#8B949E]">
+                          {rec.responseSec.toFixed(1)}s
+                        </Badge>
+                        {rec.isCorrect && (
+                          <Badge className="border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
+                            +{rec.bonusSec}s {rec.tier}
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                    {!rec.isCorrect && (
+                      <p className="mt-1.5 text-[11px] text-amber-200">
+                        <strong>Ans:</strong> {rec.correctLabel} ·{' '}
+                        {rec.eliminationHint}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* STAGE 5: Beat-the-OA-Clock Speed Simulator + Post-Drill Telemetry     */}
+      {/* ===================================================================== */}
+      {stage === 5 && (
         <div className="rounded-2xl border border-[#30363D] bg-[#161B22] p-5">
           {simStatus === 'ready' && (
-            <div className="py-10 text-center">
+            <div className="py-8 text-center">
               <Timer className="mx-auto h-10 w-10 text-emerald-400" />
               <h3 className="mt-3 text-lg font-bold text-[#F0F6FC]">
                 Beat-the-OA-Clock Speed Simulator
               </h3>
               <p className="mx-auto mt-1.5 max-w-xl text-xs text-[#8B949E]">
-                {lesson.timedQuestions.length} realistic OA &amp; GATE/ISRO
-                questions with a live decaying pace bar (
-                <span className="text-emerald-300">Green &lt;25s</span> ·{' '}
-                <span className="text-amber-300">Yellow 25–45s</span> ·{' '}
-                <span className="text-rose-400">Red &gt;45s</span>). Use{' '}
-                <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">
-                  1-4
-                </kbd>{' '}
-                /{' '}
-                <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">
-                  A-D
-                </kbd>{' '}
-                to select and{' '}
-                <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">
-                  Space
-                </kbd>{' '}
-                or{' '}
-                <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">
-                  Enter
-                </kbd>{' '}
-                to advance.
+                Choose Per-Q Pace Bar (
+                <span className="text-emerald-300">&lt;25s</span> ·{' '}
+                <span className="text-amber-300">25–45s</span> ·{' '}
+                <span className="text-rose-400">&gt;45s</span>) or{' '}
+                <strong className="text-emerald-300">
+                  Progressive Chess Clock (30s + Speed Bonus)
+                </strong>
+                . Keys <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">1-4</kbd> /{' '}
+                <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">A-D</kbd> select,{' '}
+                <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">Space</kbd> /{' '}
+                <kbd className="rounded border border-[#30363D] bg-[#0D1117] px-1.5 py-0.5 font-mono text-[10px]">Enter</kbd> advances.
               </p>
-              <Button
-                onClick={() => startSimulator(lesson.timedQuestions)}
-                className="mt-5 bg-emerald-500 px-6 font-bold text-slate-950 hover:bg-emerald-400"
-              >
-                <Play className="mr-1.5 h-4 w-4" />
-                Begin Timed Simulator ({lesson.timedQuestions.length} Qs)
-              </Button>
+
+              <div className="mx-auto mt-4 inline-flex items-center rounded-xl border border-[#30363D] bg-[#0D1117] p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setSimClockMode('per-q-pace')}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition-all ${
+                    simClockMode === 'per-q-pace'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-[#8B949E] hover:text-[#F0F6FC]'
+                  }`}
+                >
+                  Per-Q Pace Diagnostic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSimClockMode('chess-clock')}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition-all ${
+                    simClockMode === 'chess-clock'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'text-[#8B949E] hover:text-[#F0F6FC]'
+                  }`}
+                >
+                  Progressive Chess Clock (30s+)
+                </button>
+              </div>
+
+              <div>
+                <Button
+                  onClick={() => startSimulator(lesson.timedQuestions)}
+                  className="mt-5 bg-emerald-500 px-6 font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  <Play className="mr-1.5 h-4 w-4" />
+                  Begin Timed Simulator ({lesson.timedQuestions.length} Qs)
+                </Button>
+              </div>
             </div>
           )}
 
@@ -1246,6 +1801,20 @@ export function AptitudeSpeedWorkspace({
                   </div>
 
                   <div className="flex items-center gap-2 font-mono">
+                    {simClockMode === 'chess-clock' && (
+                      <Badge
+                        className={`text-[11px] ${
+                          simChessBankSec <= 8
+                            ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                            : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                        }`}
+                      >
+                        Bank: {simChessBankSec}s
+                        {simLastChessBonus !== null && simLastChessBonus > 0
+                          ? ` (+${simLastChessBonus}s)`
+                          : ''}
+                      </Badge>
+                    )}
                     <Badge className={`text-[10px] ${paceZone.badgeClass}`}>
                       {paceZone.label}
                     </Badge>
