@@ -46,6 +46,8 @@ import { GateCbtSimulator } from '@/components/gate/gate-cbt-simulator';
 import { GateTopicPractice } from '@/components/gate/gate-topic-practice';
 import { GateVideoPlayer } from '@/components/gate/gate-video-player';
 import { AddVerifiedCourseModal } from '@/components/gate/add-verified-course-modal';
+import { AptitudeCourseHub } from '@/components/aptitude/aptitude-course-hub';
+import { APTITUDE_COURSE_META } from '@/data/aptitudeCourseData';
 import {
   CourseGovernancePanel,
   type GovernanceState,
@@ -120,7 +122,7 @@ const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
 
 export default function MicroCoursesPage() {
   const { toast } = useToast();
-  const [selectedProgram, setSelectedProgram] = useState<'dsa-root-to-high' | 'gate-cse-2027'>('dsa-root-to-high');
+  const [selectedProgram, setSelectedProgram] = useState<'dsa-root-to-high' | 'gate-cse-2027' | 'oa-aptitude-speed'>('dsa-root-to-high');
   const [dsaCategoryFilter, setDsaCategoryFilter] = useState<'ALL' | 'SERIES' | 'JAVA' | 'CHALLENGE'>('ALL');
   const [gateExamDate, setGateExamDate] = useState(DEFAULT_GATE_EXAM_DATE);
   const [isEditingGateDate, setIsEditingGateDate] = useState(false);
@@ -1695,7 +1697,7 @@ export default function MicroCoursesPage() {
         </Card>
 
         {/* Top-Level Master Course Cards */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {/* Master Course 1: DSA From Root to Peak */}
           <button
             onClick={() => setSelectedProgram('dsa-root-to-high')}
@@ -1777,6 +1779,49 @@ export default function MicroCoursesPage() {
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500"
                   style={{ width: `${gateCountdown.pct}%` }}
+                />
+              </div>
+            </div>
+          </button>
+
+          {/* Master Course 3: OA & Competitive Aptitude Speed-Mastery */}
+          <button
+            onClick={() => setSelectedProgram('oa-aptitude-speed')}
+            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+              selectedProgram === 'oa-aptitude-speed'
+                ? 'border-emerald-500 bg-gradient-to-br from-[#0F241E] via-[#161B22] to-[#0D1117] shadow-lg shadow-emerald-500/10'
+                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300 gap-1">
+                    <Zap className="h-3.5 w-3.5" />
+                    COURSE 03 · OA SPEED-MASTERY
+                  </Badge>
+                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[11px]">
+                    &lt;30s Heuristics
+                  </Badge>
+                </div>
+                <h2 className="text-xl font-extrabold text-white">OA &amp; Aptitude Speed-Mastery</h2>
+                <p className="text-xs text-[#8B949E] leading-relaxed">
+                  Beat Amazon, Goldman Sachs, TCS NQT, Cisco &amp; GATE GA clocks: Trap vs. Trick split-screen, 30s Reflex Drills, Option Elimination &amp; Sci Calculator.
+                </p>
+              </div>
+              <Badge className="shrink-0 border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-mono">
+                {APTITUDE_COURSE_META.lessonCount} Lessons
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
+                <span>{APTITUDE_COURSE_META.moduleCount} Intensive Modules · {APTITUDE_COURSE_META.questionCount}+ Qs</span>
+                <span className="text-emerald-300 font-semibold">LIVE</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-teal-400 to-sky-400"
+                  style={{ width: '100%' }}
                 />
               </div>
             </div>
@@ -2083,6 +2128,8 @@ export default function MicroCoursesPage() {
               </div>
             )}
           </div>
+        ) : selectedProgram === 'oa-aptitude-speed' ? (
+          <AptitudeCourseHub />
         ) : (
           /* GATE CSE 2027 PREP PROGRAM VIEW — PURE MCQ / MSQ / NAT + CBT SIMULATOR */
           <div className="space-y-6 rounded-2xl border border-rose-500/30 bg-[#121016] p-5 sm:p-6">
