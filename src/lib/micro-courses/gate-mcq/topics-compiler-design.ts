@@ -409,8 +409,8 @@ const cdIrOptTopic = buildSubTopic(
     order: 5,
     title: 'Intermediate Code (3-Address), DAG & Code Optimization',
     description:
-      'Three-address code, SSA form, basic block leader identification, DAG common subexpression elimination, register allocation & peephole.',
-    syllabusTags: ['3-Address Code', 'SSA', 'Basic Blocks', 'DAG & CSE', 'Peephole Opt'],
+      'Three-address code, SSA form, basic block leader identification, DAG common subexpression elimination, constant propagation, liveness & peephole.',
+    syllabusTags: ['3-Address Code', 'SSA', 'Basic Blocks', 'DAG & CSE', 'Constant Propagation', 'Peephole Opt'],
     videos: CD_VIDEOS,
   },
   pick(['gq-cd-008', 'gq-cd-009', 'gq-cd-011', 'gq-cd-012', 'gq-cd-016', 'gq-cd-017', 'gq-cd-020']),
@@ -491,10 +491,123 @@ const cdIrOptTopic = buildSubTopic(
   }
 );
 
+// Topic 6: Runtime Environments & Data-Flow Analysis
+const cdRuntimeDfaTopic = buildSubTopic(
+  {
+    id: 'gate-cd-runtime-dfa',
+    slug: 'gate-cd-runtime-dfa',
+    courseId: COURSE_ID,
+    subject: SUBJECT,
+    order: 6,
+    title: 'Runtime Environments & Data-Flow Analysis',
+    description:
+      'Activation records, stack/heap allocation, static vs dynamic scoping, parameter passing & data-flow analyses (liveness, reaching definitions, available expressions, constant propagation).',
+    syllabusTags: [
+      'Runtime Environments',
+      'Activation Records',
+      'Static vs Dynamic Scope',
+      'Data Flow Analysis',
+      'Liveness Analysis',
+      'Reaching Definitions',
+      'Constant Propagation',
+    ],
+    videos: CD_VIDEOS,
+  },
+  [],
+  (i, id) => {
+    const mode = i % 5;
+    const k = Math.floor(i / 5);
+    if (mode === 0) {
+      // Static vs Dynamic scoping output trace
+      const xGlobal = 5 + (k % 7);
+      const xLocal = 20 + (k % 9);
+      const isDynamic = k % 2 === 0;
+      const ans = isDynamic ? xLocal : xGlobal;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `In a program where global \`x = ${xGlobal}\`, function \`f()\` prints \`x\`, and \`g()\` declares local \`x = ${xLocal}\` before calling \`f()\`. Under ${isDynamic ? 'DYNAMIC' : 'STATIC (lexical)'} scoping, what integer value is printed?`,
+        answer: ans,
+        explanation: `${isDynamic ? 'Dynamic scoping binds free variable x in f() to the most recent active stack frame (g), printing' : 'Static (lexical) scoping resolves free variable x in f() via its enclosing definition scope (global), printing'} ${ans}.`,
+      });
+    }
+    if (mode === 1) {
+      // Parameter passing: Call-by-Value vs Call-by-Reference aliasing (a = a + b inside swap/modify(x, x))
+      const init = 4 + (k % 8);
+      const delta = 3 + (k % 5);
+      const isRefAlias = k % 2 === 0;
+      const ans = isRefAlias ? (init + delta) * 2 : init;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `Consider \`void p(int &a, int &b) { a += ${delta}; b *= 2; }\` called as \`p(x, x)\` where initially \`x = ${init}\`. Under ${isRefAlias ? 'Call-by-Reference (aliasing a and b to x)' : 'Call-by-Value (copies)'}, what is the final value of caller variable \`x\`?`,
+        answer: ans,
+        explanation: isRefAlias
+          ? `Both a and b alias x: x becomes ${init} + ${delta} = ${init + delta}, then doubles to ${ans}.`
+          : `Call-by-Value modifies local copies only, leaving caller x = ${init}.`,
+      });
+    }
+    if (mode === 2) {
+      // Liveness Analysis: IN[B] = USE[B] U (OUT[B] - DEF[B])
+      const liveOutCount = 2 + (k % 4); // e.g., out vars subsets
+      const c = 1 + (k % 5);
+      return makeMcq({
+        id,
+        subject: SUBJECT,
+        marks: 1,
+        prompt: `In Backward Live-Variable Data-Flow Analysis for basic block B (` +
+          `case #${k + 1}, live-out set size ${liveOutCount}), which transfer equation gives IN[B]? (constant offset ${c})`,
+        correct: 'IN[B] = USE[B] ∪ (OUT[B] - DEF[B])',
+        distractors: [
+          'IN[B] = GEN[B] ∪ (OUT[B] - KILL[B])',
+          'OUT[B] = USE[B] ∪ (IN[B] - DEF[B])',
+          'IN[B] = ∩_{P ∈ pred(B)} OUT[P]',
+        ],
+        seed: i,
+        explanation: `Liveness flows backward from uses to definitions: IN[B] = USE[B] ∪ (OUT[B] - DEF[B]), and OUT[B] = ⋃_{S ∈ succ(B)} IN[S].`,
+      });
+    }
+    if (mode === 3) {
+      // Data-flow direction & meet operator MSQ
+      return makeMsq({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `Which statements accurately describe standard Compiler Data-Flow Analyses? (Select all that apply, Set #${k + 1})`,
+        options: [
+          'Reaching Definitions and Available Expressions are FORWARD analyses',
+          'Live Variable Analysis is a BACKWARD analysis',
+          'Available Expressions uses INTERSECTION (must-analysis) as its confluence/meet operator',
+          'Constant Propagation is strictly a backward analysis with union meet',
+        ],
+        correctIndices: [0, 1, 2],
+        explanation: `Reaching Definitions (forward, ∪), Available Expressions (forward, ∩), Liveness (backward, ∪), Constant Propagation (forward may/must lattice).`,
+      });
+    }
+    // Activation record size calculation
+    const localsBytes = (2 + (k % 4)) * 4;
+    const paramsBytes = (1 + (k % 3)) * 4;
+    const ctrlBytes = 8; // return addr + saved frame ptr
+    const depth = 3 + (k % 5);
+    const frameSize = localsBytes + paramsBytes + ctrlBytes;
+    return makeNat({
+      id,
+      subject: SUBJECT,
+      marks: 1,
+      prompt: `A recursive function’s stack activation record holds ${paramsBytes} B parameters, ${ctrlBytes} B control/return links, and ${localsBytes} B local variables. How many bytes of runtime stack are consumed at recursion depth ${depth} (all ${depth} frames active)?`,
+      answer: frameSize * depth,
+      explanation: `Frame size = ${paramsBytes} + ${ctrlBytes} + ${localsBytes} = ${frameSize} B. Across ${depth} active frames => ${frameSize} × ${depth} = ${frameSize * depth} B.`,
+    });
+  }
+);
+
 export const COMPILER_SUBTOPICS: GateSubTopic[] = [
   cdLexicalTopic,
   cdLl1Topic,
   cdLrTopic,
   cdSdtTopic,
   cdIrOptTopic,
+  cdRuntimeDfaTopic,
 ];

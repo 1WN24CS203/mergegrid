@@ -32,10 +32,10 @@ const dlNumberSystemsTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 1,
-    title: 'Number Systems, Complements & Error Codes',
+    title: 'Number Systems, Fixed & Floating Point & Error Codes',
     description:
-      'Base conversions, 1s/2s complement signed range & overflow, IEEE-754 floating point, Gray code, Hamming distance & parity.',
-    syllabusTags: ['Base Conversion', '2s Complement', 'IEEE-754', 'Gray Code', 'Hamming Code'],
+      'Base conversions, 1s/2s complement signed range & overflow, fixed-point & IEEE-754 floating-point arithmetic, Gray code, Hamming distance & parity.',
+    syllabusTags: ['Base Conversion', '2s Complement', 'Fixed & Floating-Point', 'IEEE-754', 'Gray & Hamming Code'],
     videos: DL_VIDEOS,
   },
   pick(['gq-dl-005', 'gq-dl-006', 'gq-dl-007', 'gq-dl-008', 'gq-dl-012', 'gq-dl-013', 'gq-dl-014', 'gq-dl-015', 'gq-dl-018', 'gq-dl-020']),

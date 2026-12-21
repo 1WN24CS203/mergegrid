@@ -65,10 +65,10 @@ const gaNumbersTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 1,
-    title: 'Number System, Divisibility & Modular Arithmetic',
+    title: 'Number System, Powers, Logarithms & Modular Arithmetic',
     description:
-      'Remainders, Fermat/Euler modular powers, unit digits, Legendre trailing zeros, inclusion-exclusion divisibility & progressions.',
-    syllabusTags: ['Modular Arithmetic', 'Unit Digit', 'Trailing Zeros', 'Divisibility', 'AP / GP'],
+      'Remainders, Fermat/Euler modular powers, exponents & logarithms, unit digits, Legendre trailing zeros, divisibility & progressions.',
+    syllabusTags: ['Modular Arithmetic', 'Exponents & Logarithms', 'Unit Digit', 'Trailing Zeros', 'Divisibility', 'AP / GP'],
     videos: GA_VIDEOS,
   },
   pick(['gq-ga-014', 'gq-ga-017', 'gq-ga-020']),
@@ -434,10 +434,10 @@ const gaVerbalLogicTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 5,
-    title: 'Verbal Aptitude, Syllogisms, Spatial & Data Interpretation',
+    title: 'Verbal Aptitude, Comprehension & Logical Deduction',
     description:
-      'Grammar & vocabulary, letter coding-decoding, syllogisms, direction sense, cube cuts, calendar mod-7 & series reasoning.',
-    syllabusTags: ['Verbal', 'Syllogisms', 'Spatial', 'Coding-Decoding', 'Data Interpretation'],
+      'Grammar (tenses, articles, prepositions, verb-noun agreement), vocabulary & idioms, reading comprehension, narrative sequencing, syllogisms & deduction/induction.',
+    syllabusTags: ['Verbal Grammar', 'Vocabulary & Idioms', 'Reading Comprehension', 'Narrative Sequencing', 'Syllogisms & Logic'],
     videos: GA_VIDEOS,
   },
   pick(['gq-ga-002', 'gq-ga-004', 'gq-ga-005', 'gq-ga-009', 'gq-ga-010', 'gq-ga-012', 'gq-ga-015']),
@@ -535,10 +535,111 @@ const gaVerbalLogicTopic = buildSubTopic(
   }
 );
 
+// ---------------------------------------------------------------------------
+// Topic 6: Spatial Aptitude, Mensuration & Data Interpretation (Plots/Pie/Tables)
+// ---------------------------------------------------------------------------
+const gaSpatialDiTopic = buildSubTopic(
+  {
+    id: 'gate-ga-spatial-di',
+    slug: 'gate-ga-spatial-di',
+    courseId: COURSE_ID,
+    subject: SUBJECT,
+    order: 6,
+    title: 'Spatial Aptitude, Mensuration, Stats & Data Interpretation',
+    description:
+      'Data interpretation (bar graphs, pie charts, 2D/3D plots, maps & tables), mensuration & geometry, elementary statistics (mean/median/mode/SD), analogies & 2D/3D shape transformations (rotation, mirroring, paper folding).',
+    syllabusTags: ['Data Interpretation', 'Bar / Pie / 2D-3D Plots', 'Mensuration & Geometry', 'Mean / Median / SD', 'Spatial Folding & Mirror', 'Analogy'],
+    videos: GA_VIDEOS,
+  },
+  [],
+  (i, id) => {
+    const mode = i % 5;
+    const k = Math.floor(i / 5);
+    if (mode === 0) {
+      // Pie Chart degree <-> percentage (3.6 deg = 1%)
+      const pct = 5 + (k % 15) * 3;
+      const deg = Number((pct * 3.6).toFixed(1));
+      const budget = 360000;
+      const sectorAmt = (pct / 100) * budget;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 1,
+        prompt: `In a pie chart representing an annual ₹3,60,000 budget table, R&D occupies ${deg}° central angle. How much money (in ₹) is allocated to R&D?`,
+        answer: sectorAmt,
+        explanation: `${deg}° / 3.6 = ${pct}%. ${pct}% of ₹3,60,000 = ₹${sectorAmt}.`,
+      });
+    }
+    if (mode === 1) {
+      // Mensuration & Geometry: sphere/cylinder surface & volume scaling or cone/rectangle
+      const r = 3 + (k % 6);
+      const h = 4 + (k % 5);
+      const areaDeltaPct = 10 * (1 + (k % 4)); // 10, 20, 30, 40
+      const radiusFactor = 1 + areaDeltaPct / 100;
+      const volPctIncrease = Math.round((radiusFactor * radiusFactor - 1) * 100);
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `A solid right circular cylinder has base radius ${r} cm and height ${h} cm. If its radius increases by ${areaDeltaPct}% while height remains constant, by what percentage does its volume increase?`,
+        answer: volPctIncrease,
+        explanation: `V = πr²h ∝ r². Scaling r by ${radiusFactor} multiplies V by ${radiusFactor}² = ${(radiusFactor * radiusFactor).toFixed(2)} => +${volPctIncrease}%.`,
+      });
+    }
+    if (mode === 2) {
+      // Elementary Statistics: Mean, Median, Mode, Std Dev
+      const base = 10 + (k % 8) * 2;
+      const data = [base, base + 2, base + 4, base + 4, base + 10];
+      const mean = Number(((data.reduce((a, b) => a + b, 0)) / 5).toFixed(1));
+      const median = base + 4;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 1,
+        prompt: `Consider the sample dataset [${data.join(', ')}]. Find the absolute difference |Mean - Median| (rounded to 1 decimal).`,
+        answer: Number(Math.abs(mean - median).toFixed(1)),
+        tolerance: 0.05,
+        explanation: `Sorted data median = ${median}; Mean = ${mean}. |${mean} - ${median}| = ${Math.abs(mean - median).toFixed(1)}.`,
+      });
+    }
+    if (mode === 3) {
+      // Spatial paper folding & symmetry lines MSQ
+      const folds = 2 + (k % 2); // 2 or 3 folds -> 4 or 8 layers
+      const holes = 1 << folds;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `A circular sheet of paper is folded cleanly in half ${folds} consecutive times into 2^${folds} equal overlapping layers, and 1 circular hole is punched strictly inside the interior (away from fold edges). How many holes appear when unfolded?`,
+        answer: holes,
+        explanation: `${folds} halving folds create 2^${folds} = ${holes} layers, producing ${holes} symmetric holes.`,
+      });
+    }
+    // Analogy & 2D Transformation MCQ
+    const analogies: [string, string, string[]][] = [
+      ['ANEMOMETER : WIND SPEED :: HYGROMETER : ?', 'Relative Humidity', ['Atmospheric Pressure', 'Seismic Waves', 'Luminous Flux']],
+      ['MIRROR (Vertical Axis) flips horizontal left/right, whereas WATER IMAGE flips:', 'Vertical Top / Bottom', ['Radial scaling by 2x', 'Clockwise 90° rotation only', 'Diagonal translation']],
+      ['If a polygon undergoes uniform scaling by factor 3 in 2D, its enclosed area scales by:', '9× (3²)', ['3×', '6×', '27×']],
+    ];
+    const [q, ans, dist] = analogies[k % analogies.length];
+    return makeMcq({
+      id,
+      subject: SUBJECT,
+      marks: 1,
+      prompt: `${q} (Check #${k + 1})`,
+      correct: ans,
+      distractors: dist as string[],
+      seed: i,
+      explanation: `${q} -> ${ans}.`,
+    });
+  }
+);
+
 export const GA_SUBTOPICS: GateSubTopic[] = [
   gaNumbersTopic,
   gaPercentTopic,
   gaSpeedWorkTopic,
   gaPermProbTopic,
   gaVerbalLogicTopic,
+  gaSpatialDiTopic,
 ];

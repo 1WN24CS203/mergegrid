@@ -24,8 +24,8 @@ const osProcessThreadsTopic = buildSubTopic(
     order: 1,
     title: 'Processes, Threads, fork() & System Calls',
     description:
-      'Process states, PCB, user vs kernel threads, fork() process creation trees & total child counts, context switches & syscalls.',
-    syllabusTags: ['fork() Trees', 'Threads', 'Process States', 'Context Switch', 'System Calls'],
+      'Process states, PCB, user vs kernel threads, fork() process creation trees, context switches, IPC & system calls.',
+    syllabusTags: ['fork() Trees', 'Threads', 'Process States', 'Context Switch', 'IPC', 'System Calls'],
     videos: OS_VIDEOS,
   },
   pick(['gq-os-010', 'gq-os-018']),
@@ -647,6 +647,109 @@ const osVirtualDiskTopic = buildSubTopic(
   }
 );
 
+// Topic 7: File Systems (Inode Sizing & Allocation), IPC & Protection
+const osFileSystemsIpcTopic = buildSubTopic(
+  {
+    id: 'gate-os-filesystems-ipc',
+    slug: 'gate-os-filesystems-ipc',
+    courseId: COURSE_ID,
+    subject: SUBJECT,
+    order: 7,
+    title: 'File Systems (Inode Allocation), IPC & Protection',
+    description:
+      'UNIX i-node direct/single/double/triple-indirect max file size, Contiguous/Linked/Indexed/FAT file allocation, free-space bitmaps, IPC (pipes, shared memory) & protection.',
+    syllabusTags: ['File Systems', 'Inode File Size', 'Indexed & FAT Allocation', 'IPC & Pipes', 'Protection & Security'],
+    videos: OS_VIDEOS,
+  },
+  [],
+  (i, id) => {
+    const mode = i % 5;
+    const k = Math.floor(i / 5);
+    if (mode === 0) {
+      // Max file size with d direct + 1 single + 1 double indirect blocks in KiB
+      const direct = 8 + (k % 5); // 8..12
+      const blockKB = [1, 2, 4][k % 3];
+      const ptrSize = 4; // 4 B pointer
+      const ptrsPerBlock = (blockKB * 1024) / ptrSize;
+      const maxKB = (direct + ptrsPerBlock + ptrsPerBlock * ptrsPerBlock) * blockKB;
+      const maxMB = Number((maxKB / 1024).toFixed(2));
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `A UNIX inode has ${direct} direct pointers, 1 single-indirect pointer, and 1 double-indirect pointer. Disk block size = ${blockKB} KiB and block pointer size = ${ptrSize} bytes. What is the MAXIMUM file size in MiB (1 MiB = 1024 KiB, rounded to 2 decimals)?`,
+        answer: maxMB,
+        tolerance: 0.5,
+        explanation: `Pointers/block = ${blockKB * 1024}/${ptrSize} = ${ptrsPerBlock}. Total data blocks = ${direct} + ${ptrsPerBlock} + ${ptrsPerBlock}² = ${maxKB / blockKB}. Size = ${maxMB} MiB.`,
+      });
+    }
+    if (mode === 1) {
+      // Free-space bitmap size in KiB for disk size GB with block size KB
+      const diskGB = [16, 32, 64, 128][k % 4];
+      const blockKB = [2, 4, 8][k % 3];
+      const numBlocks = (diskGB * 1024 * 1024) / blockKB;
+      const bitmapKB = numBlocks / 8 / 1024;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 1,
+        prompt: `A ${diskGB} GiB disk uses ${blockKB} KiB disk blocks and a free-space bitmap (1 bit per block). How many KiB does the bitmap occupy?`,
+        answer: bitmapKB,
+        explanation: `Blocks = (${diskGB}×2^30) / (${blockKB}×2^10) = ${numBlocks}. Bitmap bytes = ${numBlocks}/8 => KiB = ${bitmapKB}.`,
+      });
+    }
+    if (mode === 2) {
+      // FAT allocation vs Linked vs Contiguous vs Indexed MCQ
+      const allocs: [string, string, string[]][] = [
+        ['Contiguous Allocation', 'Fastest sequential access & O(1) direct seek, but suffers from external fragmentation & difficult file growth', ['Zero external fragmentation', 'Requires pointer in every data block', 'Cannot locate block k directly']],
+        ['Linked Allocation', 'Zero external fragmentation, but poor random access O(N) & loses rest of file if a block pointer corrupts', ['Supports O(1) random block access', 'Needs contiguous free extent upfront', 'Eliminates pointer storage overhead']],
+        ['Indexed Allocation (Inode)', 'Supports direct random access without external fragmentation by storing block pointers in index block(s)', ['Requires files to remain fixed size forever', 'Forces linear disk scan on block read', 'Stores data inside the directory entry']],
+      ];
+      const [name, ans, dist] = allocs[k % allocs.length];
+      return makeMcq({
+        id,
+        subject: SUBJECT,
+        marks: 1,
+        prompt: `Which tradeoff accurately describes ${name} in OS File Systems? (Check #${k + 1})`,
+        correct: ans,
+        distractors: dist as string[],
+        seed: i,
+        explanation: `${name}: ${ans}.`,
+      });
+    }
+    if (mode === 3) {
+      // IPC mechanisms MSQ
+      return makeMsq({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `Compare Inter-Process Communication (IPC) & OS Protection mechanisms: (Select all true statements, Set #${k + 1})`,
+        options: [
+          'Shared Memory IPC achieves zero kernel data-copying per read/write after initial segment setup',
+          'POSIX unnamed pipes provide unidirectional byte-stream communication between related processes',
+          'Message-passing IPC avoids explicit user-level buffer synchronization via kernel send/recv calls',
+          'Two processes sharing a file descriptor never require synchronization for concurrent writes',
+        ],
+        correctIndices: [0, 1, 2],
+        explanation: `Shared memory avoids per-message syscalls once mapped; pipes are unidirectional byte streams; concurrent shared-resource writes still require synchronization.`,
+      });
+    }
+    // Linked allocation net usable data bytes per block
+    const blockBytes = [512, 1024, 2048, 4096][k % 4];
+    const ptrBytes = 4;
+    const fileSizeKB = 12 + (k % 8) * 4;
+    const blocksNeeded = Math.ceil((fileSizeKB * 1024) / (blockBytes - ptrBytes));
+    return makeNat({
+      id,
+      subject: SUBJECT,
+      marks: 1,
+      prompt: `Under Linked Disk Allocation, each ${blockBytes}-byte disk block reserves ${ptrBytes} bytes for the next-block pointer. How many disk blocks are needed to store a ${fileSizeKB} KiB file?`,
+      answer: blocksNeeded,
+      explanation: `Usable data per block = ${blockBytes} - ${ptrBytes} = ${blockBytes - ptrBytes} B. ⌈${fileSizeKB * 1024} / ${blockBytes - ptrBytes}⌉ = ${blocksNeeded} blocks.`,
+    });
+  }
+);
+
 export const OS_SUBTOPICS: GateSubTopic[] = [
   osProcessThreadsTopic,
   osCpuSchedulingTopic,
@@ -654,4 +757,5 @@ export const OS_SUBTOPICS: GateSubTopic[] = [
   osDeadlocksTopic,
   osMemoryPagingTopic,
   osVirtualDiskTopic,
+  osFileSystemsIpcTopic,
 ];

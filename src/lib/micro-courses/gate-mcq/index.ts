@@ -59,7 +59,7 @@ export const GATE_TOPIC_BANKS: GateTopicBank[] = [
     'gate-topic-ga',
     'General Aptitude',
     'General Aptitude (Quant, Verbal & Logic)',
-    '5 topics × 100+ GATE questions each: Number System & Mod, Percentages & Ratios, Speed/Work/Clocks, P&C/Probability & Verbal/Spatial.',
+    '6 topics × 100+ GATE questions each: Number System & Logs, Percentages & Ratios, Speed/Work/Clocks, P&C/Probability, Verbal/Logic & Spatial/DI.',
     [
       ytPlaylist('GATE General Aptitude Complete Playlist (PrepFusion)', 'PrepFusion', 'PLgF7lRh8Xb_WWuQ39i48DruAyzb_voYYD'),
     ],
@@ -144,7 +144,7 @@ export const GATE_TOPIC_BANKS: GateTopicBank[] = [
     'gate-topic-compiler-design',
     'Compiler Design',
     'Compiler Design',
-    '5 topics × 100+ GATE questions each: Lexical Analysis, LL(1) & Left Recursion, LR/SLR/LALR/CLR Parsing, SDT & Type Checking, 3-Address IR & Optimization.',
+    '6 topics × 100+ GATE questions each: Lexical Analysis, LL(1) & Left Recursion, LR/SLR/LALR/CLR Parsing, SDT, IR/Optimization & Runtime/Data-Flow Analysis.',
     [
       ytPlaylist('Compiler Design Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiEKtKSIHYusizkESC42diyc'),
     ],
@@ -154,7 +154,7 @@ export const GATE_TOPIC_BANKS: GateTopicBank[] = [
     'gate-topic-operating-systems',
     'Operating Systems',
     'Operating Systems',
-    '6 topics × 100+ GATE questions each: Processes & fork(), CPU Scheduling, Semaphores & Sync, Deadlocks & Banker’s, Memory & Paging, Virtual Memory & Disk.',
+    '7 topics × 100+ GATE questions each: Processes & fork(), CPU Scheduling, Semaphores, Deadlocks, Paging/TLB, Virtual Memory/Disk & File Systems/IPC.',
     [
       ytPlaylist('Operating System Complete Playlist (Gate Smashers)', 'Gate Smashers', 'PLxCzCOWd7aiGz9donHRrE9I3Mwn6XdP8p'),
       ytPlaylist('Operating Systems Full Course (Neso Academy)', 'Neso Academy', 'PLBlnK6fEyqRiVhbXDGLXDk_OQAeuVcp2O'),

@@ -308,10 +308,10 @@ const dmPosetsGroupsTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 3,
-    title: 'Functions, Posets, Lattices & Group Theory',
+    title: 'Functions, Posets, Lattices, Monoids & Group Theory',
     description:
-      'Injective/surjective/bijective counting, Hasse diagrams, distributive & Boolean lattices, cyclic groups & Lagrange’s theorem.',
-    syllabusTags: ['Functions', 'Posets', 'Lattices', 'Group Theory', 'Lagrange Theorem'],
+      'Injective/surjective/bijective counting, Hasse diagrams, distributive & Boolean lattices, monoids, semigroups, cyclic groups & Lagrange’s theorem.',
+    syllabusTags: ['Functions', 'Posets & Lattices', 'Monoids & Groups', 'Lagrange Theorem'],
     videos: DM_VIDEOS,
   },
   pick(['gq-dm-011', 'gq-dm-013']),
@@ -585,10 +585,10 @@ const dmGraphTheoryTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 6,
-    title: 'Graph Theory: Connectivity, Planar, Coloring & Trees',
+    title: 'Graph Theory: Connectivity, Matching, Coloring & Planar',
     description:
-      'Handshaking lemma, Eulerian & Hamiltonian graphs, planar Euler formula v - e + f = 2, chromatic numbers & spanning trees.',
-    syllabusTags: ['Graph Theory', 'Planar Graphs', 'Chromatic Number', 'Eulerian', 'Trees'],
+      'Handshaking lemma, connectivity (κ ≤ λ ≤ δ), bipartite matching (Hall/perfect matchings), Eulerian & Hamiltonian graphs, planar Euler formula & chromatic numbers.',
+    syllabusTags: ['Connectivity', 'Matching', 'Chromatic Number', 'Planar Graphs', 'Eulerian & Trees'],
     videos: DM_VIDEOS,
   },
   pick(['gq-dm-001', 'gq-dm-002', 'gq-dm-005', 'gq-dm-007', 'gq-dm-008', 'gq-dm-012', 'gq-dm-014', 'gq-dm-015', 'gq-dm-017', 'gq-dm-018']),
@@ -642,6 +642,20 @@ const dmGraphTheoryTopic = buildSubTopic(
         prompt: `What is the chromatic number χ(C_${n}) of an undirected cycle graph C_${n} with ${n} vertices?`,
         answer: chrom,
         explanation: `Even cycles are bipartite (χ = 2); odd cycles require 3 colors (χ = 3). Here n = ${n} -> ${chrom}.`,
+      });
+    }
+    if (k % 2 === 1) {
+      // Number of perfect matchings in complete bipartite graph K_{m,m} = m!
+      const m = 2 + (k % 5);
+      let fact = 1;
+      for (let t = 2; t <= m; t++) fact *= t;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `How many distinct PERFECT MATCHINGS exist in the complete bipartite graph K_{${m},${m}}?`,
+        answer: fact,
+        explanation: `Each bijection between left (${m}) and right (${m}) parts is a unique perfect matching => ${m}! = ${fact}.`,
       });
     }
     const deg = 3 + (k % 4);

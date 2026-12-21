@@ -117,10 +117,10 @@ const emEigenTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 2,
-    title: 'Eigenvalues, Eigenvectors & System of Linear Equations',
+    title: 'Eigenvalues, Eigenvectors, LU Decomposition & Linear Systems',
     description:
-      'Characteristic equations, sum/product of eigenvalues, eigenvalues of A^k & A^-1, Cayley-Hamilton, consistency & nullity.',
-    syllabusTags: ['Eigenvalues', 'Eigenvectors', 'Linear Systems', 'Cayley-Hamilton', 'Nullity'],
+      'Characteristic equations, sum/product of eigenvalues, eigenvalues of A^k & A^-1, Cayley-Hamilton, LU decomposition, consistency & nullity.',
+    syllabusTags: ['Eigenvalues', 'Eigenvectors', 'LU Decomposition', 'Linear Systems', 'Cayley-Hamilton', 'Nullity'],
     videos: EM_VIDEOS,
   },
   pick(['gq-em-001', 'gq-em-017', 'gq-em-020']),
@@ -183,16 +183,33 @@ const emEigenTopic = buildSubTopic(
         explanation: `By Rank-Nullity Theorem, nullity = n - rank(A) = ${n} - ${rank} = ${nullity}.`,
       });
     }
-    const lam = 2 + (k % 4);
-    const shift = 1 + (k % 3);
-    const ans = lam * lam + shift * lam;
+    if (mode === 4) {
+      const lam = 2 + (k % 4);
+      const shift = 1 + (k % 3);
+      const ans = lam * lam + shift * lam;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 2,
+        prompt: `If λ = ${lam} is an eigenvalue of matrix A, what is the corresponding eigenvalue of A² + ${shift}A?`,
+        answer: ans,
+        explanation: `For polynomial p(A) = A² + ${shift}A, eigenvalue is p(${lam}) = ${lam}² + ${shift}×${lam} = ${ans}.`,
+      });
+    }
+    // LU decomposition unique U[1][1] = A[1][1] - L[1][0]*U[0][1]
+    const u00 = 2 + (k % 4);
+    const u01 = 4 + (k % 5);
+    const a10 = u00 * (1 + (k % 3));
+    const l10 = a10 / u00;
+    const a11 = 10 + (k % 7);
+    const u11 = a11 - l10 * u01;
     return makeNat({
       id,
       subject: SUBJECT,
       marks: 2,
-      prompt: `If λ = ${lam} is an eigenvalue of matrix A, what is the corresponding eigenvalue of A² + ${shift}A?`,
-      answer: ans,
-      explanation: `For polynomial p(A) = A² + ${shift}A, eigenvalue is p(${lam}) = ${lam}² + ${shift}×${lam} = ${ans}.`,
+      prompt: `In Doolittle LU decomposition (A = LU with diagonal L[i][i] = 1) of matrix A = [[${u00}, ${u01}], [${a10}, ${a11}]], find entry U[1][1] (0-indexed bottom-right pivot).`,
+      answer: u11,
+      explanation: `U[0][0]=${u00}, U[0][1]=${u01}; L[1][0]=${a10}/${u00}=${l10}; thus U[1][1] = ${a11} - ${l10}×${u01} = ${u11}.`,
     });
   }
 );
@@ -208,7 +225,7 @@ const emLimitsDiffTopic = buildSubTopic(
     title: 'Calculus: Limits, Continuity & Differentiability',
     description:
       'L’Hôpital rule, trigonometric/exponential limits, continuity conditions, Mean Value Theorems & partial derivatives.',
-    syllabusTags: ['Limits', 'L’Hôpital', 'Continuity', 'Rolle / MVT', 'Partial Derivatives'],
+    syllabusTags: ['Limits', 'Continuity & Differentiability', 'L’Hôpital', 'Mean Value Theorem', 'Partial Derivatives'],
     videos: EM_VIDEOS,
   },
   pick(['gq-em-002']),
@@ -384,8 +401,8 @@ const emProbabilityTopic = buildSubTopic(
     order: 5,
     title: 'Probability Distributions, Bayes’ Theorem & Statistics',
     description:
-      'Conditional probability, Bayes theorem, Binomial, Poisson, Uniform, Exponential & Normal distributions, expectation & variance.',
-    syllabusTags: ['Conditional Probability', 'Bayes Theorem', 'Binomial & Poisson', 'Expectation & Variance'],
+      'Random variables, conditional probability, Bayes theorem, Binomial, Poisson, Uniform, Exponential & Normal distributions, mean, median, mode & standard deviation.',
+    syllabusTags: ['Random Variables', 'Bayes Theorem', 'Binomial / Poisson / Normal / Exp', 'Mean, Median, Mode & SD', 'Expectation & Variance'],
     videos: EM_VIDEOS,
   },
   pick(['gq-em-004', 'gq-em-012', 'gq-em-013', 'gq-em-014']),
@@ -451,10 +468,22 @@ const emProbabilityTopic = buildSubTopic(
       });
     }
     const ex = 4 + (k % 6);
-    const varX = 3 + (k % 5);
+    const varX = 4 + (k % 4) * 5;
     const a = 2 + (k % 3);
     const b = 5 + (k % 4);
     const newVar = a * a * varX;
+    if (k % 2 === 1) {
+      const sd = Math.round(Math.sqrt(newVar) * 100) / 100;
+      return makeNat({
+        id,
+        subject: SUBJECT,
+        marks: 1,
+        prompt: `A random variable Y has standard deviation σ_Y = ${Math.round(Math.sqrt(varX) * 100) / 100} (Var(Y) = ${varX}). What is the Standard Deviation of Z = ${a}Y + ${b} (to 2 decimals)?`,
+        answer: sd,
+        tolerance: 0.05,
+        explanation: `SD(aY + b) = |a|·SD(Y) = ${a}×√${varX} = ${sd}.`,
+      });
+    }
     return makeNat({
       id,
       subject: SUBJECT,

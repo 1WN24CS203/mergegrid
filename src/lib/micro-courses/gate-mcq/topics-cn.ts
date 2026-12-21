@@ -22,10 +22,10 @@ const cnFramingErrorTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 1,
-    title: 'OSI/TCP-IP Layers, Framing, Bit Stuffing & Error Detection',
+    title: 'OSI/TCP-IP Layers, Switching, Framing & Error Detection',
     description:
-      'OSI/TCP-IP layer responsibilities, HDLC bit stuffing, CRC polynomial division, Hamming distance & parity error detection/correction.',
-    syllabusTags: ['OSI / TCP-IP', 'Bit Stuffing', 'CRC', 'Hamming Code', 'Error Detection'],
+      'OSI/TCP-IP protocol stacks, packet vs circuit vs virtual-circuit switching delays, HDLC bit stuffing, CRC polynomials & Hamming error detection.',
+    syllabusTags: ['OSI / TCP-IP', 'Packet & Circuit Switching', 'Bit Stuffing', 'CRC', 'Error Detection'],
     videos: CN_VIDEOS,
   },
   pick(['gq-cn-006', 'gq-cn-007', 'gq-cn-020']),
@@ -117,10 +117,10 @@ const cnMacSwitchingTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 2,
-    title: 'MAC Protocols (CSMA/CD, ALOHA, Bridges & Switching)',
+    title: 'MAC Protocols (CSMA/CD, ALOHA, Ethernet Bridging)',
     description:
-      'CSMA/CD minimum frame size L ≥ 2·Tp·BW, Pure vs Slotted ALOHA throughput, binary exponential backoff & switches vs hubs/routers.',
-    syllabusTags: ['CSMA/CD', 'Min Frame Size', 'ALOHA', 'Collision Domains', 'Switches'],
+      'CSMA/CD minimum frame size L ≥ 2·Tp·BW, Pure vs Slotted ALOHA throughput, binary exponential backoff & Ethernet bridging/switches vs hubs/routers.',
+    syllabusTags: ['CSMA/CD', 'Min Frame Size', 'ALOHA', 'Ethernet Bridging', 'Switches'],
     videos: CN_VIDEOS,
   },
   pick(['gq-cn-014']),
@@ -306,10 +306,10 @@ const cnRoutingTopic = buildSubTopic(
     courseId: COURSE_ID,
     subject: SUBJECT,
     order: 4,
-    title: 'Routing Algorithms (Distance Vector, Link State, ARP/NAT)',
+    title: 'Routing Protocols (DV, LS, Flooding, ARP, DHCP, ICMP, NAT)',
     description:
-      'Distance Vector (Bellman-Ford / RIP) & Count-to-Infinity, Link State (OSPF / Dijkstra), BGP, ARP, DHCP & NAT translation.',
-    syllabusTags: ['Distance Vector', 'Link State (OSPF)', 'Count-to-Infinity', 'ARP & RARP', 'NAT'],
+      'Shortest path, flooding, Distance Vector (RIP/Count-to-Infinity), Link State (OSPF/Dijkstra), BGP, IP support protocols (ARP, DHCP, ICMP) & NAT.',
+    syllabusTags: ['Distance Vector', 'Link State & Flooding', 'ARP & DHCP', 'ICMP', 'NAT'],
     videos: CN_VIDEOS,
   },
   pick(['gq-cn-008', 'gq-cn-013']),
@@ -511,8 +511,8 @@ const cnSlidingAppTopic = buildSubTopic(
     order: 6,
     title: 'Sliding Window (Stop-Wait, GBN, SR) & Application Layer',
     description:
-      'Stop-and-Wait efficiency, Go-Back-N & Selective Repeat window/sequence bits, HTTP persistent/non-persistent, DNS & SMTP.',
-    syllabusTags: ['Stop-and-Wait', 'Go-Back-N', 'Selective Repeat', 'Sequence Bits', 'HTTP / DNS / SMTP'],
+      'Stop-and-Wait efficiency, Go-Back-N & Selective Repeat window/sequence bits, HTTP persistent/non-persistent, DNS, SMTP, FTP & Email protocols.',
+    syllabusTags: ['Stop-and-Wait', 'Go-Back-N', 'Selective Repeat', 'HTTP / DNS / FTP', 'SMTP & Email'],
     videos: CN_VIDEOS,
   },
   pick(['gq-cn-005', 'gq-cn-009', 'gq-cn-017']),
@@ -577,6 +577,7 @@ const cnSlidingAppTopic = buildSubTopic(
     const appQs: [string, string, string[]][] = [
       ['SMTP (Simple Mail Transfer Protocol)', 'TCP port 25 (push protocol from client/MTA to mail server)', ['UDP port 53', 'TCP port 80', 'UDP port 69']],
       ['DNS (Domain Name System)', 'UDP port 53 (TCP 53 for zone transfers / large responses)', ['TCP port 21', 'TCP port 25', 'UDP port 161']],
+      ['FTP (File Transfer Protocol)', 'Out-of-band TCP connections: port 21 for control commands and port 20 for data transfer', ['Single stateless UDP socket on port 69', 'Uses ICMP echo frames', 'Combines control and data over UDP port 53']],
       ['HTTP/1.1 Default Connection Mode', 'Persistent TCP connections (port 80) supporting multiple request/response pairs', ['Non-persistent UDP datagrams', 'Stateless ICMP frames', 'Mandatory 1 TCP connection per object']],
     ];
     const [p, ans, dist] = appQs[k % appQs.length];
