@@ -95,7 +95,7 @@ export const SCENARIO_TEMPLATES_PART_2: Record<string, ScenarioTemplate> = {
       'Return: Root `TreeNode` of the horizontally mirrored tree.',
     ],
     scaleNote:
-      'Hierarchies contain up to 100 nodes per rendered template.',
+      'Hierarchies contain up to 100 nodes per rendered template across signed integer payloads. Ensure both balanced and completely skewed chains mirror cleanly without losing null slot positions.',
     exampleWalkthroughs: [
       'Level-order [4, 2, 7, 1, 3, 6, 9] mirrors every level left-to-right into [4, 7, 2, 9, 6, 3, 1].',
     ],
@@ -171,7 +171,7 @@ export const SCENARIO_TEMPLATES_PART_2: Record<string, ScenarioTemplate> = {
       'Return: Integer length of the longest consecutive integer sequence present in `nums`.',
     ],
     scaleNote:
-      'Capture buffers reach 10^5 frames spanning [-10^9, 10^9]. Target O(n) average runtime.',
+      'Capture buffers reach 10^5 frames spanning [-10^9, 10^9]. Target O(n) average runtime so ingestion lag remains negligible under sustained peak burst traffic.',
     exampleWalkthroughs: [
       'From [100, 4, 200, 1, 3, 2], the consecutive run [1, 2, 3, 4] has length 4.',
       'From [0, 3, 7, 2, 5, 8, 4, 6, 0, 1], deduplicating 0 yields [0..8] of length 9.',
@@ -249,7 +249,7 @@ export const SCENARIO_TEMPLATES_PART_2: Record<string, ScenarioTemplate> = {
       'Return: `true` if a valid trail exists in `board`, otherwise `false`.',
     ],
     scaleNote:
-      'Matrices are compact (`m, n <= 6`, `word.length <= 15`). Cleanly restore cell-visited markers when backtracking out of dead ends.',
+      'Matrices are compact (`m, n <= 6`, `word.length <= 15`). Cleanly restore cell-visited markers when backtracking out of dead ends so alternate overlapping trails remain discoverable.',
     exampleWalkthroughs: [
       'In the sample 3×4 board, "ABCCED" traces (0,0)->(0,1)->(0,2)->(1,2)->(2,2)->(2,1) without revisiting any cell -> `true`.',
     ],
@@ -292,7 +292,7 @@ export const SCENARIO_TEMPLATES_PART_2: Record<string, ScenarioTemplate> = {
     businessRules: [
       'Both `nums1` and `nums2` are pre-sorted ascending (either one may be empty, never both).',
       'Compute the exact median of the logical sorted union without violating O(log (m + n)) runtime.',
-      'Even combined totals return `(leftMid + rightMid) / 2.0`.',
+      'Even combined totals return `(leftMid + rightMid) / 2.0`, and odd totals return the exact single center element without rounding drift.',
     ],
     inputContract: [
       '`nums1`: First ascending integer partition.',
@@ -300,7 +300,7 @@ export const SCENARIO_TEMPLATES_PART_2: Record<string, ScenarioTemplate> = {
       'Return: Floating-point median value of the combined sorted distribution.',
     ],
     scaleNote:
-      'Strict algorithmic requirement: O(log (m + n)) time across up to 2,000 combined records.',
+      'Strict algorithmic requirement: O(log (m + n)) time across up to 2,000 combined records without allocating a full merged copy of both sorted partitions.',
     exampleWalkthroughs: [
       'Union of [1, 3] and [2] is [1, 2, 3] -> median 2.0.',
       'Union of [1, 2] and [3, 4] is [1, 2, 3, 4] -> mean of 2 and 3 = 2.5.',
@@ -375,7 +375,7 @@ export const SCENARIO_TEMPLATES_PART_2: Record<string, ScenarioTemplate> = {
       'Return: Integer array of identical length containing days-to-wait until the next strictly hotter reading.',
     ],
     scaleNote:
-      'Telemetry spans up to 10^5 readings per sensor series. Avoid O(n^2) forward loops.',
+      'Telemetry spans up to 10^5 readings per sensor series. Avoid O(n^2) forward loops so daily hall forecasts finish well inside scheduled batch windows.',
     exampleWalkthroughs: [
       'For [73, 74, 75, 71, 69, 72, 76, 73], day 0 waits 1 day (74), day 2 waits 4 days (76), and days 6 and 7 never see a higher spike (0, 0) -> [1, 1, 4, 2, 1, 1, 0, 0].',
     ],
@@ -392,14 +392,14 @@ export const SCENARIO_TEMPLATES_PART_2: Record<string, ScenarioTemplate> = {
     businessRules: [
       'Choose indices `i_1 < i_2 < ... < i_k` such that `nums[i_1] < nums[i_2] < ... < nums[i_k]`.',
       'Equal consecutive selected values are disallowed (strict inequality required).',
-      'Return the maximum possible trajectory length `k`.',
+      'Return the maximum possible trajectory length `k` across the full timeline (every non-empty series has an answer of at least `1`).',
     ],
     inputContract: [
       '`nums`: Integer array of chronological throughput benchmark measurements.',
       'Return: Integer length of the longest strictly increasing subsequence.',
     ],
     scaleNote:
-      'Series span up to 2,500 checkpoints across [-10^4, 10^4]. Optimal solutions achieve O(n log n) or clean O(n^2) DP.',
+      'Series span up to 2,500 checkpoints across [-10^4, 10^4]. Optimal solutions achieve O(n log n) or clean O(n^2) DP without re-evaluating identical prefix states.',
     exampleWalkthroughs: [
       'In [10, 9, 2, 5, 3, 7, 101, 18], one optimal trajectory is [2, 3, 7, 101] of length 4.',
     ],
