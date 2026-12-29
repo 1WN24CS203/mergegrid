@@ -544,12 +544,15 @@ export default function StudyPlannerPage() {
     URL.revokeObjectURL(url);
   };
 
-  const stepsMeta = [
+  const coreSteps = [
     { num: 1, title: 'Setup & Syllabus' },
     { num: 2, title: 'GPA Calculator' },
     { num: 3, title: 'Timetables & Prep' },
-    { num: 4, title: 'Sem Update' },
-    { num: 5, title: 'Past Grades & CGPA' },
+  ];
+
+  const independentTools = [
+    { num: 5, title: 'Past Grades & CGPA', badge: 'Optional' },
+    { num: 4, title: 'Sem Update', badge: 'Independent' },
   ];
 
   return (
@@ -595,43 +598,76 @@ export default function StudyPlannerPage() {
         </div>
       </div>
 
-      {/* Locked 5-Step Progress Bar */}
-      <nav aria-label="Study planner locked steps" className="grid grid-cols-2 sm:grid-cols-5 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
-        {stepsMeta.map((step) => {
-          const isLocked = step.num > unlockedStep;
-          const isActive = activeStep === step.num;
-          const isDone = step.num < unlockedStep || (step.num === 1 && syllabusConfirmed);
-          return (
-            <button
-              key={step.num}
-              type="button"
-              disabled={isLocked}
-              onClick={() => {
-                if (!isLocked) setActiveStep(step.num);
-              }}
-              className={`p-3 text-left transition-colors flex items-center justify-between gap-2 ${
-                isLocked
-                  ? 'opacity-50 cursor-not-allowed bg-[var(--bg)]'
-                  : isActive
-                  ? 'bg-[var(--text)] text-[var(--bg)] cursor-pointer'
-                  : 'hover:bg-[var(--surface-muted)] cursor-pointer'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className={`font-mono text-[10px] uppercase tracking-wider ${isActive ? 'text-[var(--bg)]/80' : 'text-[var(--text-subtle)]'}`}>
-                  Step 0{step.num}
+      {/* Core Locked 3-Step Flow + Separate Optional Independent Tools */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <nav
+          aria-label="Core locked study planner steps"
+          className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]"
+        >
+          {coreSteps.map((step) => {
+            const isLocked = step.num > Math.min(3, unlockedStep);
+            const isActive = activeStep === step.num;
+            const isDone = step.num < unlockedStep || (step.num === 1 && syllabusConfirmed);
+            return (
+              <button
+                key={step.num}
+                type="button"
+                disabled={isLocked}
+                onClick={() => {
+                  if (!isLocked) setActiveStep(step.num);
+                }}
+                className={`p-3 text-left transition-colors flex items-center justify-between gap-2 ${
+                  isLocked
+                    ? 'opacity-50 cursor-not-allowed bg-[var(--bg)]'
+                    : isActive
+                    ? 'bg-[var(--text)] text-[var(--bg)] cursor-pointer'
+                    : 'hover:bg-[var(--surface-muted)] cursor-pointer'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className={`font-mono text-[10px] uppercase tracking-wider ${isActive ? 'text-[var(--bg)]/80' : 'text-[var(--text-subtle)]'}`}>
+                    Locked · Step 0{step.num}
+                  </div>
+                  <div className="text-xs font-semibold truncate">{step.title}</div>
                 </div>
-                <div className="text-xs font-semibold truncate">{step.title}</div>
-              </div>
-              {isLocked ? (
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-              ) : isDone ? (
-                <Check className="w-3.5 h-3.5 shrink-0" />
-              ) : null}
-            </button>
-          );
-        })}
-      </nav>
+                {isLocked ? (
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                ) : isDone ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        <nav
+          aria-label="Optional independent tools"
+          className="lg:col-span-5 grid grid-cols-2 border border-[var(--border)] bg-[var(--surface)] divide-x divide-[var(--border)]"
+        >
+          {independentTools.map((tool) => {
+            const isActive = activeStep === tool.num;
+            return (
+              <button
+                key={tool.num}
+                type="button"
+                onClick={() => setActiveStep(tool.num)}
+                className={`p-3 text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                  isActive
+                    ? 'bg-[var(--text)] text-[var(--bg)]'
+                    : 'hover:bg-[var(--surface-muted)]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className={`font-mono text-[10px] uppercase tracking-wider ${isActive ? 'text-[var(--bg)]/80' : 'text-[var(--text-subtle)]'}`}>
+                    {tool.badge}
+                  </div>
+                  <div className="text-xs font-semibold truncate">{tool.title}</div>
+                </div>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* ============================================================
           STEP 1: DETAILS + ONLINE SYLLABUS FETCH + CONFIRMATION
@@ -1196,15 +1232,6 @@ export default function StudyPlannerPage() {
                 <Button size="sm" variant="primary" onClick={handleGeneratePrepSchedule}>
                   Generate Personalized Schedule
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleConfirmTimetables}
-                  className="bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-bold"
-                  icon={<ArrowRight className="w-3.5 h-3.5" />}
-                >
-                  Unlock Step 4: Sem Rollover
-                </Button>
               </div>
             </div>
 
@@ -1243,7 +1270,7 @@ export default function StudyPlannerPage() {
         <Card className="p-6 border border-[var(--border)] bg-[var(--surface)] space-y-5 max-w-3xl">
           <div>
             <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
-              Step 04 · End-of-Semester Transition
+              Independent Tool · Semester Transition
             </p>
             <h2 className="font-display text-xl uppercase text-[var(--text)] mt-1">
               Semester {config.currentSem} Completion &amp; Auto-Update
@@ -1283,12 +1310,11 @@ export default function StudyPlannerPage() {
             <Button
               variant="outline"
               onClick={() => {
-                setUnlockedStep((u) => Math.max(u, 5));
                 setActiveStep(5);
               }}
               icon={<ArrowRight className="w-4 h-4" />}
             >
-              Keep Sem {config.currentSem} &amp; Open Step 5 (Past Grades &amp; CGPA)
+              Keep Sem {config.currentSem} &amp; Open Past Grades &amp; CGPA
             </Button>
           </div>
         </Card>

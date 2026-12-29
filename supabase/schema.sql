@@ -153,6 +153,7 @@ CREATE POLICY "Custom problems are viewable by everyone"
   USING (true);
 
 DROP POLICY IF EXISTS "Anyone can publish custom problems" ON public.custom_problems;
+DROP POLICY IF EXISTS "Authenticated users can publish their own custom problems" ON public.custom_problems;
 CREATE POLICY "Authenticated users can publish their own custom problems"
   ON public.custom_problems FOR INSERT
   WITH CHECK (auth.uid() IS NOT NULL AND created_by = auth.uid());
@@ -164,6 +165,7 @@ CREATE POLICY "Authors can update their problems"
 
 -- Solved Problems: Private per user (public leaderboard uses aggregate columns on public.profiles)
 DROP POLICY IF EXISTS "Solved records are viewable by everyone" ON public.user_solved_problems;
+DROP POLICY IF EXISTS "Users can view their own solved problems" ON public.user_solved_problems;
 CREATE POLICY "Users can view their own solved problems"
   ON public.user_solved_problems FOR SELECT
   USING (auth.uid() = user_id);
@@ -430,6 +432,7 @@ CREATE POLICY "Creators can delete their contests"
 ALTER TABLE public.user_assessment_results ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Assessment results are viewable by everyone" ON public.user_assessment_results;
+DROP POLICY IF EXISTS "Users and contest organizers can view assessment results" ON public.user_assessment_results;
 CREATE POLICY "Users and contest organizers can view assessment results"
   ON public.user_assessment_results FOR SELECT
   USING (
@@ -680,6 +683,7 @@ CREATE POLICY "Course governance roles readable by everyone"
 DROP POLICY IF EXISTS "First user can claim main_head if none exists" ON public.course_governance_roles;
 DROP POLICY IF EXISTS "Founder can register own locked founder row" ON public.course_governance_roles;
 -- Security: Founder rows must only be assigned via service_role / SQL migration by owner.
+DROP POLICY IF EXISTS "Deny client self-grant founder row" ON public.course_governance_roles;
 CREATE POLICY "Deny client self-grant founder row"
   ON public.course_governance_roles FOR INSERT
   WITH CHECK (false);
