@@ -106,7 +106,7 @@ export default function ForgotPasswordPage() {
             required
           />
 
-          <Button type="submit" size="lg" loading={loading} className="w-full">
+          <Button type="submit" variant="primary" size="lg" loading={loading} className="w-full">
             Send Reset Link
           </Button>
 

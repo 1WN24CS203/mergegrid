@@ -83,63 +83,63 @@ export default function PlacementsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight">
+          <h1 className="text-2xl font-display text-[var(--text)] tracking-tight">
             Placement Prep Directory
           </h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+          <p className="text-sm text-[var(--text-muted)] mt-1">
             Quick links into company-filtered problem sets. Verified interview debriefs &amp; archives are coming soon.
           </p>
         </div>
-        <span className="inline-flex items-center self-start text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+        <span className="inline-flex items-center self-start font-mono text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--text)]">
           Archives Coming Soon
         </span>
       </div>
 
-      {/* Quick Prep Tracks */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* Quick Prep Tracks — monochrome hairline cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <Link href="/problems?search=Arrays" className="group">
-          <Card className="p-4 bg-gradient-to-br from-brand-50 to-white border-brand-200/80 group-hover:border-brand-400 group-hover:shadow-sm transition-all h-full">
+          <Card className="p-4 border-[var(--border)] bg-[var(--surface)] group-hover:border-[var(--border-strong)] transition-colors h-full">
             <div className="flex items-center gap-3 mb-2">
-              <div className="p-2 rounded-lg bg-brand-600 text-white">
+              <div className="p-2 bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--text)]">
                 <FileText className="w-4 h-4" />
               </div>
-              <h3 className="font-bold text-neutral-900 text-sm group-hover:text-brand-600 transition-colors">
-                Blind 75 & Grind 169
+              <h3 className="font-semibold text-[var(--text)] text-sm">
+                Blind 75 &amp; Grind 169
               </h3>
             </div>
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-[var(--text-muted)]">
               Hand-picked optimal collection of must-do algorithmic patterns.
             </p>
           </Card>
         </Link>
 
         <Link href="/problems?search=Stacks" className="group">
-          <Card className="p-4 bg-gradient-to-br from-cyan-50 to-white border-cyan-200/80 group-hover:border-cyan-400 group-hover:shadow-sm transition-all h-full">
+          <Card className="p-4 border-[var(--border)] bg-[var(--surface)] group-hover:border-[var(--border-strong)] transition-colors h-full">
             <div className="flex items-center gap-3 mb-2">
-              <div className="p-2 rounded-lg bg-cyan-600 text-white">
+              <div className="p-2 bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--text)]">
                 <BookOpen className="w-4 h-4" />
               </div>
-              <h3 className="font-bold text-neutral-900 text-sm group-hover:text-cyan-600 transition-colors">
-                OS & DBMS Essentials
+              <h3 className="font-semibold text-[var(--text)] text-sm">
+                OS &amp; DBMS Essentials
               </h3>
             </div>
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-[var(--text-muted)]">
               Indexing, ACID transactions, paging, deadlocks, and virtual memory.
             </p>
           </Card>
         </Link>
 
         <Link href="/problems?search=Dynamic" className="group">
-          <Card className="p-4 bg-gradient-to-br from-purple-50 to-white border-purple-200/80 group-hover:border-purple-400 group-hover:shadow-sm transition-all h-full">
+          <Card className="p-4 border-[var(--border)] bg-[var(--surface)] group-hover:border-[var(--border-strong)] transition-colors h-full">
             <div className="flex items-center gap-3 mb-2">
-              <div className="p-2 rounded-lg bg-purple-600 text-white">
+              <div className="p-2 bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--text)]">
                 <Sparkles className="w-4 h-4" />
               </div>
-              <h3 className="font-bold text-neutral-900 text-sm group-hover:text-purple-600 transition-colors">
+              <h3 className="font-semibold text-[var(--text)] text-sm">
                 System Design Primers
               </h3>
             </div>
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-[var(--text-muted)]">
               Designing URL shorteners, news feeds, WhatsApp chat architecture.
             </p>
           </Card>
@@ -155,50 +155,43 @@ export default function PlacementsPage() {
       />
 
       {/* Company Archives List */}
-      <div className="space-y-4">
+      <div className="space-y-3">
         {filtered.map((company) => (
-          <Card key={company.id} className="p-5 hover:border-neutral-300 transition-colors">
+          <Card key={company.id} className="p-5 border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] transition-colors">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <h3 className="text-lg font-bold text-neutral-900">
+                  <h3 className="text-lg font-bold text-[var(--text)]">
                     {company.name}
                   </h3>
                   <span
-                    className={`text-xs px-2 py-0.5 rounded font-semibold ${
+                    className={`font-mono text-[11px] px-2 py-0.5 font-semibold border ${
                       company.difficulty === 'High'
-                        ? 'bg-rose-50 text-rose-700'
-                        : 'bg-amber-50 text-amber-700'
+                        ? 'bg-[var(--diff-hard-bg)] text-[var(--diff-hard)] border-[var(--diff-hard-border)]'
+                        : 'bg-[var(--diff-medium-bg)] text-[var(--diff-medium)] border-[var(--diff-medium-border)]'
                     }`}
                   >
                     {company.difficulty} Bar
                   </span>
-                  <span className="text-xs text-neutral-400 font-mono">
+                  <span className="text-xs text-[var(--text-subtle)] font-mono">
                     {company.hiringCycle}
                   </span>
                 </div>
-                <p className="text-xs text-neutral-600">
+                <p className="text-xs text-[var(--text-muted)]">
                   {company.rounds}
                 </p>
 
-                <div className="flex flex-wrap gap-1.5 mt-3">
-                  {company.topics.map((t) => (
-                    <span
-                      key={t}
-                      className="text-[10px] px-2 py-0.5 rounded bg-neutral-100 text-neutral-600 font-medium"
-                    >
-                      {t}
-                    </span>
-                  ))}
+                <div className="flex flex-wrap gap-1.5 mt-3 font-mono text-[11px] text-[var(--text-muted)]">
+                  {company.topics.join(' · ')}
                 </div>
               </div>
 
               <div className="sm:text-right shrink-0">
-                <div className="text-xs text-neutral-500 mb-2">
+                <div className="text-xs text-[var(--text-subtle)] mb-2 font-mono">
                   Curated archive count coming soon
                 </div>
                 <Link href={`/problems?search=${encodeURIComponent(company.name)}`}>
-                  <Button size="sm" variant="outline" className="hover:border-brand-500 hover:text-brand-600">
+                  <Button size="sm" variant="outline">
                     Search {company.name} Problems <ChevronRight className="w-3.5 h-3.5 ml-1" />
                   </Button>
                 </Link>

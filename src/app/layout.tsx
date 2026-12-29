@@ -18,6 +18,13 @@ const jetbrainsMono = localFont({
   weight: '100 800',
 });
 
+const archivoBlack = localFont({
+  src: '../../public/fonts/ArchivoBlack-Regular.woff2',
+  variable: '--font-display',
+  display: 'swap',
+  weight: '400',
+});
+
 export const metadata: Metadata = {
   title: 'MergeGrid — Developer Collaboration & Competition Platform',
   description:
@@ -39,20 +46,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" suppressHydrationWarning className={`${inter.variable} ${jetbrainsMono.variable} ${archivoBlack.variable}`}>
       <head>
         <script
           dangerouslySetInnerHTML={{
             __html: `
-              try {
-                const saved = localStorage.getItem('mergegrid_theme');
-                const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                if (saved === 'dark' || (!saved && prefersDark) || (saved === 'system' && prefersDark)) {
-                  document.documentElement.classList.add('dark');
-                } else {
-                  document.documentElement.classList.remove('dark');
-                }
-              } catch (_) {}
+              (function () {
+                try {
+                  var saved = localStorage.getItem('mergegrid_theme');
+                  var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+                  var isDark = saved === 'dark' || ((!saved || saved === 'system') && prefersDark);
+                  var root = document.documentElement;
+                  root.classList.toggle('dark', isDark);
+                  root.dataset.theme = isDark ? 'dark' : 'light';
+                } catch (_) {}
+              })();
             `,
           }}
         />

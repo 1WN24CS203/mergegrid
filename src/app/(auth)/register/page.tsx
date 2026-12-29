@@ -276,7 +276,7 @@ export default function RegisterPage() {
           </span>
         </label>
 
-        <Button type="submit" size="lg" loading={loading} className="w-full">
+        <Button type="submit" variant="primary" size="lg" loading={loading} className="w-full">
           Create account
         </Button>
       </form>

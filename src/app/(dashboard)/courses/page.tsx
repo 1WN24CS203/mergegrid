@@ -1660,25 +1660,17 @@ export default function MicroCoursesPage() {
 
     return (
       <div className="dark space-y-6 bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] p-4 sm:p-6">
-        {/* Global Micro-Courses Hub Header (Applies to ALL Micro-Courses: DSA + GATE + Community) */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#30363D] bg-[#121720] px-5 py-4">
+        {/* Global Micro-Courses Hub Header */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300 gap-1 text-[11px]">
-                <Layers className="h-3.5 w-3.5" />
-                Micro-Courses Hub
-              </Badge>
-              {approvedSubmissions.length > 0 && (
-                <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 text-[11px]">
-                  +{approvedSubmissions.length} Verified Community Course{approvedSubmissions.length === 1 ? '' : 's'}
-                </Badge>
-              )}
-            </div>
-            <h1 className="text-xl font-extrabold tracking-tight text-white">
-              Structured Micro-Courses &amp; Verified Community Curriculum
+            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+              Curriculum Hub{approvedSubmissions.length > 0 ? ` · +${approvedSubmissions.length} verified community` : ''}
+            </p>
+            <h1 className="font-display text-xl sm:text-2xl tracking-tight text-[var(--text)]">
+              Structured Micro-Courses
             </h1>
-            <p className="text-xs text-[#8B949E]">
-              Master DSA, GATE CSE 2027 &amp; OA Speed-Mastery topic-by-topic, or submit a source-verified micro-course.
+            <p className="text-xs text-[var(--text-muted)]">
+              DSA, GATE CSE 2027, OA speed heuristics, and competitive coding tracks.
             </p>
           </div>
 
@@ -1686,44 +1678,33 @@ export default function MicroCoursesPage() {
             <Button
               type="button"
               size="sm"
+              variant="outline"
               onClick={() => setIsAddCourseModalOpen(true)}
-              className="h-9 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5 px-3.5 cursor-pointer shadow-sm"
+              className="h-9 text-xs font-medium gap-1.5 px-3.5"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               Add Verified Micro-Course
             </Button>
           </div>
         </div>
 
-        {/* Live Persistent GATE CSE 2027 Countdown Reminder Banner */}
-        <Card className="border-rose-500/40 bg-gradient-to-r from-[#221218] via-[#1B1424] to-[#121822] px-5 py-3.5">
+        {/* Live Persistent GATE CSE 2027 Countdown Banner — neutral surface, ONLY digits in --accent-text */}
+        <Card className="border-[var(--border)] bg-[var(--surface)] px-5 py-4 rounded-none">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5">
-                <Clock className="h-4 w-4 text-rose-300 animate-pulse" />
-                <span className="font-mono text-sm font-bold text-white">
-                  {gateCountdown.daysLeft}d {gateCountdown.hoursLeft}h {gateCountdown.minsLeft}m left
-                </span>
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="font-mono text-2xl sm:text-3xl font-bold tracking-tight text-[var(--accent-text)] tabular-nums">
+                {gateCountdown.daysLeft}d {String(gateCountdown.hoursLeft).padStart(2, '0')}h {String(gateCountdown.minsLeft).padStart(2, '0')}m
               </div>
               <div className="space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-white">
-                  <span>GATE CSE 2027 Countdown Reminder</span>
-                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[10px]">
-                    Day {gateCountdown.elapsedDays} Since Dec 9, 2026
-                  </Badge>
+                <div className="text-xs font-semibold text-[var(--text)]">
+                  GATE CSE 2027 Countdown · Day {gateCountdown.elapsedDays}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#C9D1D9]">
-                  <span>
-                    Target Exam: <strong className="text-white">{gateExamDate}</strong>
-                  </span>
-                  <span>•</span>
-                  <span>
-                    Solved: <strong className="text-emerald-400">{gateCountdown.gateSolved}/{gateCountdown.gateTotal}</strong>
-                  </span>
-                  <span>•</span>
-                  <span>
-                    Daily Pace Needed: <strong className="text-amber-300">{gateCountdown.dailyPace} problems/day</strong>
-                  </span>
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
+                  <span>Exam: {gateExamDate}</span>
+                  <span>·</span>
+                  <span>{gateCountdown.gateSolved}/{gateCountdown.gateTotal} solved</span>
+                  <span>·</span>
+                  <span>{gateCountdown.dailyPace}/day pace</span>
                 </div>
               </div>
             </div>
@@ -1737,13 +1718,13 @@ export default function MicroCoursesPage() {
                     min="2026-12-10"
                     max="2027-04-30"
                     onChange={(e) => handleGateExamDateChange(e.target.value)}
-                    className="h-8 rounded-md border border-[#30363D] bg-[#0D1117] px-2 text-xs text-white"
+                    className="h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2 text-xs text-[var(--text)]"
                   />
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => setIsEditingGateDate(false)}
-                    className="h-8 px-2 text-xs text-[#8B949E]"
+                    className="h-8 px-2 text-xs"
                   >
                     Done
                   </Button>
@@ -1753,14 +1734,16 @@ export default function MicroCoursesPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => setIsEditingGateDate(true)}
-                  className="h-8 border-[#30363D] bg-[#0D1117]/80 text-xs text-[#C9D1D9] hover:text-white gap-1"
+                  className="h-8 text-xs gap-1"
                 >
-                  <Calendar className="h-3.5 w-3.5 text-rose-300" />
+                  <Calendar className="h-3.5 w-3.5" />
                   Set Exam Date
                 </Button>
               )}
+              {/* Single highest-priority --accent button on Courses Hub */}
               <Button
                 size="sm"
+                variant="primary"
                 onClick={() => {
                   setSelectedProgram('gate-cse-2027');
                   const nextCourse =
@@ -1768,185 +1751,137 @@ export default function MicroCoursesPage() {
                     allGateCourses[0];
                   setActiveGateCourse(nextCourse);
                 }}
-                className="h-8 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold gap-1.5 cursor-pointer"
+                className="h-8 text-xs font-bold gap-1.5"
               >
                 <Zap className="h-3.5 w-3.5" />
-                Practice GATE 2027 (MCQ)
+                Practice GATE 2027
               </Button>
             </div>
           </div>
         </Card>
 
-        {/* Top-Level Master Course Cards */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {/* Master Course 1: DSA From Root to Peak */}
+        {/* Top-Level Master Course Cards — neutral borders, zero stacked pills, display titles */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          {/* Course 01 */}
           <button
+            type="button"
             onClick={() => setSelectedProgram('dsa-root-to-high')}
-            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+            className={`text-left border p-5 transition-colors cursor-pointer flex flex-col justify-between gap-5 rounded-none ${
               selectedProgram === 'dsa-root-to-high'
-                ? 'border-sky-500 bg-gradient-to-br from-[#132030] via-[#161B22] to-[#0D1117] shadow-lg shadow-sky-500/10'
-                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+                ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="border-sky-500/30 bg-sky-500/15 text-sky-300 gap-1">
-                    <Flame className="h-3.5 w-3.5" />
-                    COURSE 01 · DSA SERIES
-                  </Badge>
-                  <Badge className="border-violet-500/30 bg-violet-500/15 text-violet-300 text-[11px]">
-                    Sub-Course: Data Structures
-                  </Badge>
-                </div>
-                <h2 className="text-xl font-extrabold text-white">DSA From Root to Peak</h2>
-                <p className="text-xs text-[#8B949E] leading-relaxed">
-                  Zero theory roadmap grouped under Data Structures: Arrays, Searching, Strings, HashMap, Java Lists &amp; HashMap Special, Stack, Queue, Linked Lists, Trees, Heap &amp; Trie, Graphs &amp; Challenges.
-                </p>
-              </div>
-              <Badge className="shrink-0 border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-mono">
-                {totalDsaSolved}/{totalDsaProblems}
-              </Badge>
+            <div className="space-y-2">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                Course 01 · DSA Series
+              </p>
+              <h2 className="font-display text-lg uppercase leading-tight text-[var(--text)]">
+                DSA From Root to Peak
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] line-clamp-1">
+                Arrays to graphs, Java collections, and coding challenges.
+              </p>
             </div>
-            <div className="mt-4 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                <span>{DSA_DATA_STRUCTURES_COURSES.length} Modules (incl. 4 Challenges + Java Special)</span>
-                <span className="text-emerald-400 font-semibold">{dsaPct}%</span>
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                {totalDsaSolved}/{totalDsaProblems} · {DSA_DATA_STRUCTURES_COURSES.length} modules · {dsaPct}%
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500"
-                  style={{ width: `${dsaPct}%` }}
-                />
+              <div className="h-[2px] w-full bg-[var(--border)]">
+                <div className="h-full bg-[var(--text)]" style={{ width: `${dsaPct}%` }} />
               </div>
             </div>
           </button>
 
-          {/* Master Course 2: GATE CSE 2027 Prep */}
+          {/* Course 02 */}
           <button
+            type="button"
             onClick={() => setSelectedProgram('gate-cse-2027')}
-            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+            className={`text-left border p-5 transition-colors cursor-pointer flex flex-col justify-between gap-5 rounded-none ${
               selectedProgram === 'gate-cse-2027'
-                ? 'border-rose-500 bg-gradient-to-br from-[#28141E] via-[#161B22] to-[#0D1117] shadow-lg shadow-rose-500/10'
-                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+                ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="border-rose-500/30 bg-rose-500/15 text-rose-300 gap-1">
-                    <GraduationCap className="h-3.5 w-3.5" />
-                    COURSE 02 · GATE CSE 2027 PREP
-                  </Badge>
-                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[11px]">
-                    {gateCountdown.daysLeft} Days Left
-                  </Badge>
-                </div>
-                <h2 className="text-xl font-extrabold text-white">GATE CSE 2027 Prep</h2>
-                <p className="text-xs text-[#8B949E] leading-relaxed">
-                  100% pure GATE objective format (MCQ · MSQ · NAT — zero coding): {allGateCourses.length} GATE courses divided across {allGateSubTopics.length} topics with inline YouTube lectures &amp; verified custom courses.
-                </p>
-              </div>
-              <Badge className="shrink-0 border-rose-500/30 bg-rose-500/15 text-rose-300 font-mono">
-                {gateCountdown.gateSolved}/{gateCountdown.gateTotal}
-              </Badge>
+            <div className="space-y-2">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                Course 02 · GATE CSE 2027
+              </p>
+              <h2 className="font-display text-lg uppercase leading-tight text-[var(--text)]">
+                GATE CSE 2027 Prep
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] line-clamp-1">
+                MCQ, MSQ, NAT banks with inline lectures and CBT mocks.
+              </p>
             </div>
-            <div className="mt-4 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                <span>{allGateCourses.length} Courses · {allGateSubTopics.length} Topics • {GATE_CBT_EXAMS.length} CBT Mocks</span>
-                <span className="text-rose-300 font-semibold">{gateCountdown.pct}%</span>
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                {gateCountdown.gateSolved}/{gateCountdown.gateTotal} · {allGateCourses.length} courses · {gateCountdown.pct}%
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500"
-                  style={{ width: `${gateCountdown.pct}%` }}
-                />
+              <div className="h-[2px] w-full bg-[var(--border)]">
+                <div className="h-full bg-[var(--text)]" style={{ width: `${gateCountdown.pct}%` }} />
               </div>
             </div>
           </button>
 
-          {/* Master Course 3: OA & Competitive Aptitude Speed-Mastery */}
+          {/* Course 03 */}
           <button
+            type="button"
             onClick={() => setSelectedProgram('oa-aptitude-speed')}
-            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+            className={`text-left border p-5 transition-colors cursor-pointer flex flex-col justify-between gap-5 rounded-none ${
               selectedProgram === 'oa-aptitude-speed'
-                ? 'border-emerald-500 bg-gradient-to-br from-[#0F241E] via-[#161B22] to-[#0D1117] shadow-lg shadow-emerald-500/10'
-                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+                ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-300 gap-1">
-                    <Zap className="h-3.5 w-3.5" />
-                    COURSE 03 · OA SPEED-MASTERY
-                  </Badge>
-                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono text-[11px]">
-                    &lt;30s Heuristics
-                  </Badge>
-                </div>
-                <h2 className="text-xl font-extrabold text-white">OA &amp; Aptitude Speed-Mastery</h2>
-                <p className="text-xs text-[#8B949E] leading-relaxed">
-                  Beat Amazon, Goldman Sachs, TCS NQT, Cisco &amp; GATE GA clocks: Trap vs. Trick split-screen, 30s Reflex Drills, Option Elimination &amp; Sci Calculator.
-                </p>
-              </div>
-              <Badge className="shrink-0 border-emerald-500/30 bg-emerald-500/15 text-emerald-300 font-mono">
-                {APTITUDE_COURSE_META.lessonCount} Lessons
-              </Badge>
+            <div className="space-y-2">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                Course 03 · OA Speed
+              </p>
+              <h2 className="font-display text-lg uppercase leading-tight text-[var(--text)]">
+                OA &amp; Aptitude Mastery
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] line-clamp-1">
+                Timed heuristics, reflex drills, and option elimination.
+              </p>
             </div>
-            <div className="mt-4 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                <span>{APTITUDE_COURSE_META.moduleCount} Intensive Modules · {APTITUDE_COURSE_META.questionCount}+ Qs</span>
-                <span className="text-emerald-300 font-semibold">LIVE</span>
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                {APTITUDE_COURSE_META.lessonCount} lessons · {APTITUDE_COURSE_META.moduleCount} modules · {APTITUDE_COURSE_META.questionCount}+ Qs
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-teal-400 to-sky-400"
-                  style={{ width: '100%' }}
-                />
+              <div className="h-[2px] w-full bg-[var(--border)]">
+                <div className="h-full bg-[var(--text)]" style={{ width: '100%' }} />
               </div>
             </div>
           </button>
 
-          {/* Master Course 4: Competitive Coding Arena */}
+          {/* Course 04 */}
           <button
+            type="button"
             onClick={() => setSelectedProgram('competitive-coding')}
-            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+            className={`text-left border p-5 transition-colors cursor-pointer flex flex-col justify-between gap-5 rounded-none ${
               selectedProgram === 'competitive-coding'
-                ? 'border-amber-500 bg-gradient-to-br from-[#2A1C0E] via-[#161B22] to-[#0D1117] shadow-lg shadow-amber-500/10'
-                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+                ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
             }`}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 gap-1">
-                    <Trophy className="h-3.5 w-3.5" />
-                    COURSE 04 · COMPETITIVE CODING
-                  </Badge>
-                  <Badge className="border-orange-500/30 bg-orange-500/15 text-orange-300 font-mono text-[11px]">
-                    Contest Track
-                  </Badge>
-                </div>
-                <h2 className="text-xl font-extrabold text-white">Competitive Coding Mastery</h2>
-                <p className="text-xs text-[#8B949E] leading-relaxed">
-                  Chronological BMSCE syllabus (23BS4AECPP Sessions 1–12: C Core, Structs, Lists, OOP &amp; STL) + 23CS5AECCO Contest Track (Number Theory, Greedy/BS, DP, DSU &amp; Graphs).
-                </p>
-              </div>
-              <Badge className="shrink-0 border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono">
-                {totalCpSolved}/{totalCpProblems}
-              </Badge>
+            <div className="space-y-2">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                Course 04 · Contest Track
+              </p>
+              <h2 className="font-display text-lg uppercase leading-tight text-[var(--text)]">
+                Competitive Coding
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] line-clamp-1">
+                BMSCE C/C++ syllabus plus DP, number theory, and graphs.
+              </p>
             </div>
-            <div className="mt-4 space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
-                <span>{COMPETITIVE_CODING_COURSES.length} CP Modules • {totalCpProblems} Problems</span>
-                <span className="text-amber-300 font-semibold">{cpPct}%</span>
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                {totalCpSolved}/{totalCpProblems} · {COMPETITIVE_CODING_COURSES.length} modules · {cpPct}%
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500"
-                  style={{ width: `${cpPct}%` }}
-                />
+              <div className="h-[2px] w-full bg-[var(--border)]">
+                <div className="h-full bg-[var(--text)]" style={{ width: `${cpPct}%` }} />
               </div>
             </div>
           </button>

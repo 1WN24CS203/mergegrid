@@ -156,6 +156,7 @@ export default function ProblemsPage() {
   const [selectedStatus, setSelectedStatus] = useState<'All' | 'Solved' | 'Unsolved'>('All');
   const [openDropdown, setOpenDropdown] = useState<'difficulty' | 'status' | 'company' | 'platform' | null>(null);
   const [companyFilterSearch, setCompanyFilterSearch] = useState<string>('');
+  const [expandedCompaniesId, setExpandedCompaniesId] = useState<string | null>(null);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -1165,40 +1166,37 @@ export default function ProblemsPage() {
       </div>
 
       {/* Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Solved in Arena</p>
-          <p className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] mt-1">
+      <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
+        <div className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Solved</p>
+          <p className="font-mono text-2xl font-bold text-[var(--text)] mt-1">
             {solvedCount} / {totalTrackProblems}
           </p>
-          <div className="w-full bg-neutral-100 dark:bg-[#333333] h-1.5 rounded-full mt-2 overflow-hidden">
+          <div className="w-full bg-[var(--border)] h-1 mt-2 overflow-hidden">
             <div
               className="bg-[var(--text)] h-full transition-all duration-300"
               style={{ width: `${Math.min(100, (solvedCount / Math.max(totalTrackProblems, 1)) * 100)}%` }}
             />
           </div>
-        </Card>
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Easy Solved</p>
-          <p className="text-2xl font-bold text-emerald-600 dark:text-[#00b8a3] mt-1">
+        </div>
+        <div className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Easy</p>
+          <p className="font-mono text-2xl font-bold text-[var(--diff-easy)] mt-1">
             {easySolved} / {easyTrackTotal}
           </p>
-          <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Foundations</p>
-        </Card>
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Medium Solved</p>
-          <p className="text-2xl font-bold text-amber-600 dark:text-[#ffc01e] mt-1">
+        </div>
+        <div className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Medium</p>
+          <p className="font-mono text-2xl font-bold text-[var(--diff-medium)] mt-1">
             {mediumSolved} / {mediumTrackTotal}
           </p>
-          <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Interview Standards</p>
-        </Card>
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">Hard Solved</p>
-          <p className="text-2xl font-bold text-rose-600 dark:text-[#ff375f] mt-1">
+        </div>
+        <div className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Hard</p>
+          <p className="font-mono text-2xl font-bold text-[var(--diff-hard)] mt-1">
             {hardSolved} / {hardTrackTotal}
           </p>
-          <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">Advanced</p>
-        </Card>
+        </div>
       </div>
 
       {/* Exploratory 2D Topic × Difficulty Grid (keyboard & screen-reader accessible, real DB counts) */}
@@ -1488,132 +1486,128 @@ export default function ProblemsPage() {
       </div>
 
       {/* Table Filter Status & Result Count */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 text-xs text-neutral-500 font-medium">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 text-xs text-[var(--text-muted)] font-mono">
         <div>
           Showing{' '}
           <strong className="text-[var(--text)]">
-            {filtered.length > 0 ? (safeCurrentPage - 1) * ITEMS_PER_PAGE + 1 : 0} -{' '}
+            {filtered.length > 0 ? (safeCurrentPage - 1) * ITEMS_PER_PAGE + 1 : 0}–
             {Math.min(safeCurrentPage * ITEMS_PER_PAGE, filtered.length)}
           </strong>{' '}
-          of <strong className="text-[var(--text)]">{filtered.length}</strong> questions
+          of <strong className="text-[var(--text)]">{filtered.length}</strong>
+          {' · '}source: <strong className="text-[var(--text)]">{selectedPlatform === 'All' ? 'LeetCode / Curated' : selectedPlatform}</strong>
           {selectedCategory !== 'All' && (
-            <span className="ml-1.5 font-mono text-[var(--text)]">
-              · topic: {selectedCategory}
-            </span>
-          )}
-          {filtered.length !== totalTrackProblems && (
-            <span> (filtered from {totalTrackProblems} total in {selectedCompany} track)</span>
+            <span className="ml-1.5 text-[var(--text)]">· topic: {selectedCategory}</span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 text-neutral-500 font-mono">
-          <span>Page {safeCurrentPage} of {totalPages}</span>
+        <div>
+          Page {safeCurrentPage} / {totalPages}
         </div>
       </div>
 
-      {/* Problems Table */}
-      <Card className="overflow-hidden border border-neutral-200 dark:border-[#383838] bg-white dark:bg-[#282828]">
+      {/* Dense Aligned 6-Column Problems Table (0px radius) */}
+      <Card className="overflow-hidden rounded-none border border-[var(--border)] bg-[var(--surface)]" padding="none">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-neutral-50 dark:bg-[#202020] border-b border-neutral-200 dark:border-[#383838] text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+          <table className="w-full min-w-[720px] table-fixed text-left text-sm border-collapse">
+            <thead className="bg-[var(--bg)] border-b border-[var(--border)] font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
               <tr>
-                <th className="py-3 px-4 w-12 text-center">Status</th>
-                <th className="py-3 px-4">Title &amp; Reference</th>
-                <th className="py-3 px-4">Platform</th>
-                <th className="py-3 px-4">Difficulty</th>
-                <th className="py-3 px-4">Category</th>
-                <th className="py-3 px-4">Top Companies</th>
-                <th className="py-3 px-4">Acceptance</th>
-                <th className="py-3 px-4 text-right">Action</th>
+                <th className="py-2.5 px-3 w-12 text-center">Done</th>
+                <th className="py-2.5 px-3">Title &amp; #</th>
+                <th className="py-2.5 px-3 w-28">Difficulty</th>
+                <th className="py-2.5 px-3 w-52">Topic</th>
+                <th className="py-2.5 px-3 w-28 text-right">Accept.</th>
+                <th className="py-2.5 px-3 w-24 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-100 dark:divide-[#333333]">
-              {paginatedProblems.map((problem) => (
-                <tr
-                  key={problem.id}
-                  onClick={() => setActiveProblem(problem)}
-                  className="hover:bg-neutral-50/80 dark:hover:bg-[#303030] transition-colors cursor-pointer group"
-                >
-                  <td className="py-3.5 px-4 text-center">
-                    {problem.solved ? (
-                      <CheckCircle2 className="w-5 h-5 text-emerald-500 inline-block" />
-                    ) : (
-                      <div className="w-4 h-4 rounded-full border-2 border-neutral-300 dark:border-neutral-600 mx-auto group-hover:border-neutral-400 dark:group-hover:border-neutral-400" />
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="font-semibold text-neutral-900 dark:text-[#eff1f6] group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-                      {problem.title}
-                    </div>
-                    <div className="text-xs text-neutral-400 dark:text-neutral-500 font-mono mt-0.5">
-                      {problem.platformId}
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <Badge variant="outline" className="font-mono text-xs dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300">
-                      {problem.platform}
-                    </Badge>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-                        problem.difficulty === 'Easy'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-[#00b8a3]/15 dark:text-[#00b8a3] dark:border-[#00b8a3]/30'
-                          : problem.difficulty === 'Medium'
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200 dark:bg-[#ffc01e]/15 dark:text-[#ffc01e] dark:border-[#ffc01e]/30'
-                          : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-[#ff375f]/15 dark:text-[#ff375f] dark:border-[#ff375f]/30'
-                      }`}
-                    >
-                      {problem.difficulty}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-neutral-600 dark:text-neutral-400 text-xs">
-                    {problem.category}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {problem.companies.slice(0, 3).map((comp) => (
-                        <span
-                          key={comp}
-                          className="text-[11px] font-medium px-2 py-0.5 rounded bg-neutral-100 text-neutral-700 border border-neutral-200 dark:bg-[#333333] dark:border-[#3c3c3c] dark:text-neutral-300"
-                        >
-                          {comp}
-                        </span>
-                      ))}
-                      {problem.companies.length > 3 && (
-                        <span className="text-[10px] text-neutral-400 dark:text-neutral-500 font-mono">
-                          +{problem.companies.length - 3}
-                        </span>
+            <tbody className="divide-y divide-[var(--border)]">
+              {paginatedProblems.map((problem) => {
+                const isCompaniesExpanded = expandedCompaniesId === problem.id;
+                const diffStyle =
+                  problem.difficulty === 'Easy'
+                    ? 'bg-[var(--diff-easy-bg)] text-[var(--diff-easy)] border border-[var(--diff-easy-border)]'
+                    : problem.difficulty === 'Medium'
+                    ? 'bg-[var(--diff-medium-bg)] text-[var(--diff-medium)] border border-[var(--diff-medium-border)]'
+                    : 'bg-[var(--diff-hard-bg)] text-[var(--diff-hard)] border border-[var(--diff-hard-border)]';
+
+                return (
+                  <tr
+                    key={problem.id}
+                    onClick={() => setActiveProblem(problem)}
+                    className="hover:bg-[var(--surface-muted)]/60 transition-colors cursor-pointer align-middle"
+                  >
+                    <td className="py-2.5 px-3 text-center">
+                      {problem.solved ? (
+                        <CheckCircle2 className="w-4 h-4 text-[var(--diff-easy)] inline-block" aria-label="Solved" />
+                      ) : (
+                        <span className="inline-block w-3.5 h-3.5 border border-[var(--border-strong)]" aria-label="Unsolved" />
                       )}
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4 text-neutral-500 dark:text-neutral-400 font-mono text-xs">
-                    {problem.acceptance}
-                  </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-xs font-medium"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveProblem(problem);
-                      }}
-                    >
-                      Launch Code Space <ChevronRight className="w-3.5 h-3.5 ml-1" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="py-2.5 px-3 min-w-0">
+                      <div className="flex items-baseline gap-2 min-w-0">
+                        <span className="font-mono text-[11px] text-[var(--text-subtle)] shrink-0">
+                          {problem.platformId}
+                        </span>
+                        <span className="font-medium text-[var(--text)] truncate">
+                          {problem.title}
+                        </span>
+                      </div>
+                      {isCompaniesExpanded && problem.companies.length > 0 && (
+                        <div
+                          className="mt-1 font-mono text-[11px] text-[var(--text-muted)]"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {problem.companies.join(' · ')}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className={`inline-block font-mono text-[11px] font-semibold px-2 py-0.5 rounded-[4px] ${diffStyle}`}>
+                        {problem.difficulty}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-[var(--text-muted)]">
+                      <div className="truncate text-[var(--text)]">{problem.category}</div>
+                      {problem.companies.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedCompaniesId((prev) => (prev === problem.id ? null : problem.id));
+                          }}
+                          className="font-mono text-[10px] text-[var(--text-subtle)] hover:text-[var(--text)] underline cursor-pointer mt-0.5"
+                        >
+                          {isCompaniesExpanded ? 'Hide companies' : `${problem.companies.length} ${problem.companies.length === 1 ? 'company' : 'companies'}`}
+                        </button>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-xs text-[var(--text-muted)] tabular-nums">
+                      {problem.acceptance}
+                    </td>
+                    <td className="py-2.5 px-3 text-right">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs font-medium"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveProblem(problem);
+                        }}
+                      >
+                        Solve
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
         {/* Pagination Bar */}
         {totalPages > 1 && (
-          <div className="px-4 py-3 bg-neutral-50 dark:bg-[#202020] border-t border-neutral-200 dark:border-[#383838] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <div className="text-neutral-500 dark:text-neutral-400">
-              Page <strong className="text-neutral-900 dark:text-[#eff1f6]">{safeCurrentPage}</strong> of{' '}
-              <strong className="text-neutral-900 dark:text-[#eff1f6]">{totalPages}</strong> ({filtered.length} total questions)
+          <div className="px-4 py-3 bg-[var(--bg)] border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs font-mono">
+            <div className="text-[var(--text-muted)]">
+              Page <strong className="text-[var(--text)]">{safeCurrentPage}</strong> /{' '}
+              <strong className="text-[var(--text)]">{totalPages}</strong> ({filtered.length} questions)
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -1622,7 +1616,7 @@ export default function ProblemsPage() {
                 variant="outline"
                 disabled={safeCurrentPage <= 1}
                 onClick={() => setCurrentPage(1)}
-                className="h-8 px-2 text-xs dark:bg-[#282828] dark:border-[#383838] dark:text-neutral-300"
+                className="h-8 px-2 text-xs"
                 title="First Page"
               >
                 <ChevronsLeft className="w-3.5 h-3.5" />

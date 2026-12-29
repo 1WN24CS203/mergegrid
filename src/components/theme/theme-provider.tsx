@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 
 type Theme = 'light' | 'dark' | 'system';
 
@@ -22,22 +22,39 @@ export function useTheme() {
   return useContext(ThemeContext);
 }
 
+function readInitialTheme(): Theme {
+  if (typeof window === 'undefined') return 'system';
+  try {
+    const saved = localStorage.getItem('mergegrid_theme');
+    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+  } catch {
+    // Ignore storage restriction
+  }
+  return 'system';
+}
+
+function readInitialResolvedTheme(): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light';
+  // Prefer the exact class computed synchronously before paint by the inline <head> script
+  if (document.documentElement.classList.contains('dark')) return 'dark';
+  if (document.documentElement.dataset.theme === 'light') return 'light';
+  try {
+    const saved = localStorage.getItem('mergegrid_theme');
+    if (saved === 'dark') return 'dark';
+    if (saved === 'light') return 'light';
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>('system');
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
+  const [theme, setThemeState] = useState<Theme>(readInitialTheme);
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(readInitialResolvedTheme);
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('mergegrid_theme') as Theme | null;
-      if (saved && (saved === 'light' || saved === 'dark' || saved === 'system')) {
-        setThemeState(saved);
-      }
-    } catch {
-      // Ignore
-    }
-  }, []);
+  const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     const root = document.documentElement;
     const mql = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -45,11 +62,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const effective: 'light' | 'dark' =
         theme === 'system' ? (mql.matches ? 'dark' : 'light') : theme;
       setResolvedTheme(effective);
-      if (effective === 'dark') {
-        root.classList.add('dark');
-      } else {
-        root.classList.remove('dark');
-      }
+      root.classList.toggle('dark', effective === 'dark');
+      root.dataset.theme = effective;
     };
 
     apply();

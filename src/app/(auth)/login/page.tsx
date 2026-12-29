@@ -296,7 +296,7 @@ function LoginForm() {
           </Link>
         </div>
 
-        <Button type="submit" size="lg" loading={loading} className="w-full">
+        <Button type="submit" variant="primary" size="lg" loading={loading} className="w-full">
           Sign in
         </Button>
       </form>

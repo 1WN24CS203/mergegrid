@@ -241,10 +241,10 @@ export default function SettingsPage() {
     <div className="space-y-6 max-w-4xl">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-neutral-900 tracking-tight">
-          Account Settings & Preferences
+        <h1 className="text-2xl font-display text-[var(--text)] tracking-tight">
+          Account Settings &amp; Preferences
         </h1>
-        <p className="text-sm text-neutral-500 mt-1">
+        <p className="text-sm text-[var(--text-muted)] mt-1">
           Manage your personal profile, collegiate guild membership, and notifications.
         </p>
       </div>
@@ -252,8 +252,8 @@ export default function SettingsPage() {
       <form onSubmit={handleSave} className="space-y-6">
         {/* Profile Info */}
         <Card className="p-6">
-          <h2 className="text-base font-bold text-neutral-900 mb-4 flex items-center gap-2">
-            <User className="w-4 h-4 text-brand-600" /> Public Profile
+          <h2 className="text-base font-bold text-[var(--text)] mb-4 flex items-center gap-2">
+            <User className="w-4 h-4 text-[var(--text-muted)]" /> Public Profile
           </h2>
 
           <div className="space-y-4">
@@ -273,13 +273,13 @@ export default function SettingsPage() {
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-neutral-700 block mb-1">
+              <label className="text-xs font-semibold text-[var(--text)] block mb-1">
                 Engineering College / University
               </label>
               <select
                 value={college}
                 onChange={(e) => setCollege(e.target.value)}
-                className="w-full text-sm border border-neutral-200 rounded-lg p-2.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                className="w-full text-sm border border-[var(--border-strong)] rounded-[6px] p-2.5 bg-[var(--surface)] text-[var(--text)] focus:outline-none focus:border-[var(--text)]"
               >
                 <option value="BMS College of Engineering (BMSCE)">BMS College of Engineering (BMSCE)</option>
                 <option value="RV College of Engineering (RVCE)">RV College of Engineering (RVCE)</option>
@@ -292,14 +292,14 @@ export default function SettingsPage() {
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-neutral-700 block mb-1">
+              <label className="text-xs font-semibold text-[var(--text)] block mb-1">
                 Bio
               </label>
               <textarea
                 rows={3}
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                className="w-full text-sm border border-neutral-200 rounded-lg p-2.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                className="w-full text-sm border border-[var(--border-strong)] rounded-[6px] p-2.5 bg-[var(--surface)] text-[var(--text)] focus:outline-none focus:border-[var(--text)]"
               />
             </div>
           </div>
@@ -307,10 +307,10 @@ export default function SettingsPage() {
 
         {/* Appearance / Dark Theme Selection */}
         <Card className="p-6">
-          <h2 className="text-base font-bold text-neutral-900 mb-4 flex items-center gap-2">
-            <Moon className="w-4 h-4 text-brand-600" /> Interface Theme
+          <h2 className="text-base font-bold text-[var(--text)] mb-4 flex items-center gap-2">
+            <Moon className="w-4 h-4 text-[var(--text-muted)]" /> Interface Theme
           </h2>
-          <p className="text-xs text-neutral-500 mb-4">
+          <p className="text-xs text-[var(--text-muted)] mb-4">
             Select your preferred display mode or sync seamlessly with your system preferences.
           </p>
 
@@ -318,57 +318,57 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => setTheme('light')}
-              className={`p-4 rounded-xl border text-left transition-all flex flex-col justify-between cursor-pointer ${
+              className={`p-4 border text-left transition-colors flex flex-col justify-between cursor-pointer ${
                 theme === 'light'
-                  ? 'border-brand-600 bg-brand-50/50 ring-2 ring-brand-500/20'
-                  : 'border-neutral-200 hover:border-neutral-300 bg-white'
+                  ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                  : 'border-[var(--border)] hover:border-[var(--border-strong)] bg-[var(--surface)]'
               }`}
             >
               <div className="flex items-center justify-between mb-2">
-                <Sun className="w-5 h-5 text-amber-500" />
-                {theme === 'light' && <Check className="w-4 h-4 text-brand-600 font-bold" />}
+                <Sun className="w-5 h-5 text-[var(--text)]" />
+                {theme === 'light' && <Check className="w-4 h-4 text-[var(--text)]" />}
               </div>
               <div>
-                <p className="text-sm font-semibold text-neutral-900">Light Mode</p>
-                <p className="text-xs text-neutral-500 mt-0.5">High clarity daylight theme</p>
+                <p className="text-sm font-semibold text-[var(--text)]">Light Mode</p>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">Warm paper daylight theme</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTheme('dark')}
-              className={`p-4 rounded-xl border text-left transition-all flex flex-col justify-between cursor-pointer ${
+              className={`p-4 border text-left transition-colors flex flex-col justify-between cursor-pointer ${
                 theme === 'dark'
-                  ? 'border-brand-600 bg-neutral-900 text-white ring-2 ring-brand-500/20'
-                  : 'border-neutral-200 hover:border-neutral-300 bg-white'
+                  ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                  : 'border-[var(--border)] hover:border-[var(--border-strong)] bg-[var(--surface)]'
               }`}
             >
               <div className="flex items-center justify-between mb-2">
-                <Moon className="w-5 h-5 text-indigo-400" />
-                {theme === 'dark' && <Check className="w-4 h-4 text-brand-400 font-bold" />}
+                <Moon className="w-5 h-5 text-[var(--text)]" />
+                {theme === 'dark' && <Check className="w-4 h-4 text-[var(--text)]" />}
               </div>
               <div>
-                <p className="text-sm font-semibold text-neutral-900 dark:text-white">Dark Mode</p>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">Eye-friendly nocturnal coding</p>
+                <p className="text-sm font-semibold text-[var(--text)]">Dark Mode</p>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">Ink base nocturnal coding</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTheme('system')}
-              className={`p-4 rounded-xl border text-left transition-all flex flex-col justify-between cursor-pointer ${
+              className={`p-4 border text-left transition-colors flex flex-col justify-between cursor-pointer ${
                 theme === 'system'
-                  ? 'border-brand-600 bg-brand-50/50 ring-2 ring-brand-500/20'
-                  : 'border-neutral-200 hover:border-neutral-300 bg-white'
+                  ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                  : 'border-[var(--border)] hover:border-[var(--border-strong)] bg-[var(--surface)]'
               }`}
             >
               <div className="flex items-center justify-between mb-2">
-                <Laptop className="w-5 h-5 text-neutral-600" />
-                {theme === 'system' && <Check className="w-4 h-4 text-brand-600 font-bold" />}
+                <Laptop className="w-5 h-5 text-[var(--text)]" />
+                {theme === 'system' && <Check className="w-4 h-4 text-[var(--text)]" />}
               </div>
               <div>
-                <p className="text-sm font-semibold text-neutral-900">System Preference</p>
-                <p className="text-xs text-neutral-500 mt-0.5">Syncs with OS dark/light mode</p>
+                <p className="text-sm font-semibold text-[var(--text)]">System Preference</p>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">Syncs with OS dark/light mode</p>
               </div>
             </button>
           </div>
@@ -376,17 +376,17 @@ export default function SettingsPage() {
 
         {/* Notifications Config */}
         <Card className="p-6">
-          <h2 className="text-base font-bold text-neutral-900 mb-4 flex items-center gap-2">
-            <Bell className="w-4 h-4 text-brand-600" /> Notifications & Alerts
+          <h2 className="text-base font-bold text-[var(--text)] mb-4 flex items-center gap-2">
+            <Bell className="w-4 h-4 text-[var(--text-muted)]" /> Notifications &amp; Alerts
           </h2>
 
           <div className="space-y-3">
-            <label className="flex items-center justify-between p-3 rounded-lg hover:bg-neutral-50 transition-colors cursor-pointer border border-neutral-100">
+            <label className="flex items-center justify-between p-3 hover:bg-[var(--surface-muted)]/60 transition-colors cursor-pointer border border-[var(--border)]">
               <div>
-                <p className="text-sm font-semibold text-neutral-900">
-                  Contest Countdown & Reminders
+                <p className="text-sm font-semibold text-[var(--text)]">
+                  Contest Countdown &amp; Reminders
                 </p>
-                <p className="text-xs text-neutral-500">
+                <p className="text-xs text-[var(--text-muted)]">
                   Receive notifications 1 hour and 15 minutes before contests start.
                 </p>
               </div>
@@ -394,16 +394,16 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={contestReminders}
                 onChange={(e) => setContestReminders(e.target.checked)}
-                className="w-4 h-4 rounded text-brand-600 border-neutral-300 focus:ring-brand-500"
+                className="w-4 h-4 accent-[var(--text)] border-[var(--border-strong)]"
               />
             </label>
 
-            <label className="flex items-center justify-between p-3 rounded-lg hover:bg-neutral-50 transition-colors cursor-pointer border border-neutral-100">
+            <label className="flex items-center justify-between p-3 hover:bg-[var(--surface-muted)]/60 transition-colors cursor-pointer border border-[var(--border)]">
               <div>
-                <p className="text-sm font-semibold text-neutral-900">
-                  Discussion Replies & Mentions
+                <p className="text-sm font-semibold text-[var(--text)]">
+                  Discussion Replies &amp; Mentions
                 </p>
-                <p className="text-xs text-neutral-500">
+                <p className="text-xs text-[var(--text-muted)]">
                   Notify me when somebody replies to my questions or upvotes my answers.
                 </p>
               </div>
@@ -411,17 +411,18 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={emailAlerts}
                 onChange={(e) => setEmailAlerts(e.target.checked)}
-                className="w-4 h-4 rounded text-brand-600 border-neutral-300 focus:ring-brand-500"
+                className="w-4 h-4 accent-[var(--text)] border-[var(--border-strong)]"
               />
             </label>
           </div>
         </Card>
 
         <div className="flex items-center justify-end gap-3">
+          {/* Single --accent primary CTA on Settings page */}
           <Button
             type="submit"
+            variant="primary"
             disabled={isSaving}
-            className="bg-brand-600 hover:bg-brand-700 text-white font-semibold"
             icon={<Save className="w-4 h-4" />}
           >
             {isSaving ? 'Saving & Syncing...' : 'Save Changes'}
@@ -429,23 +430,23 @@ export default function SettingsPage() {
         </div>
       </form>
 
-      {/* Danger Zone: Delete Account */}
-      <Card className="p-6 border-rose-200 dark:border-rose-900/40 bg-rose-50/20 dark:bg-rose-950/10">
+      {/* Danger Zone: Delete Account (reserved destructive semantic state) */}
+      <Card className="p-6 border-[var(--mg-fail)]/40 bg-[var(--mg-fail-tint)]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-500" /> Danger Zone
+            <h2 className="text-base font-bold text-[var(--mg-fail)] flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4" /> Danger Zone
             </h2>
-            <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1 max-w-xl leading-relaxed">
+            <p className="text-xs text-[var(--text-muted)] mt-1 max-w-xl leading-relaxed">
               Permanently delete your MergeGrid account, public profile, contest participations, and solved problem archives. This action cannot be reversed.
             </p>
           </div>
           <Button
             type="button"
-            variant="outline"
+            variant="danger"
             onClick={() => setShowDeleteAccountModal(true)}
-            className="border-rose-300 text-rose-600 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-950/40 font-semibold text-xs shrink-0"
-            icon={<Trash2 className="w-4 h-4 text-rose-500" />}
+            className="font-semibold text-xs shrink-0"
+            icon={<Trash2 className="w-4 h-4" />}
           >
             Delete Account
           </Button>
