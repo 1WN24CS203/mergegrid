@@ -6,9 +6,11 @@ import {
   CHALLENGE_3_LINEAR_GAUNTLET_COURSE,
   CHALLENGE_4_FINAL_BOSS_COURSE,
 } from './challenges-catalog';
+import { BMSCE_CP_JUDGE_SPECS } from './bmsce-cp-judge-specs';
+import { BMSCE_CP_COURSES } from './bmsce-cp-mastery';
 import { CHALLENGES_JUDGE_SPECS } from './challenges-judge-specs';
 import { COMPETITIVE_CODING_JUDGE_SPECS } from './competitive-coding-judge-specs';
-import { COMPETITIVE_CODING_COURSES } from './competitive-coding-mastery';
+import { CP_CONTEST_COURSES } from './competitive-coding-mastery';
 import { GATE_2027_JUDGE_SPECS } from './gate-cse-2027-judge-specs';
 import {
   GATE_CSE_2027_COURSE,
@@ -76,6 +78,8 @@ export * from './heap-trie-mastery';
 export * from './heap-trie-judge-specs';
 export * from './graphs-mastery';
 export * from './graphs-judge-specs';
+export * from './bmsce-cp-mastery';
+export * from './bmsce-cp-judge-specs';
 export * from './challenges-catalog';
 export * from './challenges-judge-specs';
 export * from './competitive-coding-mastery';
@@ -129,6 +133,17 @@ export const GATE_2027_COURSES: MicroCourse[] = [
   GATE_CN_COURSE,
 ];
 
+/**
+ * Full Competitive Coding curriculum arranged chronologically:
+ * 1) BMSCE 23BS4AECPP Part A (Sessions 1–5: C Core, Structs & Linked Lists)
+ * 2) BMSCE 23BS4AECPP Part B (Sessions 6–12: C++ OOP, STL & Linear DS)
+ * 3) BMSCE 23CS5AECCO Contest Track (Number Theory, Greedy/BS, DP, Graphs/DSU)
+ */
+export const COMPETITIVE_CODING_COURSES: MicroCourse[] = [
+  ...BMSCE_CP_COURSES,
+  ...CP_CONTEST_COURSES,
+];
+
 export const MICRO_COURSES: MicroCourse[] = [
   ...DSA_DATA_STRUCTURES_COURSES,
   ...COMPETITIVE_CODING_COURSES,
@@ -152,6 +167,7 @@ export {
   HEAP_TRIE_JUDGE_SPECS,
   GRAPHS_JUDGE_SPECS,
   CHALLENGES_JUDGE_SPECS,
+  BMSCE_CP_JUDGE_SPECS,
   COMPETITIVE_CODING_JUDGE_SPECS,
   GATE_2027_JUDGE_SPECS,
   GATE_SUBJECTS_1_SPECS,

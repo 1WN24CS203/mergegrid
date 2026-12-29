@@ -125,6 +125,7 @@ export default function MicroCoursesPage() {
   const { toast } = useToast();
   const [selectedProgram, setSelectedProgram] = useState<'dsa-root-to-high' | 'gate-cse-2027' | 'oa-aptitude-speed' | 'competitive-coding'>('dsa-root-to-high');
   const [dsaCategoryFilter, setDsaCategoryFilter] = useState<'ALL' | 'SERIES' | 'JAVA' | 'CHALLENGE'>('ALL');
+  const [cpStageFilter, setCpStageFilter] = useState<'ALL' | 'BMSCE_C' | 'BMSCE_CPP' | 'CONTEST'>('ALL');
   const [gateExamDate, setGateExamDate] = useState(DEFAULT_GATE_EXAM_DATE);
   const [isEditingGateDate, setIsEditingGateDate] = useState(false);
   const [nowTs, setNowTs] = useState<number>(() => new Date('2026-12-09T17:00:00+05:30').getTime());
@@ -699,6 +700,23 @@ export default function MicroCoursesPage() {
       ),
     [solvedIds]
   );
+
+  const filteredCpCourses = useMemo(() => {
+    if (cpStageFilter === 'BMSCE_C') {
+      return COMPETITIVE_CODING_COURSES.filter(
+        (c) => c.slug === 'cp-bmsce-c-core' || c.slug === 'cp-bmsce-structs-lists'
+      );
+    }
+    if (cpStageFilter === 'BMSCE_CPP') {
+      return COMPETITIVE_CODING_COURSES.filter(
+        (c) => c.slug === 'cp-bmsce-oop-stl' || c.slug === 'cp-bmsce-adv-oop-linear'
+      );
+    }
+    if (cpStageFilter === 'CONTEST') {
+      return COMPETITIVE_CODING_COURSES.filter((c) => !c.slug.startsWith('cp-bmsce-'));
+    }
+    return COMPETITIVE_CODING_COURSES;
+  }, [cpStageFilter]);
 
   const totalDsaProblems = useMemo(
     () => DSA_DATA_STRUCTURES_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
@@ -1867,7 +1885,7 @@ export default function MicroCoursesPage() {
                 </div>
                 <h2 className="text-xl font-extrabold text-white">Competitive Coding Mastery</h2>
                 <p className="text-xs text-[#8B949E] leading-relaxed">
-                  Contest-grade speed &amp; optimization: Number Theory, Modular Math, Bitmasks, Binary Search on Answer, Sweep Line, DP, DSU, Dijkstra &amp; Inversion Counts.
+                  Chronological BMSCE syllabus (23BS4AECPP Sessions 1–12: C Core, Structs, Lists, OOP &amp; STL) + 23CS5AECCO Contest Track (Number Theory, Greedy/BS, DP, DSU &amp; Graphs).
                 </p>
               </div>
               <Badge className="shrink-0 border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono">
@@ -2192,17 +2210,17 @@ export default function MicroCoursesPage() {
                     Competitive Coding Arena
                   </Badge>
                   <Badge className="border-orange-500/30 bg-orange-500/15 text-orange-300 text-[11px]">
-                    Codeforces · ICPC · Div 2/3 Patterns
+                    BMSCE 23BS4AECPP + 23CS5AECCO
                   </Badge>
                   <Badge className="border-[#30363D] bg-[#161B22] text-[#C9D1D9] font-mono text-[11px]">
                     {COMPETITIVE_CODING_COURSES.length} Modules • {totalCpProblems} Problems
                   </Badge>
                 </div>
                 <h1 className="text-2xl font-extrabold tracking-tight text-white">
-                  Competitive Coding Path (Number Theory to DSU &amp; Shortest Paths)
+                  Competitive Coding Path — Chronological BMSCE Syllabus (Sessions 1–12 → Contests)
                 </h1>
                 <p className="text-sm text-[#8B949E]">
-                  Build fast contest intuition with executable visible + hidden test suites across modular arithmetic, bitmasks, parametric binary search, sweep lines, DP, DSU, Dijkstra &amp; inversion counting.
+                  Ordered chronologically from C fundamentals &amp; recursion (Sessions 1–3), structs &amp; linked lists (4–5), C++ OOP &amp; STL (6–9), polymorphism, operators &amp; custom linear DS (10–12), through advanced contest algorithms (CP V–VIII).
                 </p>
               </div>
 
@@ -2229,9 +2247,41 @@ export default function MicroCoursesPage() {
               </div>
             </div>
 
+            {/* Chronological Stage Filter Tabs */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'ALL', label: `All Chronological (${COMPETITIVE_CODING_COURSES.length})` },
+                  { id: 'BMSCE_C', label: 'BMSCE Sessions 1–5: C Core (2)' },
+                  { id: 'BMSCE_CPP', label: 'BMSCE Sessions 6–12: OOP & STL (2)' },
+                  { id: 'CONTEST', label: '23CS5AECCO Contest Track: CP V–VIII (4)' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setCpStageFilter(tab.id)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    cpStageFilter === tab.id
+                      ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                      : 'border-[#30363D] bg-[#161B22] text-[#8B949E] hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             {/* CP Course Modules Grid */}
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-              {COMPETITIVE_CODING_COURSES.map((mc, idx) => {
+              {filteredCpCourses.map((mc) => {
+                const idx = COMPETITIVE_CODING_COURSES.findIndex((c) => c.id === mc.id);
+                const isBmsceC = mc.slug === 'cp-bmsce-c-core' || mc.slug === 'cp-bmsce-structs-lists';
+                const isBmsceCpp = mc.slug === 'cp-bmsce-oop-stl' || mc.slug === 'cp-bmsce-adv-oop-linear';
+                const stageBadge = isBmsceC
+                  ? 'BMSCE PART A · C'
+                  : isBmsceCpp
+                  ? 'BMSCE PART B · C++ STL'
+                  : '23CS5AECCO · CONTEST';
                 const mcSolved = mc.problems.filter((p) => solvedIds.has(p.id)).length;
                 const mcPct = Math.round((mcSolved / mc.totalProblems) * 100);
                 const easyCount = mc.problems.filter((p) => p.difficulty === 'Easy').length;
@@ -2246,10 +2296,15 @@ export default function MicroCoursesPage() {
                   >
                     <div className="space-y-4">
                       <div className="flex items-center justify-between gap-3">
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">
-                          <Trophy className="h-3.5 w-3.5" />
-                          CP MODULE {String(idx + 1).padStart(2, '0')}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">
+                            <Trophy className="h-3.5 w-3.5" />
+                            CP {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="rounded-md border border-orange-500/25 bg-orange-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-300">
+                            {stageBadge}
+                          </span>
+                        </div>
                         <Badge className="border-[#30363D] bg-[#0D1117] text-[#C9D1D9] font-mono text-[11px]">
                           {mcSolved}/{mc.totalProblems} Solved
                         </Badge>

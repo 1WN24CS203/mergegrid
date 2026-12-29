@@ -3,9 +3,9 @@ import type { MicroCourse } from './types';
 export const CP_NUMBER_THEORY_BITS_COURSE: MicroCourse = {
   id: 'course-cp-1-nt-bits',
   slug: 'cp-number-theory-bits',
-  title: 'CP I: Number Theory, Modular Math & Bitmasks',
+  title: 'CP V: Number Theory, Modular Math & Bitmasks',
   subtitle:
-    'Master contest-speed modular exponentiation, sieve prime counting, GCD/factorial math, XOR invariants & bitmask sliding windows.',
+    'BMSCE 23CS5AECCO (Contest Track): Modular exponentiation, sieve prime counting, GCD/factorial math, XOR invariants & bitmask sliding windows.',
   kind: 'competitive',
   programId: 'competitive-coding',
   subCourseId: 'competitive-coding',
@@ -171,9 +171,9 @@ export const CP_NUMBER_THEORY_BITS_COURSE: MicroCourse = {
 export const CP_GREEDY_BSEARCH_COURSE: MicroCourse = {
   id: 'course-cp-2-greedy-bs',
   slug: 'cp-greedy-bsearch',
-  title: 'CP II: Greedy, Sweep Line & Binary Search on Answer',
+  title: 'CP VI: Greedy, Sweep Line & Binary Search on Answer',
   subtitle:
-    'Crack classic Codeforces & ICPC optimization tasks using monotonic feasibility predicates, interval sweeps, and greedy exchange proofs.',
+    'BMSCE 23CS5AECCO (Contest Track): Codeforces & ICPC optimization using monotonic feasibility predicates, interval sweeps & greedy exchange proofs.',
   kind: 'competitive',
   programId: 'competitive-coding',
   subCourseId: 'competitive-coding',
@@ -339,9 +339,9 @@ export const CP_GREEDY_BSEARCH_COURSE: MicroCourse = {
 export const CP_DP_COUNTING_COURSE: MicroCourse = {
   id: 'course-cp-3-dp-counting',
   slug: 'cp-dp-counting',
-  title: 'CP III: Competitive DP, Prefix Tricks & Counting',
+  title: 'CP VII: Competitive DP, Prefix Tricks & Counting',
   subtitle:
-    'Build rock-solid transition thinking across 0/1 Knapsack, subset sums, combination counting, string DP, modulo prefixes & difference arrays.',
+    'BMSCE 23CS5AECCO (Contest Track): 0/1 Knapsack, subset sums, combination counting, string DP, modulo prefixes & difference arrays.',
   kind: 'competitive',
   programId: 'competitive-coding',
   subCourseId: 'competitive-coding',
@@ -507,9 +507,9 @@ export const CP_DP_COUNTING_COURSE: MicroCourse = {
 export const CP_GRAPHS_DSU_QUERIES_COURSE: MicroCourse = {
   id: 'course-cp-4-graphs-dsu',
   slug: 'cp-graphs-dsu-queries',
-  title: 'CP IV: Graphs, DSU & Contest Queries',
+  title: 'CP VIII: Graphs, DSU & Contest Queries',
   subtitle:
-    'Solve competitive graph and query bottlenecks with Disjoint Set Union, Dijkstra, MST, Kahn topo sort, minimax grid search & inversion counting.',
+    'BMSCE 23CS5AECCO (Contest Track): Disjoint Set Union, Dijkstra, MST, Kahn topo sort, minimax grid search & inversion counting.',
   kind: 'competitive',
   programId: 'competitive-coding',
   subCourseId: 'competitive-coding',
@@ -672,7 +672,7 @@ export const CP_GRAPHS_DSU_QUERIES_COURSE: MicroCourse = {
   ],
 };
 
-export const COMPETITIVE_CODING_COURSES: MicroCourse[] = [
+export const CP_CONTEST_COURSES: MicroCourse[] = [
   CP_NUMBER_THEORY_BITS_COURSE,
   CP_GREEDY_BSEARCH_COURSE,
   CP_DP_COUNTING_COURSE,

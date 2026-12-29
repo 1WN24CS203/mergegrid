@@ -1,4 +1,5 @@
 import { ARRAYS_JUDGE_SPECS } from './micro-courses/arrays-judge-specs';
+import { BMSCE_CP_JUDGE_SPECS } from './micro-courses/bmsce-cp-judge-specs';
 import { CHALLENGES_JUDGE_SPECS } from './micro-courses/challenges-judge-specs';
 import { COMPETITIVE_CODING_JUDGE_SPECS } from './micro-courses/competitive-coding-judge-specs';
 import { GATE_2027_JUDGE_SPECS } from './micro-courses/gate-cse-2027-judge-specs';
@@ -1021,6 +1022,7 @@ export const PROBLEM_JUDGE_SPECS: Record<string, ProblemJudgeSpec> = {
   ...HEAP_TRIE_JUDGE_SPECS,
   ...GRAPHS_JUDGE_SPECS,
   ...CHALLENGES_JUDGE_SPECS,
+  ...BMSCE_CP_JUDGE_SPECS,
   ...COMPETITIVE_CODING_JUDGE_SPECS,
   ...GATE_2027_JUDGE_SPECS,
   ...GATE_SUBJECTS_1_SPECS,
