@@ -752,7 +752,7 @@ export function CodeEditor({
   return (
     <div
       className={cn(
-        'flex w-full h-full overflow-hidden font-mono text-xs bg-[#faf9f6] dark:bg-[#0D0E10] border border-neutral-200 dark:border-[#252930]',
+        'flex w-full h-full overflow-hidden font-mono text-xs bg-[var(--surface)] border border-[var(--border)]',
         className
       )}
     >
@@ -760,7 +760,7 @@ export function CodeEditor({
         <div
           ref={gutterRef}
           aria-hidden="true"
-          className="py-4 px-2.5 select-none text-right bg-neutral-100 dark:bg-[#141619] border-r border-neutral-200 dark:border-[#252930] overflow-hidden shrink-0 min-w-[2.75rem]"
+          className="py-4 px-2.5 select-none text-right bg-[var(--surface-muted)] border-r border-[var(--border)] overflow-hidden shrink-0 min-w-[2.75rem]"
         >
           {Array.from({ length: lineCount }, (_, i) => {
             const lineNum = i + 1;
@@ -772,10 +772,10 @@ export function CodeEditor({
                 className={cn(
                   'leading-6 h-6 text-[11px] font-mono',
                   isErr
-                    ? 'text-rose-500 font-bold'
+                    ? 'text-[var(--mg-fail)] font-bold'
                     : isActive
-                    ? 'text-[#FF6230] font-bold'
-                    : 'text-neutral-400 dark:text-[#5c6068]'
+                    ? 'text-[var(--text)] font-bold'
+                    : 'text-[var(--text-subtle)]'
                 )}
               >
                 {lineNum}
@@ -805,7 +805,7 @@ export function CodeEditor({
                 className={cn(
                   'h-6 leading-6 min-w-full w-max relative',
                   isErr && 'bg-rose-500/15 -mx-4 px-4 border-l-2 border-rose-500',
-                  !isErr && isActive && 'bg-[#FF6230]/[0.07] -mx-4 px-4'
+                  !isErr && isActive && 'bg-[var(--surface-muted)]/70 -mx-4 px-4'
                 )}
               >
                 {lineTokens.length === 0 ? (
@@ -887,7 +887,7 @@ export function CodeEditor({
             caretColor: 'transparent',
           }}
           className={cn(
-            'mg-code-textarea absolute inset-0 w-full h-full bg-transparent text-transparent p-4 font-mono text-xs leading-6 outline-none resize-none overflow-auto whitespace-pre selection:bg-[#FF6230]/25 placeholder:text-neutral-400 dark:placeholder:text-[#5c6068]',
+            'mg-code-textarea absolute inset-0 w-full h-full bg-transparent text-transparent p-4 font-mono text-xs leading-6 outline-none resize-none overflow-auto whitespace-pre selection:bg-[var(--surface-muted)] placeholder:text-[var(--text-subtle)]',
             textareaClassName
           )}
         />

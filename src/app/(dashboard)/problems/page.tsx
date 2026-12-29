@@ -50,6 +50,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { ProposeProblemModal, ProposedProblemData } from '@/components/problems/propose-problem-modal';
+import { ExploratoryProblemGrid } from '@/components/problems/exploratory-problem-grid';
 import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { createClient } from '@/lib/supabase/client';
 import { curatedProblemsCatalog, Problem as CatalogProblem } from '@/lib/problems-data';
@@ -151,6 +152,7 @@ export default function ProblemsPage() {
   const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
   const [selectedCompany, setSelectedCompany] = useState<string>('All');
   const [selectedDifficulty, setSelectedDifficulty] = useState<string>('All');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedStatus, setSelectedStatus] = useState<'All' | 'Solved' | 'Unsolved'>('All');
   const [openDropdown, setOpenDropdown] = useState<'difficulty' | 'status' | 'company' | 'platform' | null>(null);
   const [companyFilterSearch, setCompanyFilterSearch] = useState<string>('');
@@ -376,7 +378,7 @@ export default function ProblemsPage() {
   // Reset pagination whenever any filter or search changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, selectedPlatform, selectedCompany, selectedDifficulty, timeframe]);
+  }, [search, selectedPlatform, selectedCompany, selectedDifficulty, selectedCategory, timeframe]);
 
   // Pull problems dynamically from the company archives whenever company or timeframe changes
   useEffect(() => {
@@ -1076,15 +1078,18 @@ export default function ProblemsPage() {
       selectedCompany === 'All' || p.companies.includes(selectedCompany);
     const matchesDiff =
       selectedDifficulty === 'All' || p.difficulty === selectedDifficulty;
+    const matchesCategory =
+      selectedCategory === 'All' || (p.category || 'General').trim() === selectedCategory;
     const matchesStatus =
       selectedStatus === 'All' || (selectedStatus === 'Solved' ? p.solved : !p.solved);
-    return matchesSearch && matchesPlatform && matchesCompany && matchesDiff && matchesStatus;
+    return matchesSearch && matchesPlatform && matchesCompany && matchesDiff && matchesCategory && matchesStatus;
   });
 
   const hasActiveFilters =
     search.trim() !== '' ||
     selectedCompany !== 'All' ||
     selectedDifficulty !== 'All' ||
+    selectedCategory !== 'All' ||
     selectedPlatform !== 'All' ||
     selectedStatus !== 'All';
 
@@ -1092,6 +1097,7 @@ export default function ProblemsPage() {
     setSearch('');
     setSelectedCompany('All');
     setSelectedDifficulty('All');
+    setSelectedCategory('All');
     setSelectedPlatform('All');
     setSelectedStatus('All');
     setCurrentPage(1);
@@ -1110,22 +1116,22 @@ export default function ProblemsPage() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight flex items-center gap-2.5">
+          <h1 className="text-2xl font-bold text-[var(--text)] tracking-tight flex items-center gap-2.5 flex-wrap">
             Problem Arena
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 dark:bg-[#333333] dark:text-brand-300 font-semibold border border-brand-200 dark:border-[#3e3e3e]">
+            <span className="text-xs px-2.5 py-0.5 rounded-none bg-[var(--surface-muted)] text-[var(--text-muted)] font-mono font-semibold border border-[var(--border)]">
               Company-Wise Tracks
             </span>
             {isLoadingLive ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-brand-600 dark:text-brand-400 font-medium animate-pulse ml-2">
+              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] font-medium ml-2">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" /> Pulling full company archive ({totalTrackProblems} questions)...
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 font-medium ml-2 font-mono">
+              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] font-medium ml-2 font-mono">
                 {totalTrackProblems} Total Questions
               </span>
             )}
           </h1>
-          <p className="text-sm text-neutral-500 mt-1 flex items-center gap-2 flex-wrap">
+          <p className="text-sm text-[var(--text-muted)] mt-1 flex items-center gap-2 flex-wrap">
             <span>Verified company tracks</span>
             <span>• Comprehensive interview archives ({selectedCompany} track)</span>
           </p>
@@ -1136,23 +1142,24 @@ export default function ProblemsPage() {
             size="sm"
             variant="outline"
             onClick={() => setShowSyncConfig(true)}
-            className="bg-white dark:bg-[#282828] border-neutral-200 dark:border-[#383838] text-neutral-700 dark:text-neutral-200 flex items-center gap-1.5"
+            className="flex items-center gap-1.5"
           >
-            <Settings className="w-4 h-4 text-brand-600" />
+            <Settings className="w-4 h-4 text-[var(--text-muted)]" />
             <span>Direct Transfer Sync</span>
             {(leetcodeSession || githubToken) && (
-              <span className="w-2 h-2 rounded-full bg-emerald-500" title="Connected" />
+              <span className="w-2 h-2 rounded-full bg-[var(--mg-pass)]" title="Connected" />
             )}
           </Button>
           <Button
             size="sm"
-            className="bg-brand-600 hover:bg-brand-700 text-white font-medium shadow-sm flex items-center gap-1.5"
+            variant={selectedCategory !== 'All' ? 'secondary' : 'primary'}
+            className="flex items-center gap-1.5"
             onClick={() => {
               if (!requireSignedInUser('propose a problem')) return;
               setShowProposeModal(true);
             }}
           >
-            <Sparkles className="w-4 h-4 text-amber-300" /> Propose Question
+            <Sparkles className="w-4 h-4" /> Propose Question
           </Button>
         </div>
       </div>
@@ -1166,7 +1173,7 @@ export default function ProblemsPage() {
           </p>
           <div className="w-full bg-neutral-100 dark:bg-[#333333] h-1.5 rounded-full mt-2 overflow-hidden">
             <div
-              className="bg-brand-600 h-full rounded-full transition-all duration-500"
+              className="bg-[var(--text)] h-full transition-all duration-300"
               style={{ width: `${Math.min(100, (solvedCount / Math.max(totalTrackProblems, 1)) * 100)}%` }}
             />
           </div>
@@ -1194,11 +1201,28 @@ export default function ProblemsPage() {
         </Card>
       </div>
 
+      {/* Exploratory 2D Topic × Difficulty Grid (keyboard & screen-reader accessible, real DB counts) */}
+      <ExploratoryProblemGrid
+        problems={problems}
+        selectedCategory={selectedCategory}
+        selectedDifficulty={selectedDifficulty}
+        onSelectCell={(category, difficulty) => {
+          setSelectedCategory(category);
+          setSelectedDifficulty(difficulty);
+          setCurrentPage(1);
+        }}
+        onClear={() => {
+          setSelectedCategory('All');
+          setSelectedDifficulty('All');
+          setCurrentPage(1);
+        }}
+      />
+
       {/* Quick Company Track Capsule Bar (Horizontal Scrollable + 30-Day Trending) */}
-      <div className="flex items-center justify-between gap-3 p-2 bg-white dark:bg-[#282828] rounded-xl border border-neutral-200 dark:border-[#383838] shadow-xs overflow-hidden">
+      <div className="flex items-center justify-between gap-3 p-2 bg-[var(--surface)] border border-[var(--border)] overflow-hidden">
         {/* Horizontal scrollable company pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1 flex-1">
-          <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 flex items-center gap-1 shrink-0 mr-1">
+          <span className="text-xs font-semibold text-[var(--text-muted)] flex items-center gap-1 shrink-0 mr-1">
             <Building2 className="w-3.5 h-3.5" /> Company:
           </span>
           {companiesList.map((comp) => (
@@ -1209,10 +1233,10 @@ export default function ProblemsPage() {
                 setSelectedCompany(comp);
                 setCurrentPage(1);
               }}
-              className={`px-3 py-1 rounded-full text-xs font-medium transition-all shrink-0 cursor-pointer ${
+              className={`px-3 py-1 rounded-[6px] text-xs font-medium transition-colors shrink-0 cursor-pointer ${
                 selectedCompany === comp
-                  ? 'bg-brand-600 text-white font-semibold shadow-xs'
-                  : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700 dark:bg-[#333333] dark:hover:bg-[#3a3a3a] dark:text-neutral-300'
+                  ? 'bg-[var(--text)] text-[var(--bg)] font-semibold'
+                  : 'bg-[var(--surface-muted)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
               }`}
             >
               {comp}
@@ -1221,28 +1245,28 @@ export default function ProblemsPage() {
         </div>
 
         {/* 30-Day Trending / All-Time Track */}
-        <div className="flex items-center gap-1 shrink-0 pl-2 border-l border-neutral-200 dark:border-[#383838]">
+        <div className="flex items-center gap-1 shrink-0 pl-2 border-l border-[var(--border)]">
           <button
             type="button"
             onClick={() => setTimeframe('30days')}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3 py-1 rounded-[6px] text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
               timeframe === '30days'
-                ? 'bg-brand-600 text-white font-semibold shadow-xs'
-                : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700 dark:bg-[#333333] dark:text-neutral-300'
+                ? 'bg-[var(--text)] text-[var(--bg)] font-semibold'
+                : 'bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}
           >
-            <span>🔥 30-Day Trending</span>
+            <span>30-Day Trending</span>
           </button>
           <button
             type="button"
             onClick={() => setTimeframe('all')}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`px-3 py-1 rounded-[6px] text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
               timeframe === 'all'
-                ? 'bg-brand-600 text-white font-semibold shadow-xs'
-                : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700 dark:bg-[#333333] dark:text-neutral-300'
+                ? 'bg-[var(--text)] text-[var(--bg)] font-semibold'
+                : 'bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}
           >
-            <span>💻 All-Time Track</span>
+            <span>All-Time Track</span>
           </button>
         </div>
       </div>
@@ -1266,10 +1290,10 @@ export default function ProblemsPage() {
             <button
               type="button"
               onClick={() => setOpenDropdown(openDropdown === 'difficulty' ? null : 'difficulty')}
-              className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
+              className={`h-9 px-3 rounded-[6px] text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
                 selectedDifficulty !== 'All'
-                  ? 'bg-brand-50 border-brand-300 text-brand-700 dark:bg-[#333333] dark:border-brand-500/40 dark:text-brand-300 font-semibold'
-                  : 'bg-white border-neutral-200 text-neutral-700 dark:bg-[#282828] dark:border-[#383838] dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#303030]'
+                  ? 'bg-[var(--surface-muted)] border-[var(--text)] text-[var(--text)] font-semibold'
+                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]'
               }`}
             >
               <span className="flex items-center gap-1.5">
@@ -1317,10 +1341,10 @@ export default function ProblemsPage() {
             <button
               type="button"
               onClick={() => setOpenDropdown(openDropdown === 'status' ? null : 'status')}
-              className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
+              className={`h-9 px-3 rounded-[6px] text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
                 selectedStatus !== 'All'
-                  ? 'bg-brand-50 border-brand-300 text-brand-700 dark:bg-[#333333] dark:border-brand-500/40 dark:text-brand-300 font-semibold'
-                  : 'bg-white border-neutral-200 text-neutral-700 dark:bg-[#282828] dark:border-[#383838] dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#303030]'
+                  ? 'bg-[var(--surface-muted)] border-[var(--text)] text-[var(--text)] font-semibold'
+                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]'
               }`}
             >
               <span>{selectedStatus === 'All' ? 'Status' : selectedStatus}</span>
@@ -1357,10 +1381,10 @@ export default function ProblemsPage() {
             <button
               type="button"
               onClick={() => setOpenDropdown(openDropdown === 'company' ? null : 'company')}
-              className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
+              className={`h-9 px-3 rounded-[6px] text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
                 selectedCompany !== 'All'
-                  ? 'bg-brand-50 border-brand-300 text-brand-700 dark:bg-[#333333] dark:border-brand-500/40 dark:text-brand-300 font-semibold'
-                  : 'bg-white border-neutral-200 text-neutral-700 dark:bg-[#282828] dark:border-[#383838] dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#303030]'
+                  ? 'bg-[var(--surface-muted)] border-[var(--text)] text-[var(--text)] font-semibold'
+                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]'
               }`}
             >
               <Building2 className="w-3.5 h-3.5 text-neutral-400" />
@@ -1413,10 +1437,10 @@ export default function ProblemsPage() {
             <button
               type="button"
               onClick={() => setOpenDropdown(openDropdown === 'platform' ? null : 'platform')}
-              className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
+              className={`h-9 px-3 rounded-[6px] text-xs font-medium border flex items-center gap-1.5 transition-colors cursor-pointer select-none ${
                 selectedPlatform !== 'All'
-                  ? 'bg-brand-50 border-brand-300 text-brand-700 dark:bg-[#333333] dark:border-brand-500/40 dark:text-brand-300 font-semibold'
-                  : 'bg-white border-neutral-200 text-neutral-700 dark:bg-[#282828] dark:border-[#383838] dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#303030]'
+                  ? 'bg-[var(--surface-muted)] border-[var(--text)] text-[var(--text)] font-semibold'
+                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]'
               }`}
             >
               <span>{selectedPlatform === 'All' ? 'Platform' : selectedPlatform}</span>
@@ -1467,11 +1491,16 @@ export default function ProblemsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 text-xs text-neutral-500 font-medium">
         <div>
           Showing{' '}
-          <strong className="text-neutral-900">
+          <strong className="text-[var(--text)]">
             {filtered.length > 0 ? (safeCurrentPage - 1) * ITEMS_PER_PAGE + 1 : 0} -{' '}
             {Math.min(safeCurrentPage * ITEMS_PER_PAGE, filtered.length)}
           </strong>{' '}
-          of <strong className="text-neutral-900">{filtered.length}</strong> questions
+          of <strong className="text-[var(--text)]">{filtered.length}</strong> questions
+          {selectedCategory !== 'All' && (
+            <span className="ml-1.5 font-mono text-[var(--text)]">
+              · topic: {selectedCategory}
+            </span>
+          )}
           {filtered.length !== totalTrackProblems && (
             <span> (filtered from {totalTrackProblems} total in {selectedCompany} track)</span>
           )}
@@ -1563,8 +1592,8 @@ export default function ProblemsPage() {
                   <td className="py-3.5 px-4 text-right">
                     <Button
                       size="sm"
-                      variant="primary"
-                      className="bg-brand-600 hover:bg-brand-700 text-white font-medium text-xs"
+                      variant="outline"
+                      className="text-xs font-medium"
                       onClick={(e) => {
                         e.stopPropagation();
                         setActiveProblem(problem);
@@ -1618,10 +1647,10 @@ export default function ProblemsPage() {
                   <button
                     key={pageNum}
                     onClick={() => setCurrentPage(pageNum)}
-                    className={`h-8 w-8 rounded-lg text-xs font-semibold cursor-pointer transition-all ${
+                    className={`h-8 w-8 rounded-[6px] text-xs font-semibold cursor-pointer transition-colors ${
                       safeCurrentPage === pageNum
-                        ? 'bg-brand-600 text-white shadow-xs'
-                        : 'bg-white border border-neutral-200 dark:bg-[#282828] dark:border-[#383838] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-[#323232]'
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'
                     }`}
                   >
                     {pageNum}

@@ -39,21 +39,24 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    let effective: 'light' | 'dark' = 'light';
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+
+    const apply = () => {
+      const effective: 'light' | 'dark' =
+        theme === 'system' ? (mql.matches ? 'dark' : 'light') : theme;
+      setResolvedTheme(effective);
+      if (effective === 'dark') {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+    };
+
+    apply();
 
     if (theme === 'system') {
-      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      effective = systemDark ? 'dark' : 'light';
-    } else {
-      effective = theme;
-    }
-
-    setResolvedTheme(effective);
-
-    if (effective === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+      mql.addEventListener('change', apply);
+      return () => mql.removeEventListener('change', apply);
     }
   }, [theme]);
 
@@ -85,13 +88,13 @@ export function ThemeToggle({ className = '' }: { className?: string }) {
     <button
       onClick={toggleTheme}
       type="button"
-      className={`p-2 rounded-lg text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white transition-colors cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800 ${className}`}
+      className={`p-2 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-muted)] transition-colors cursor-pointer ${className}`}
       title={`Switch to ${resolvedTheme === 'dark' ? 'Light' : 'Dark'} mode`}
       aria-label="Toggle Dark/Light Mode"
     >
       {resolvedTheme === 'dark' ? (
         <svg
-          className="w-4 h-4 text-amber-400"
+          className="w-4 h-4"
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
@@ -105,7 +108,7 @@ export function ThemeToggle({ className = '' }: { className?: string }) {
         </svg>
       ) : (
         <svg
-          className="w-4 h-4 text-neutral-600"
+          className="w-4 h-4"
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"

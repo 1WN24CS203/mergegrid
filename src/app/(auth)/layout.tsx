@@ -18,16 +18,14 @@ export default function AuthLayout({
             backgroundSize: '40px 40px',
           }}
         />
-        {/* Accent dots */}
-        <div className="absolute top-20 right-20 w-64 h-64 bg-brand-600/10 rounded-full blur-3xl" />
-        <div className="absolute bottom-20 left-20 w-48 h-48 bg-brand-400/8 rounded-full blur-3xl" />
+        {/* Flat hairline panel — no decorative blur glow blobs */}
 
         <div className="relative z-10 max-w-md text-center">
           <div className="flex justify-center mb-8">
             <img src="/logo.png" alt="MergeGrid" className="w-16 h-16 object-contain" />
           </div>
           <h1 className="text-3xl font-bold text-white mb-3 tracking-tight">
-            Merge<span className="text-brand-400">Grid</span>
+            MergeGrid
           </h1>
           <p className="text-neutral-400 text-base leading-relaxed">
             Build together. Compete fairly.<br />

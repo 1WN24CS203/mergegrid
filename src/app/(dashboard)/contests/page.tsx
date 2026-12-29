@@ -2374,7 +2374,7 @@ export default function ContestsPage() {
             <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight">
               Contests &amp; Online Assessments
             </h1>
-            <Badge variant="outline" className="text-xs text-brand-600 dark:text-brand-400 border-brand-200 dark:border-brand-500/30">
+            <Badge variant="outline" className="text-xs text-[var(--text-muted)] border-[var(--border-strong)]">
               Proctored Mode
             </Badge>
           </div>
@@ -2389,7 +2389,7 @@ export default function ContestsPage() {
             onClick={() => syncArenaData(true)}
             loading={isSyncing}
             className="text-xs font-semibold dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300"
-            icon={<RefreshCw className="w-3.5 h-3.5 text-brand-600" />}
+            icon={<RefreshCw className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
           >
             Sync Tests
           </Button>
@@ -2398,7 +2398,7 @@ export default function ContestsPage() {
             <Button
               variant="outline"
               className="text-xs font-semibold dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300"
-              icon={<Users className="w-3.5 h-3.5 text-brand-600" />}
+              icon={<Users className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
             >
               Groups &amp; Circles
             </Button>
@@ -2415,7 +2415,7 @@ export default function ContestsPage() {
               setBufferMinutes(10);
               setShowHostContestModal(true);
             }}
-            className="bg-brand-600 hover:bg-brand-700 text-white font-semibold shadow-sm text-xs"
+            className="bg-[var(--text)] hover:opacity-90 text-[var(--bg)] font-semibold text-xs"
             icon={<Plus className="w-3.5 h-3.5" />}
           >
             Create Assessment
@@ -2437,7 +2437,7 @@ export default function ContestsPage() {
 
         <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
           <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-semibold mb-1">
-            <Calendar className="w-4 h-4 text-brand-500" /> Upcoming
+            <Calendar className="w-4 h-4 text-[var(--text-muted)]" /> Upcoming
           </div>
           <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
             {upcomingContests.length}
@@ -2527,7 +2527,7 @@ export default function ContestsPage() {
                   setBufferMinutes(10);
                   setShowHostContestModal(true);
                 }}
-                className="mt-4 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold"
+                className="mt-4 bg-[var(--text)] hover:opacity-90 text-[var(--bg)] text-xs font-semibold"
                 icon={<Plus className="w-3.5 h-3.5" />}
               >
                 Create Assessment
@@ -2535,18 +2535,19 @@ export default function ContestsPage() {
             )}
           </div>
         ) : (
-          displayedContests.map((c) => {
+          displayedContests.map((c, idx) => {
             const attempt = attemptedContestMap[c.id];
             const creatorOwned = isContestCreator(c);
+            const isPrimaryLiveBadge = c.status === 'live' && idx === 0;
             return (
             <Card
               key={c.id}
-              className="p-5 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838] hover:border-brand-500/50 transition-all shadow-sm"
+              className="p-5 bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--border-strong)] transition-colors"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">
+                    <h3 className="font-bold text-[var(--text)] text-base">
                       {c.title}
                     </h3>
                     {c.status === 'live' && (() => {
@@ -2555,32 +2556,42 @@ export default function ContestsPage() {
                         : Date.parse(c.startTime) + (c.durationMinutes || 60) * 60_000;
                       const hardEnd = baseEnd + Math.max(0, c.bufferMinutes ?? 0) * 60_000;
                       return (
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2 py-0.5 border border-[#FF6230]/50 bg-[#FF6230]/10 text-[#FF6230]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#FF6230] mg-live-dot" />
+                        <span
+                          className={
+                            isPrimaryLiveBadge
+                              ? 'inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2 py-0.5 bg-[var(--accent)] text-[var(--accent-ink)]'
+                              : 'inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2 py-0.5 border border-[var(--border-strong)] text-[var(--text)]'
+                          }
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full mg-live-dot ${
+                              isPrimaryLiveBadge ? 'bg-[var(--accent-ink)]' : 'bg-[var(--text)]'
+                            }`}
+                          />
                           LIVE · {formatCountdown(hardEnd, nowTick)}
                         </span>
                       );
                     })()}
                     {c.status === 'upcoming' && (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2 py-0.5 border border-neutral-300 dark:border-[#373C46] text-neutral-700 dark:text-neutral-300">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2 py-0.5 border border-[var(--border-strong)] text-[var(--text)]">
                         <Clock className="w-3 h-3" />
                         Starts in {formatCountdown(Date.parse(c.startTime), nowTick)}
                       </span>
                     )}
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-950/40 dark:text-brand-300 border border-brand-200 dark:border-brand-900/40">
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-none bg-[var(--surface-muted)] text-[var(--text-muted)] border border-[var(--border)]">
                       {c.mode === 'manual' ? 'Manual Custom' : c.presetLevel || 'Online Assessment'}
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded bg-neutral-100 text-neutral-700 dark:bg-[#202020] dark:text-neutral-300 border border-neutral-200 dark:border-[#383838]">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-none bg-[var(--surface-muted)] text-[var(--text-muted)] border border-[var(--border)]">
                       {c.groupName ? (
                         <>
-                          <Users className="w-3 h-3 text-brand-500" />
+                          <Users className="w-3 h-3 text-[var(--text-muted)]" />
                           {c.targetType === 'selected_friends'
                             ? `Selected in ${c.groupName}`
                             : `Group: ${c.groupName}`}
                         </>
                       ) : (
                         <>
-                          <Globe className="w-3 h-3 text-emerald-500" /> Open to All Users
+                          <Globe className="w-3 h-3 text-[var(--text-muted)]" /> Open to All Users
                         </>
                       )}
                     </span>
@@ -2602,13 +2613,13 @@ export default function ContestsPage() {
                     </span>
                     <span>•</span>
                     <span className="flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-brand-500" />{' '}
+                      <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />{' '}
                       {formatWindowDateTime(c.startTime)} → {formatWindowDateTime(c.endTime || c.startTime)}
                       {(c.bufferMinutes ?? 0) > 0 ? ` (+${c.bufferMinutes}m buffer)` : ''}
                     </span>
                     <span>•</span>
                     <span className="flex items-center gap-1">
-                      <Shuffle className="w-3.5 h-3.5 text-brand-500" />{' '}
+                      <Shuffle className="w-3.5 h-3.5 text-[var(--text-muted)]" />{' '}
                       {c.questionLevels?.length || c.problemIds?.length || 3} Scenario Questions
                       {c.questionLevels && c.questionLevels.length > 0
                         ? ` (${c.questionLevels.join(', ')})`

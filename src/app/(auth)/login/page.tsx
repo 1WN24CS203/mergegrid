@@ -207,7 +207,7 @@ function LoginForm() {
         <div className="flex items-center gap-2">
           <img src="/logo.png" alt="MergeGrid" className="w-8 h-8 object-contain" />
           <span className="text-xl font-bold text-neutral-900">
-            Merge<span className="text-brand-600">Grid</span>
+            MergeGrid
           </span>
         </div>
       </div>
@@ -284,13 +284,13 @@ function LoginForm() {
               type="checkbox"
               checked={rememberMe}
               onChange={(e) => setRememberMe(e.target.checked)}
-              className="w-3.5 h-3.5 rounded border-neutral-300 text-brand-600 focus:ring-brand-500"
+              className="w-3.5 h-3.5 rounded border-neutral-300 accent-neutral-900"
             />
             <span className="text-xs text-neutral-600">Remember me (keep signed in)</span>
           </label>
           <Link
             href="/forgot-password"
-            className="text-xs text-brand-600 hover:text-brand-700 transition-colors"
+            className="text-xs text-neutral-700 hover:text-neutral-900 underline transition-colors"
           >
             Forgot password?
           </Link>
@@ -305,7 +305,7 @@ function LoginForm() {
         Don&apos;t have an account?{' '}
         <Link
           href="/register"
-          className="text-brand-600 hover:text-brand-700 font-semibold transition-colors"
+          className="text-neutral-900 hover:underline font-semibold transition-colors"
         >
           Create account
         </Link>

@@ -156,7 +156,7 @@ export default function RegisterPage() {
         <div className="flex items-center gap-2">
           <img src="/logo.png" alt="MergeGrid" className="w-8 h-8 object-contain" />
           <span className="text-xl font-bold text-neutral-900">
-            Merge<span className="text-brand-600">Grid</span>
+            MergeGrid
           </span>
         </div>
       </div>
@@ -262,15 +262,15 @@ export default function RegisterPage() {
             type="checkbox"
             checked={agreed}
             onChange={(e) => setAgreed(e.target.checked)}
-            className="w-3.5 h-3.5 mt-0.5 rounded border-neutral-300 text-brand-600 focus:ring-brand-500"
+            className="w-3.5 h-3.5 mt-0.5 rounded border-neutral-300 accent-neutral-900"
           />
           <span className="text-xs text-neutral-600 leading-relaxed">
             I agree to the{' '}
-            <Link href="/terms" className="text-brand-600 hover:text-brand-700 underline">
+            <Link href="/terms" className="text-neutral-900 hover:underline font-medium">
               Terms of Service
             </Link>{' '}
             and{' '}
-            <Link href="/privacy" className="text-brand-600 hover:text-brand-700 underline">
+            <Link href="/privacy" className="text-neutral-900 hover:underline font-medium">
               Privacy Policy
             </Link>
           </span>
@@ -285,7 +285,7 @@ export default function RegisterPage() {
         Already have an account?{' '}
         <Link
           href="/login"
-          className="text-brand-600 hover:text-brand-700 font-medium transition-colors"
+          className="text-neutral-900 hover:underline font-medium transition-colors"
         >
           Sign in
         </Link>

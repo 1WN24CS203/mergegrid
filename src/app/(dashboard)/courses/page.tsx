@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -147,6 +147,51 @@ export default function MicroCoursesPage() {
   }, [course.slug, course.programId]);
 
   const [selectedModuleId, setSelectedModuleId] = useState<IterationTrackId | 'ALL'>('ALL');
+  const [courseScrollRatio, setCourseScrollRatio] = useState(0);
+  const courseViewRef = useRef<HTMLDivElement | null>(null);
+  const moduleRailRef = useRef<HTMLDivElement | null>(null);
+
+  // Mixed-direction scroll (courses page ONLY): vertical scroll drives the 3px reading
+  // progress bar AND advances the horizontal module card rail proportionally.
+  useEffect(() => {
+    if (!selectedCourseSlug || activeProblem || activeGateCourse || activeCbtExam) {
+      setCourseScrollRatio(0);
+      return;
+    }
+
+    const container = courseViewRef.current;
+    const scrollParent = container?.closest('main') || window;
+
+    const handleScroll = () => {
+      let scrollTop = 0;
+      let maxScroll = 1;
+
+      if (scrollParent instanceof HTMLElement) {
+        scrollTop = scrollParent.scrollTop;
+        maxScroll = Math.max(1, scrollParent.scrollHeight - scrollParent.clientHeight);
+      } else {
+        scrollTop = window.scrollY;
+        maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      }
+
+      const ratio = Math.max(0, Math.min(1, scrollTop / maxScroll));
+      setCourseScrollRatio(ratio);
+
+      const rail = moduleRailRef.current;
+      if (rail) {
+        const maxRailScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
+        rail.scrollLeft = ratio * maxRailScroll;
+      }
+    };
+
+    handleScroll();
+    scrollParent.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleScroll);
+    return () => {
+      scrollParent.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+    };
+  }, [selectedCourseSlug, activeProblem, activeGateCourse, activeCbtExam, selectedModuleId]);
   const [difficultyFilter, setDifficultyFilter] = useState<'ALL' | 'Easy' | 'Medium' | 'Hard'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SOLVED' | 'TODO'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -869,7 +914,7 @@ export default function MicroCoursesPage() {
     const coursePct = totalCourseQs > 0 ? Math.round((solvedCourseQs / totalCourseQs) * 100) : 0;
 
     return (
-      <div className="dark space-y-6">
+      <div className="dark space-y-6 bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] p-4 sm:p-6">
         {/* Top Breadcrumb + Quick Course Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1614,7 +1659,7 @@ export default function MicroCoursesPage() {
     const cpPct = totalCpProblems > 0 ? Math.round((totalCpSolved / totalCpProblems) * 100) : 0;
 
     return (
-      <div className="dark space-y-6">
+      <div className="dark space-y-6 bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] p-4 sm:p-6">
         {/* Global Micro-Courses Hub Header (Applies to ALL Micro-Courses: DSA + GATE + Community) */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#30363D] bg-[#121720] px-5 py-4">
           <div className="space-y-1">
@@ -2650,7 +2695,17 @@ export default function MicroCoursesPage() {
   const activeModuleSolved = activeModuleProblems.filter((p) => solvedIds.has(p.id)).length;
 
   return (
-    <div className="dark space-y-6">
+    <div ref={courseViewRef} className="dark space-y-6 bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] p-4 sm:p-6">
+      {/* Thin 3px reading progress bar — no percentage text, tracks vertical scroll */}
+      <div
+        aria-hidden="true"
+        className="sticky top-0 z-30 -mx-4 sm:-mx-6 -mt-4 sm:-mt-6 h-[3px] bg-[var(--border)] overflow-hidden"
+      >
+        <div
+          className="h-full bg-[var(--accent)]"
+          style={{ width: `${Math.round(courseScrollRatio * 100)}%` }}
+        />
+      </div>
       {/* Top Breadcrumb Back to Course Hub */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -2812,23 +2867,27 @@ export default function MicroCoursesPage() {
         </div>
       </Card>
 
-      {/* 8 Sub-Module Tiles */}
+      {/* Sequential Horizontal Module Rail (advances proportionally as you scroll vertically) */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-[#8B949E]">
-            Modules in This Series (Click Any Tile to Inspect Detail)
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Sequential Modules ({course.modules.length}) · Scroll vertically to advance rail
           </h2>
           {selectedModuleId !== 'ALL' && (
             <button
               onClick={() => setSelectedModuleId('ALL')}
-              className="text-xs text-sky-400 hover:underline cursor-pointer"
+              className="text-xs font-mono text-[var(--text)] hover:underline cursor-pointer"
             >
               Show All {course.totalProblems} Problems
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div
+          ref={moduleRailRef}
+          aria-label="Course module sequence"
+          className="flex gap-3 overflow-x-auto pb-2 snap-x snap-mandatory"
+        >
           {course.modules.map((mod) => {
             const modProblems = course.problems.filter((p) => p.moduleId === mod.id);
             const modSolved = modProblems.filter((p) => solvedIds.has(p.id)).length;
@@ -2840,28 +2899,28 @@ export default function MicroCoursesPage() {
                 onClick={() =>
                   setSelectedModuleId((prev) => (prev === mod.id ? 'ALL' : mod.id))
                 }
-                className={`text-left rounded-xl border p-3.5 transition-all cursor-pointer ${
+                className={`shrink-0 w-[260px] snap-start text-left rounded-none border p-3.5 transition-colors cursor-pointer ${
                   isSelected
-                    ? 'border-sky-500 bg-sky-500/10 shadow-sm shadow-sky-500/10'
-                    : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+                    ? 'border-[var(--text)] bg-[var(--surface-muted)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="font-mono text-[11px] font-semibold text-sky-400">
+                  <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)]">
                     MODULE {String(mod.order).padStart(2, '0')}
                   </span>
                   <span
                     className={`font-mono text-[11px] font-medium ${
-                      modSolved === mod.problemCount ? 'text-emerald-400' : 'text-[#8B949E]'
+                      modSolved === mod.problemCount ? 'text-[var(--mg-pass)]' : 'text-[var(--text-subtle)]'
                     }`}
                   >
                     {modSolved}/{mod.problemCount}
                   </span>
                 </div>
-                <div className="text-sm font-semibold text-white line-clamp-1">
+                <div className="text-sm font-semibold text-[var(--text)] line-clamp-1">
                   {mod.title}
                 </div>
-                <div className="mt-1 text-xs text-[#8B949E] line-clamp-2">
+                <div className="mt-1 text-xs text-[var(--text-muted)] line-clamp-2">
                   {mod.iterationFocus}
                 </div>
               </button>

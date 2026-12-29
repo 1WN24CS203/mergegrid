@@ -369,14 +369,14 @@ export default function LeaderboardPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight">
+          <h1 className="text-2xl font-bold text-[var(--text)] tracking-tight">
             Developer Leaderboard
           </h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1 flex items-center gap-2">
+          <p className="text-sm text-[var(--text-muted)] mt-1 flex items-center gap-2">
             <span>Live rankings of coders, practice circles, and collegiate guilds.</span>
             {realtimeLive && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 border border-[#FF6230]/40 text-[#FF6230]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#FF6230] mg-live-dot" /> Realtime
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 border border-[var(--border-strong)] text-[var(--text)]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--text)] mg-live-dot" /> Realtime
               </span>
             )}
           </p>
@@ -432,16 +432,16 @@ export default function LeaderboardPage() {
             </Card>
 
             {/* Rank 1 */}
-            <Card className="p-6 text-center order-1 md:order-2 border-amber-300 dark:border-amber-500/40 bg-gradient-to-b from-amber-50/60 to-white dark:from-[#332a1e] dark:to-[#282828] shadow-md relative">
-              <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-amber-500 text-white font-bold text-[10px] uppercase tracking-wider flex items-center gap-1 shadow-sm">
+            <Card className="p-6 text-center order-1 md:order-2 border-[var(--border-strong)] bg-[var(--surface)] relative">
+              <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-none bg-[var(--text)] text-[var(--bg)] font-bold text-[10px] uppercase tracking-wider flex items-center gap-1">
                 <Trophy className="w-3 h-3" /> Campus Leader
               </div>
-              <div className="w-12 h-12 rounded-full bg-amber-400 text-neutral-950 font-extrabold mx-auto flex items-center justify-center text-base mb-2 shadow-inner">
+              <div className="w-12 h-12 rounded-none bg-[var(--surface-muted)] border border-[var(--border-strong)] text-[var(--text)] font-extrabold mx-auto flex items-center justify-center text-base mb-2">
                 #1
               </div>
-              <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">{col1.college}</h3>
-              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">{col1.points} pts</p>
-              <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold mt-1 flex items-center justify-center gap-1">
+              <h3 className="font-bold text-[var(--text)] text-base">{col1.college}</h3>
+              <p className="text-2xl font-black text-[var(--text)] mt-1">{col1.points} pts</p>
+              <p className="text-xs text-[var(--text-muted)] font-semibold mt-1 flex items-center justify-center gap-1">
                 <TrendingUp className="w-3.5 h-3.5" /> {col1.weeklyGrowth}
               </p>
             </Card>
@@ -469,18 +469,18 @@ export default function LeaderboardPage() {
             </Card>
 
             {/* Rank 1 Group */}
-            <Card className="p-6 text-center order-1 md:order-2 border-amber-300 dark:border-amber-500/40 bg-gradient-to-b from-amber-50/60 to-white dark:from-[#332a1e] dark:to-[#282828] shadow-md relative">
-              <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-amber-500 text-white font-bold text-[10px] uppercase tracking-wider flex items-center gap-1 shadow-sm">
+            <Card className="p-6 text-center order-1 md:order-2 border-[var(--border-strong)] bg-[var(--surface)] relative">
+              <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-none bg-[var(--text)] text-[var(--bg)] font-bold text-[10px] uppercase tracking-wider flex items-center gap-1">
                 <Trophy className="w-3 h-3" /> Top Practice Circle
               </div>
-              <div className="w-12 h-12 rounded-full bg-amber-400 text-neutral-950 font-extrabold mx-auto flex items-center justify-center text-base mb-2 shadow-inner">
+              <div className="w-12 h-12 rounded-none bg-[var(--surface-muted)] border border-[var(--border-strong)] text-[var(--text)] font-extrabold mx-auto flex items-center justify-center text-base mb-2">
                 #1
               </div>
-              <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">{group1.name}</h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              <h3 className="font-bold text-[var(--text)] text-base">{group1.name}</h3>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
                 {group1.type === 'friends' ? 'Friends Group' : 'Official Guild'} • Leader: {group1.leaderName}
               </p>
-              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-2">{group1.reputation} Pts</p>
+              <p className="text-2xl font-black text-[var(--text)] mt-2">{group1.reputation} Pts</p>
             </Card>
 
             {/* Rank 3 Group */}
@@ -506,16 +506,16 @@ export default function LeaderboardPage() {
             </Card>
 
             {/* Rank 1 Individual */}
-            <Card className="p-6 text-center order-1 md:order-2 border-amber-300 dark:border-amber-500/40 bg-gradient-to-b from-amber-50/60 to-white dark:from-[#332a1e] dark:to-[#282828] shadow-md relative">
-              <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-amber-500 text-white font-bold text-[10px] uppercase tracking-wider flex items-center gap-1 shadow-sm">
+            <Card className="p-6 text-center order-1 md:order-2 border-[var(--border-strong)] bg-[var(--surface)] relative">
+              <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-none bg-[var(--text)] text-[var(--bg)] font-bold text-[10px] uppercase tracking-wider flex items-center gap-1">
                 <Trophy className="w-3 h-3" /> Season Leader
               </div>
-              <div className="w-12 h-12 rounded-full bg-amber-400 text-neutral-950 font-extrabold mx-auto flex items-center justify-center text-base mb-2 shadow-inner">
+              <div className="w-12 h-12 rounded-none bg-[var(--surface-muted)] border border-[var(--border-strong)] text-[var(--text)] font-extrabold mx-auto flex items-center justify-center text-base mb-2">
                 #1
               </div>
-              <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">{user1.name}</h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono mt-0.5">@{user1.username} • {user1.college}</p>
-              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-2">{user1.reputation} Rep</p>
+              <h3 className="font-bold text-[var(--text)] text-base">{user1.name}</h3>
+              <p className="text-xs text-[var(--text-muted)] font-mono mt-0.5">@{user1.username} • {user1.college}</p>
+              <p className="text-2xl font-black text-[var(--text)] mt-2">{user1.reputation} Rep</p>
             </Card>
 
             {/* Rank 3 Individual */}
@@ -584,7 +584,7 @@ export default function LeaderboardPage() {
                 <tr>
                   <td colSpan={5} className="py-12 text-center text-neutral-500 dark:text-neutral-400 text-xs">
                     No groups registered yet.{' '}
-                    <Link href="/groups" className="text-brand-600 dark:text-brand-400 font-bold underline ml-1">
+                    <Link href="/groups" className="text-[var(--text)] font-bold underline ml-1">
                       Create a Friends Group or Campus Guild
                     </Link>
                   </td>
@@ -616,7 +616,7 @@ export default function LeaderboardPage() {
                     <td className="py-3.5 px-4 text-neutral-600 dark:text-neutral-400 font-mono text-xs">
                       {grp.membersCount} {grp.membersCount === 1 ? 'Coder' : 'Coders'}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-bold text-brand-600 dark:text-brand-400 font-mono">
+                    <td className="py-3.5 px-4 text-right font-bold text-[var(--text)] font-mono">
                       {grp.reputation.toLocaleString()} pts
                     </td>
                   </tr>
@@ -630,31 +630,31 @@ export default function LeaderboardPage() {
                     if (el) rowRefs.current.set(`usr:${usr.username}`, el);
                     else rowRefs.current.delete(`usr:${usr.username}`);
                   }}
-                  className={`hover:bg-neutral-50/70 dark:hover:bg-[#1B1E23] border-b border-neutral-200 dark:border-[#252930] ${
-                    usr.isCurrentUser ? 'bg-[#FF6230]/10 font-semibold' : ''
+                  className={`hover:bg-[var(--surface-muted)]/60 border-b border-[var(--border)] ${
+                    usr.isCurrentUser ? 'bg-[var(--surface-muted)] border-l-4 border-l-[var(--accent)] font-semibold' : ''
                   }`}
                 >
-                  <td className="py-3.5 px-4 text-center font-bold font-mono text-neutral-700 dark:text-neutral-300">
+                  <td className="py-3.5 px-4 text-center font-bold font-mono text-[var(--text)]">
                     #{usr.rank}
                   </td>
                   <td className="py-3.5 px-4">
-                    <div className="font-semibold text-neutral-900 dark:text-[#eff1f6] flex items-center gap-2">
+                    <div className="font-semibold text-[var(--text)] flex items-center gap-2">
                       <span>{usr.name}</span>
                       {usr.isCurrentUser && (
-                        <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-brand-600 text-white">
+                        <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-none bg-[var(--accent)] text-[var(--accent-ink)]">
                           You
                         </span>
                       )}
                     </div>
-                    <div className="text-xs text-neutral-400 dark:text-neutral-500 font-mono">@{usr.username}</div>
+                    <div className="text-xs text-[var(--text-subtle)] font-mono">@{usr.username}</div>
                   </td>
-                  <td className="py-3.5 px-4 text-neutral-600 dark:text-neutral-400 text-xs">
+                  <td className="py-3.5 px-4 text-[var(--text-muted)] text-xs">
                     {usr.college}
                   </td>
-                  <td className="py-3.5 px-4 text-amber-600 dark:text-amber-400 font-mono text-xs font-semibold">
-                    🔥 {usr.streak} {usr.streak === 1 ? 'Day' : 'Days'}
+                  <td className="py-3.5 px-4 text-[var(--text)] font-mono text-xs font-semibold">
+                    {usr.streak} {usr.streak === 1 ? 'Day' : 'Days'}
                   </td>
-                  <td className="py-3.5 px-4 text-right font-bold text-brand-600 dark:text-brand-400 font-mono">
+                  <td className="py-3.5 px-4 text-right font-bold text-[var(--text)] font-mono">
                     {usr.reputation.toLocaleString()}
                   </td>
                 </tr>

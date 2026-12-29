@@ -40,18 +40,18 @@ export function Topbar() {
   };
 
   return (
-    <header className="h-14 shrink-0 bg-white dark:bg-[#202020] border-b border-neutral-200 dark:border-[#2e2e2e] flex items-center gap-3 px-4 sm:px-6">
+    <header className="h-14 shrink-0 bg-[var(--surface)] border-b border-[var(--border)] flex items-center gap-3 px-4 sm:px-6">
       {/* Mobile menu toggle */}
       <button
         onClick={() => setMobileOpen(true)}
-        className="lg:hidden text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-white transition-colors cursor-pointer"
+        className="lg:hidden text-[var(--text-muted)] hover:text-[var(--text)] transition-colors cursor-pointer"
         aria-label="Toggle Navigation Menu"
       >
         <Menu className="w-5 h-5" />
       </button>
 
       {/* Page title */}
-      <h1 className="text-base font-semibold text-neutral-900 dark:text-[#eff1f6] truncate">{title}</h1>
+      <h1 className="text-base font-semibold text-[var(--text)] truncate">{title}</h1>
 
       {/* Spacer */}
       <div className="flex-1" />
@@ -59,17 +59,17 @@ export function Topbar() {
       {/* Search */}
       <form
         onSubmit={handleSearch}
-        className="hidden sm:flex items-center gap-2 bg-neutral-100 dark:bg-[#282828] border border-transparent dark:border-[#383838] rounded-lg px-3 h-8 w-64 hover:bg-neutral-150 dark:hover:bg-[#303030] transition-colors group"
+        className="hidden sm:flex items-center gap-2 bg-[var(--surface-muted)] border border-[var(--border)] rounded-[6px] px-3 h-8 w-64 transition-colors group"
       >
-        <Search className="w-3.5 h-3.5 text-neutral-400 group-hover:text-neutral-500" />
+        <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
         <input
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search problems, topics..."
-          className="bg-transparent text-sm text-neutral-700 dark:text-neutral-200 placeholder-neutral-400 outline-none w-full"
+          className="bg-transparent text-sm text-[var(--text)] placeholder-[var(--text-subtle)] outline-none w-full"
         />
-        <kbd className="hidden md:inline-flex text-[10px] text-neutral-400 dark:text-neutral-500 bg-white dark:bg-[#202020] border border-neutral-200 dark:border-[#383838] rounded px-1.5 py-0.5 font-mono">
+        <kbd className="hidden md:inline-flex text-[10px] text-[var(--text-muted)] bg-[var(--surface)] border border-[var(--border)] rounded px-1.5 py-0.5 font-mono">
           ↵
         </kbd>
       </form>
@@ -80,7 +80,7 @@ export function Topbar() {
       {/* Notifications bell */}
       <Link
         href="/notifications"
-        className="relative text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-white transition-colors p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-[#282828]"
+        className="relative text-[var(--text-muted)] hover:text-[var(--text)] transition-colors p-1.5 rounded-[6px] hover:bg-[var(--surface-muted)]"
         title="View Notifications"
       >
         <Bell className="w-5 h-5" />

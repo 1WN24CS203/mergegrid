@@ -65,7 +65,7 @@ export default function ForgotPasswordPage() {
         <div className="flex items-center gap-2">
           <img src="/logo.png" alt="MergeGrid" className="w-8 h-8 object-contain" />
           <span className="text-xl font-bold text-neutral-900">
-            Merge<span className="text-brand-600">Grid</span>
+            MergeGrid
           </span>
         </div>
       </div>

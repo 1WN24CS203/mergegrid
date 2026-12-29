@@ -24,9 +24,9 @@ export function Card({
   return (
     <div
       className={cn(
-        'bg-white dark:bg-[#202020] rounded-xl border border-neutral-200 dark:border-[#2e2e2e]',
-        'shadow-xs text-neutral-900 dark:text-[#eff1f6]',
-        hover && 'transition-all duration-200 hover:shadow-md hover:border-neutral-300 dark:hover:border-[#3e3e3e] cursor-pointer',
+        'bg-[var(--surface)] rounded-none border border-[var(--border)]',
+        'text-[var(--text)]',
+        hover && 'transition-colors duration-150 hover:border-[var(--border-strong)] cursor-pointer',
         paddingStyles[padding],
         className
       )}

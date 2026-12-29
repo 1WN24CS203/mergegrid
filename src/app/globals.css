@@ -15,14 +15,30 @@
   --mg-border: #d8d5cc;
   --mg-border-strong: #bdb9ae;
   --mg-ink: #0d0e10;
-  --mg-ink-muted: #4e5057;
-  --mg-ink-subtle: #6e7078;
+  --mg-ink-muted: #4a4c53;
+  --mg-ink-subtle: #5c5f67;
 
-  /* Reserved signal accent: used for rank, score, solved, live & primary CTA */
+  /* Reserved signal accent: at most ONE element per screen */
   --mg-signal: #ff5722;
   --mg-signal-hover: #e64a19;
+  --mg-signal-ink: #0d0e10; /* 6.10:1 on #ff5722 (WCAG AA) */
+  --mg-signal-text: #c73c12; /* 4.67:1 on #f5f4f0, 5.14:1 on #fff (WCAG AA) */
   --mg-signal-tint: rgba(255, 87, 34, 0.12);
-  --mg-signal-border: rgba(255, 87, 34, 0.42);
+  --mg-signal-border: rgba(255, 87, 34, 0.48);
+
+  /* Semantic aliases */
+  --bg: var(--mg-paper);
+  --surface: var(--mg-surface);
+  --surface-muted: var(--mg-surface-muted);
+  --text: var(--mg-ink);
+  --text-muted: var(--mg-ink-muted);
+  --text-subtle: var(--mg-ink-subtle);
+  --border: var(--mg-border);
+  --border-strong: var(--mg-border-strong);
+  --accent: var(--mg-signal);
+  --accent-hover: var(--mg-signal-hover);
+  --accent-ink: var(--mg-signal-ink);
+  --accent-text: var(--mg-signal-text);
 
   /* Semantic verdicts */
   --mg-pass: #15803d;
@@ -45,12 +61,14 @@
   --mg-border-strong: #373c46;
   --mg-ink: #f3f2ee;
   --mg-ink-muted: #a6a8ad;
-  --mg-ink-subtle: #787b84;
+  --mg-ink-subtle: #8e929b; /* 5.81:1 on #141619, 6.19:1 on #0d0e10 (WCAG AA) */
 
   --mg-signal: #ff6230;
   --mg-signal-hover: #ff7a4d;
+  --mg-signal-ink: #0d0e10; /* 6.48:1 on #ff6230 (WCAG AA) */
+  --mg-signal-text: #ff7a4d; /* 7.03:1 on #141619, 7.49:1 on #0d0e10 (WCAG AA) */
   --mg-signal-tint: rgba(255, 98, 48, 0.14);
-  --mg-signal-border: rgba(255, 98, 48, 0.48);
+  --mg-signal-border: rgba(255, 98, 48, 0.52);
 
   --mg-pass: #4ade80;
   --mg-pass-tint: rgba(74, 222, 128, 0.12);
@@ -75,17 +93,17 @@
   --color-brand-800: #c73c12;
   --color-brand-900: #8a280a;
 
-  /* Ink / Paper Neutrals */
-  --color-neutral-50: var(--mg-paper);
-  --color-neutral-100: var(--mg-surface-muted);
-  --color-neutral-200: var(--mg-border);
-  --color-neutral-300: var(--mg-border-strong);
-  --color-neutral-400: var(--mg-ink-subtle);
-  --color-neutral-500: var(--mg-ink-muted);
-  --color-neutral-600: var(--mg-ink-muted);
-  --color-neutral-700: var(--mg-ink);
-  --color-neutral-800: var(--mg-ink);
-  --color-neutral-900: var(--mg-ink);
+  /* Fixed light-to-dark neutral ramp (never inverted in .dark to prevent white-on-white bugs) */
+  --color-neutral-50: #f5f4f0;
+  --color-neutral-100: #eceae3;
+  --color-neutral-200: #d8d5cc;
+  --color-neutral-300: #bdb9ae;
+  --color-neutral-400: #8e929b;
+  --color-neutral-500: #5c5f67;
+  --color-neutral-600: #4a4c53;
+  --color-neutral-700: #2e323b;
+  --color-neutral-800: #1b1e23;
+  --color-neutral-900: #0d0e10;
 
   /* Semantic Status */
   --color-success-50: var(--mg-pass-tint);
@@ -210,24 +228,58 @@ textarea:not(.mg-code-textarea) {
 .dark .mg-tok-operator { color: #95d5e6; }
 .dark .mg-tok-plain { color: #f0efe9; }
 
-/* Instant bracket-match highlight (no transition) */
+/* Instant bracket-match highlight (no transition, monochrome to preserve single-accent budget) */
 .mg-bracket-match {
-  background-color: var(--mg-signal-tint);
-  outline: 1px solid var(--mg-signal);
-  color: var(--mg-signal);
+  background-color: var(--surface-muted);
+  outline: 1px solid var(--text);
+  color: var(--text);
   font-weight: 700;
 }
 
-/* Real monospace block cursor (hard step-end blink, never smooth fade) */
+/* Real monospace block cursor (hard step-end blink, monochrome so hero keeps exactly 1 accent) */
 @keyframes mg-blink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0; }
 }
 
 .mg-block-cursor {
-  background-color: var(--mg-signal);
-  opacity: 0.85;
+  background-color: var(--text);
+  opacity: 0.78;
   animation: mg-blink 1s step-end infinite;
+}
+
+/* First-visit staged arrival intro for landing hero background word ONLY (~400ms) */
+@keyframes mg-intro-word {
+  0% {
+    opacity: 0;
+    transform: translate(-18px, 14px) rotate(-90deg);
+  }
+  100% {
+    opacity: 0.055;
+    transform: translate(0, 0) rotate(-90deg);
+  }
+}
+
+.mg-intro-word {
+  opacity: 0.055;
+  transform: rotate(-90deg);
+}
+
+.mg-intro-word-animate {
+  animation: mg-intro-word 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mg-intro-word-animate {
+    animation: none !important;
+    opacity: 0.055;
+    transform: rotate(-90deg);
+  }
+  .mg-live-dot,
+  .mg-block-cursor,
+  .mg-verdict-snap {
+    animation: none !important;
+  }
 }
 
 /* Genuine LIVE contest dot (slow 2s opacity pulse, no bounce) */
@@ -287,6 +339,6 @@ textarea:not(.mg-code-textarea) {
 
 /* Selection */
 ::selection {
-  background-color: var(--mg-signal-tint);
-  color: var(--mg-ink);
+  background-color: var(--surface-muted);
+  color: var(--text);
 }
