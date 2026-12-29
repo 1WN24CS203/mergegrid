@@ -62,6 +62,7 @@ import { createClient } from '@/lib/supabase/client';
 import {
   buildSubTopicCbtExam,
   buildTopicCbtExam,
+  COMPETITIVE_CODING_COURSES,
   CourseModule,
   CourseProblem,
   DSA_DATA_STRUCTURES_COURSES,
@@ -122,7 +123,7 @@ const difficultyStyles: Record<CourseProblem['difficulty'], string> = {
 
 export default function MicroCoursesPage() {
   const { toast } = useToast();
-  const [selectedProgram, setSelectedProgram] = useState<'dsa-root-to-high' | 'gate-cse-2027' | 'oa-aptitude-speed'>('dsa-root-to-high');
+  const [selectedProgram, setSelectedProgram] = useState<'dsa-root-to-high' | 'gate-cse-2027' | 'oa-aptitude-speed' | 'competitive-coding'>('dsa-root-to-high');
   const [dsaCategoryFilter, setDsaCategoryFilter] = useState<'ALL' | 'SERIES' | 'JAVA' | 'CHALLENGE'>('ALL');
   const [gateExamDate, setGateExamDate] = useState(DEFAULT_GATE_EXAM_DATE);
   const [isEditingGateDate, setIsEditingGateDate] = useState(false);
@@ -137,10 +138,12 @@ export default function MicroCoursesPage() {
     () => MICRO_COURSES.find((c) => c.slug === selectedCourseSlug) || MICRO_COURSES[0],
     [selectedCourseSlug]
   );
-  const courseNumber = useMemo(
-    () => MICRO_COURSES.findIndex((c) => c.slug === course.slug) + 1,
-    [course.slug]
-  );
+  const courseNumber = useMemo(() => {
+    if (course.programId === 'competitive-coding') {
+      return COMPETITIVE_CODING_COURSES.findIndex((c) => c.slug === course.slug) + 1;
+    }
+    return MICRO_COURSES.findIndex((c) => c.slug === course.slug) + 1;
+  }, [course.slug, course.programId]);
 
   const [selectedModuleId, setSelectedModuleId] = useState<IterationTrackId | 'ALL'>('ALL');
   const [difficultyFilter, setDifficultyFilter] = useState<'ALL' | 'Easy' | 'Medium' | 'Hard'>('ALL');
@@ -235,7 +238,8 @@ export default function MicroCoursesPage() {
   useEffect(() => {
     try {
       const savedSlug = localStorage.getItem(COURSE_SLUG_STORAGE_KEY);
-      const savedCourse = savedSlug ? DSA_DATA_STRUCTURES_COURSES.find((c) => c.slug === savedSlug) : undefined;
+      const codingCatalog = [...DSA_DATA_STRUCTURES_COURSES, ...COMPETITIVE_CODING_COURSES];
+      const savedCourse = savedSlug ? codingCatalog.find((c) => c.slug === savedSlug) : undefined;
       const savedLang = localStorage.getItem(COURSE_LANG_STORAGE_KEY) as SupportedLanguage | null;
       if (savedLang && JUDGE_LANGUAGE_OPTIONS.some((o) => o.id === savedLang)) {
         setSelectedLang(savedLang);
@@ -244,7 +248,7 @@ export default function MicroCoursesPage() {
       let resumeProb: CourseProblem | undefined;
       let resumeCourse = savedCourse;
       if (savedActiveId) {
-        for (const c of DSA_DATA_STRUCTURES_COURSES) {
+        for (const c of codingCatalog) {
           const found = c.problems.find((p) => p.id === savedActiveId);
           if (found) {
             resumeProb = found;
@@ -426,6 +430,8 @@ export default function MicroCoursesPage() {
       const target = MICRO_COURSES.find((c) => c.slug === slug);
       if (target?.programId === 'gate-cse-2027') {
         setSelectedProgram('gate-cse-2027');
+      } else if (target?.programId === 'competitive-coding') {
+        setSelectedProgram('competitive-coding');
       } else if (target?.programId === 'dsa-root-to-high') {
         setSelectedProgram('dsa-root-to-high');
       }
@@ -680,6 +686,19 @@ export default function MicroCoursesPage() {
       openProblem(course.problems[nextIdx]);
     }
   };
+
+  const totalCpProblems = useMemo(
+    () => COMPETITIVE_CODING_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
+    []
+  );
+  const totalCpSolved = useMemo(
+    () =>
+      COMPETITIVE_CODING_COURSES.reduce(
+        (acc, mc) => acc + mc.problems.filter((p) => solvedIds.has(p.id)).length,
+        0
+      ),
+    [solvedIds]
+  );
 
   const totalDsaProblems = useMemo(
     () => DSA_DATA_STRUCTURES_COURSES.reduce((acc, mc) => acc + mc.totalProblems, 0),
@@ -1574,6 +1593,7 @@ export default function MicroCoursesPage() {
   // =========================================================================
   if (!selectedCourseSlug) {
     const dsaPct = totalDsaProblems > 0 ? Math.round((totalDsaSolved / totalDsaProblems) * 100) : 0;
+    const cpPct = totalCpProblems > 0 ? Math.round((totalCpSolved / totalCpProblems) * 100) : 0;
 
     return (
       <div className="dark space-y-6">
@@ -1695,7 +1715,7 @@ export default function MicroCoursesPage() {
         </Card>
 
         {/* Top-Level Master Course Cards */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {/* Master Course 1: DSA From Root to Peak */}
           <button
             onClick={() => setSelectedProgram('dsa-root-to-high')}
@@ -1820,6 +1840,49 @@ export default function MicroCoursesPage() {
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-teal-400 to-sky-400"
                   style={{ width: '100%' }}
+                />
+              </div>
+            </div>
+          </button>
+
+          {/* Master Course 4: Competitive Coding Arena */}
+          <button
+            onClick={() => setSelectedProgram('competitive-coding')}
+            className={`text-left rounded-2xl border p-5 transition-all cursor-pointer ${
+              selectedProgram === 'competitive-coding'
+                ? 'border-amber-500 bg-gradient-to-br from-[#2A1C0E] via-[#161B22] to-[#0D1117] shadow-lg shadow-amber-500/10'
+                : 'border-[#30363D] bg-[#161B22] hover:border-[#484F58]'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300 gap-1">
+                    <Trophy className="h-3.5 w-3.5" />
+                    COURSE 04 · COMPETITIVE CODING
+                  </Badge>
+                  <Badge className="border-orange-500/30 bg-orange-500/15 text-orange-300 font-mono text-[11px]">
+                    Contest Track
+                  </Badge>
+                </div>
+                <h2 className="text-xl font-extrabold text-white">Competitive Coding Mastery</h2>
+                <p className="text-xs text-[#8B949E] leading-relaxed">
+                  Contest-grade speed &amp; optimization: Number Theory, Modular Math, Bitmasks, Binary Search on Answer, Sweep Line, DP, DSU, Dijkstra &amp; Inversion Counts.
+                </p>
+              </div>
+              <Badge className="shrink-0 border-amber-500/30 bg-amber-500/15 text-amber-300 font-mono">
+                {totalCpSolved}/{totalCpProblems}
+              </Badge>
+            </div>
+            <div className="mt-4 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-[#8B949E]">
+                <span>{COMPETITIVE_CODING_COURSES.length} CP Modules • {totalCpProblems} Problems</span>
+                <span className="text-amber-300 font-semibold">{cpPct}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500"
+                  style={{ width: `${cpPct}%` }}
                 />
               </div>
             </div>
@@ -2118,6 +2181,128 @@ export default function MicroCoursesPage() {
           </div>
         ) : selectedProgram === 'oa-aptitude-speed' ? (
           <AptitudeCourseHub />
+        ) : selectedProgram === 'competitive-coding' ? (
+          <div className="space-y-5 rounded-2xl border border-amber-500/30 bg-[#14110D] p-5 sm:p-6">
+            {/* Competitive Coding Header */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-[#30363D] pb-5">
+              <div className="space-y-2 max-w-3xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="border-amber-500/40 bg-amber-500/15 text-amber-300 gap-1">
+                    <Trophy className="h-3.5 w-3.5" />
+                    Competitive Coding Arena
+                  </Badge>
+                  <Badge className="border-orange-500/30 bg-orange-500/15 text-orange-300 text-[11px]">
+                    Codeforces · ICPC · Div 2/3 Patterns
+                  </Badge>
+                  <Badge className="border-[#30363D] bg-[#161B22] text-[#C9D1D9] font-mono text-[11px]">
+                    {COMPETITIVE_CODING_COURSES.length} Modules • {totalCpProblems} Problems
+                  </Badge>
+                </div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-white">
+                  Competitive Coding Path (Number Theory to DSU &amp; Shortest Paths)
+                </h1>
+                <p className="text-sm text-[#8B949E]">
+                  Build fast contest intuition with executable visible + hidden test suites across modular arithmetic, bitmasks, parametric binary search, sweep lines, DP, DSU, Dijkstra &amp; inversion counting.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    for (const mc of COMPETITIVE_CODING_COURSES) {
+                      const todo = mc.problems.find((p) => !solvedIds.has(p.id));
+                      if (todo) {
+                        handleCourseSelect(mc.slug);
+                        openProblem(todo);
+                        return;
+                      }
+                    }
+                    handleCourseSelect(COMPETITIVE_CODING_COURSES[0].slug);
+                    openProblem(COMPETITIVE_CODING_COURSES[0].problems[0]);
+                  }}
+                  className="bg-amber-600 text-white hover:bg-amber-500 text-xs font-semibold gap-1.5 cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {totalCpSolved === 0 ? 'Start Competitive Track' : 'Resume Next Unsolved'}
+                </Button>
+              </div>
+            </div>
+
+            {/* CP Course Modules Grid */}
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              {COMPETITIVE_CODING_COURSES.map((mc, idx) => {
+                const mcSolved = mc.problems.filter((p) => solvedIds.has(p.id)).length;
+                const mcPct = Math.round((mcSolved / mc.totalProblems) * 100);
+                const easyCount = mc.problems.filter((p) => p.difficulty === 'Easy').length;
+                const medCount = mc.problems.filter((p) => p.difficulty === 'Medium').length;
+                const hardCount = mc.problems.filter((p) => p.difficulty === 'Hard').length;
+
+                return (
+                  <button
+                    key={mc.id}
+                    onClick={() => handleCourseSelect(mc.slug)}
+                    className="group relative flex flex-col justify-between rounded-2xl border border-amber-500/30 bg-gradient-to-br from-[#1E1710] via-[#161B22] to-[#12161E] p-6 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-lg hover:shadow-amber-500/10 cursor-pointer"
+                  >
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">
+                          <Trophy className="h-3.5 w-3.5" />
+                          CP MODULE {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <Badge className="border-[#30363D] bg-[#0D1117] text-[#C9D1D9] font-mono text-[11px]">
+                          {mcSolved}/{mc.totalProblems} Solved
+                        </Badge>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <h3 className="text-lg font-bold text-white group-hover:text-amber-300 transition-colors">
+                          {mc.title}
+                        </h3>
+                        <p className="text-xs text-[#8B949E] leading-relaxed">
+                          {mc.subtitle}
+                        </p>
+                      </div>
+
+                      {mc.topicsCovered && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {mc.topicsCovered.map((topic) => (
+                            <span
+                              key={topic}
+                              className="rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-0.5 text-[10px] font-medium text-amber-200/80"
+                            >
+                              {topic}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-5 space-y-2.5 pt-4 border-t border-[#30363D]/70">
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <div className="flex items-center gap-2">
+                          {easyCount > 0 && <span className="text-emerald-400">{easyCount}E</span>}
+                          {medCount > 0 && <span className="text-amber-400">{medCount}M</span>}
+                          {hardCount > 0 && <span className="text-rose-400">{hardCount}H</span>}
+                          <span className="text-[#8B949E]">• {mc.modules.length} Tracks</span>
+                        </div>
+                        <span className="text-amber-300 font-semibold flex items-center gap-1">
+                          {mcPct}%
+                          <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#21262D]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-500 transition-all"
+                          style={{ width: `${mcPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         ) : (
           /* GATE CSE 2027 PREP PROGRAM VIEW — PURE MCQ / MSQ / NAT + CBT SIMULATOR */
           <div className="space-y-6 rounded-2xl border border-rose-500/30 bg-[#121016] p-5 sm:p-6">
@@ -2396,7 +2581,10 @@ export default function MicroCoursesPage() {
   // =========================================================================
   // LEVEL 2: SELECTED SERIES / COURSE DETAIL & MODULE TILES
   // =========================================================================
-  const sameProgramCourses = DSA_DATA_STRUCTURES_COURSES;
+  const sameProgramCourses =
+    course.programId === 'competitive-coding'
+      ? COMPETITIVE_CODING_COURSES
+      : DSA_DATA_STRUCTURES_COURSES;
   const activeModule =
     selectedModuleId !== 'ALL'
       ? course.modules.find((m) => m.id === selectedModuleId) || null
@@ -2467,8 +2655,15 @@ export default function MicroCoursesPage() {
                 <Layers className="h-3 w-3" />
                 {course.programId === 'gate-cse-2027'
                   ? 'GATE CSE 2027 Prep'
+                  : course.programId === 'competitive-coding'
+                  ? `Competitive Coding · Module #${String(courseNumber).padStart(2, '0')}`
                   : `Data Structures · Module #${String(courseNumber).padStart(2, '0')}`}
               </Badge>
+              {course.kind === 'competitive' && (
+                <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-300">
+                  Contest Optimization Track
+                </Badge>
+              )}
               {course.programId === 'gate-cse-2027' && (
                 <Badge className="border-rose-500/30 bg-rose-500/15 text-rose-300 font-mono gap-1">
                   <Clock className="h-3 w-3" />

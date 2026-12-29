@@ -48,6 +48,11 @@ import { Input } from '@/components/ui/input';
 import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { useToast } from '@/components/ui/toast';
 import { curatedProblemsCatalog, Problem } from '@/lib/problems-data';
+import {
+  encapsulateContestProblem,
+  getScenarioTitleForSlug,
+  ScenarioProblem,
+} from '@/lib/contest-scenarios';
 import { createClient } from '@/lib/supabase/client';
 import {
   getAssessmentTestCases,
@@ -286,7 +291,7 @@ export default function ContestsPage() {
   // Proctored Assessment Execution Environment States
   const [activeOAContest, setActiveOAContest] = useState<Contest | null>(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
-  const [assessmentQuestions, setAssessmentQuestions] = useState<Problem[]>([]);
+  const [assessmentQuestions, setAssessmentQuestions] = useState<ScenarioProblem[]>([]);
   const [assessmentCode, setAssessmentCode] = useState<Record<number, string>>({});
   const [assessmentLanguage, setAssessmentLanguage] = useState<string>('cpp');
   const [remainingSeconds, setRemainingSeconds] = useState<number>(3600);
@@ -498,7 +503,10 @@ export default function ContestsPage() {
           const creatorProf = c.created_by ? profileMap.get(c.created_by) : undefined;
           const pIds: string[] = Array.isArray(c.problem_ids) && c.problem_ids.length > 0 ? c.problem_ids : ['1', '2', '3'];
           const pTitles = pIds
-            .map((id) => curatedProblemsCatalog.find((p) => p.id === id)?.title)
+            .map((id, idx) => {
+              const found = curatedProblemsCatalog.find((p) => p.id === id);
+              return found ? getScenarioTitleForSlug(found.slug, idx) : undefined;
+            })
             .filter((t): t is string => Boolean(t));
 
           const mappedEnd = c.end_time || meta.endTime;
@@ -844,8 +852,8 @@ export default function ContestsPage() {
 
     const visibleDesc =
       creationMode === 'manual'
-        ? `Manual Assessment (${effectiveLevels.join(' • ')}) • ${marksPerQuestion} pts/Q • Random questions per candidate.`
-        : `Standard Online Assessment (${preset.name}) • Random questions matching ${effectiveLevels.join(', ')}.`;
+        ? `Manual Assessment (${effectiveLevels.join(' • ')}) • ${marksPerQuestion} pts/Q • Random scenario-wrapped questions per candidate.`
+        : `Standard Online Assessment (${preset.name}) • Random scenario-wrapped questions matching ${effectiveLevels.join(', ')}.`;
 
     const parsedStart = contestStartInput ? new Date(contestStartInput) : new Date();
     const parsedEnd = contestEndInput
@@ -976,7 +984,7 @@ export default function ContestsPage() {
       recordedScores: [],
       status: computedStatus,
       problemIds: pickedProblems.map((p) => p.id),
-      problemTitles: pickedProblems.map((p) => p.title),
+      problemTitles: pickedProblems.map((p, idx) => getScenarioTitleForSlug(p.slug, idx)),
       participantsCount:
         contestScope === 'open'
           ? 1
@@ -1094,17 +1102,22 @@ export default function ContestsPage() {
       }
     }
 
-    let problems: Problem[] = [];
+    let rawProblems: Problem[] = [];
     if (contest.questionLevels && contest.questionLevels.length > 0 && contest.randomizePerCandidate !== false) {
       // Fresh random selection per candidate matching the creator's specified difficulty levels
-      problems = pickRandomQuestionsByLevels(contest.questionLevels, curatedProblemsCatalog);
+      rawProblems = pickRandomQuestionsByLevels(contest.questionLevels, curatedProblemsCatalog);
     } else {
       const base = contest.problemIds
         .map((id) => curatedProblemsCatalog.find((p) => p.id === id))
         .filter((p): p is Problem => !!p);
       // Shuffle order randomly
-      problems = [...base].sort(() => Math.random() - 0.5);
+      rawProblems = [...base].sort(() => Math.random() - 0.5);
     }
+
+    // Encapsulate every picked question into a real-world scenario (no direct LeetCode questions)
+    const problems: ScenarioProblem[] = rawProblems.map((p, idx) =>
+      encapsulateContestProblem(p, idx)
+    );
 
     if (problems.length === 0) {
       toast({ type: 'error', title: 'Problems not found', message: 'Unable to load contest problems.' });
@@ -1685,7 +1698,9 @@ export default function ContestsPage() {
         const elapsedSec = Math.max(0, Math.floor((Date.now() - (saved.savedAt || Date.now())) / 1000));
         const nextRemaining = Math.max(10, (saved.remainingSeconds || 60) - elapsedSec);
         setActiveOAContest(saved.contest);
-        setAssessmentQuestions(saved.questions);
+        setAssessmentQuestions(
+          saved.questions.map((q: Problem, idx: number) => encapsulateContestProblem(q, idx))
+        );
         setAssessmentCode(saved.code || {});
         if (saved.language) setAssessmentLanguage(saved.language);
         setRemainingSeconds(nextRemaining);
@@ -2567,7 +2582,7 @@ export default function ContestsPage() {
                     <span>•</span>
                     <span className="flex items-center gap-1">
                       <Shuffle className="w-3.5 h-3.5 text-brand-500" />{' '}
-                      {c.questionLevels?.length || c.problemIds?.length || 3} Random Questions
+                      {c.questionLevels?.length || c.problemIds?.length || 3} Scenario Questions
                       {c.questionLevels && c.questionLevels.length > 0
                         ? ` (${c.questionLevels.join(', ')})`
                         : ''}
@@ -3283,10 +3298,10 @@ export default function ContestsPage() {
                   {workbenchViewTab === 'description' ? (
                     <>
                       <div>
-                        <h3 className="text-lg font-bold text-white">
-                          {currentQuestionIndex + 1}. {currentQuestion.title}
-                        </h3>
-                        <div className="flex items-center gap-2 mt-1">
+                        <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                            Scenario Case Study
+                          </span>
                           <span
                             className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
                               currentQuestion.difficulty === 'Easy'
@@ -3299,17 +3314,33 @@ export default function ContestsPage() {
                             {currentQuestion.difficulty}
                           </span>
                           <span className="text-xs text-neutral-400 font-mono">
-                            Category: {currentQuestion.category}
+                            Domain: {currentQuestion.scenarioDomain}
                           </span>
                         </div>
+                        <h3 className="text-lg font-bold text-white">
+                          {currentQuestionIndex + 1}. {currentQuestion.title}
+                        </h3>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          Role: <span className="text-neutral-300 font-medium">{currentQuestion.scenarioRole}</span>
+                        </p>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-indigo-950/25 border border-indigo-500/30 space-y-1.5">
+                        <h4 className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                          <Target className="w-3.5 h-3.5 text-indigo-400" />
+                          Scenario Brief
+                        </h4>
+                        <p className="text-sm text-neutral-200 leading-relaxed">
+                          {currentQuestion.scenarioBrief}
+                        </p>
                       </div>
 
                       <div>
                         <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2">
-                          Problem Description
+                          Engineering Objective
                         </h4>
                         <p className="text-sm text-neutral-300 leading-relaxed">
-                          {currentQuestion.description}
+                          {currentQuestion.scenarioObjective}
                         </p>
                       </div>
 

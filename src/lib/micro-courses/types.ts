@@ -31,9 +31,9 @@ export interface MicroCourse {
   slug: string;
   title: string;
   subtitle: string;
-  kind?: 'series' | 'challenge' | 'java-special';
-  programId?: 'dsa-root-to-high' | 'gate-cse-2027';
-  subCourseId?: 'data-structures' | 'gate-core';
+  kind?: 'series' | 'challenge' | 'java-special' | 'competitive';
+  programId?: 'dsa-root-to-high' | 'gate-cse-2027' | 'competitive-coding';
+  subCourseId?: 'data-structures' | 'gate-core' | 'competitive-coding';
   subCourseTitle?: string;
   topicsCovered?: string[];
   totalProblems: number;

@@ -467,10 +467,10 @@ const emProbabilityTopic = buildSubTopic(
         explanation: `P(A ∩ B) = ${pa}×${pb} = ${pBoth}. P(A ∪ B) = ${pa} + ${pb} - ${pBoth} = ${pUnion}.`,
       });
     }
-    const ex = 4 + (k % 6);
-    const varX = 4 + (k % 4) * 5;
-    const a = 2 + (k % 3);
-    const b = 5 + (k % 4);
+    const ex = 4 + k;
+    const varX = 4 + k;
+    const a = 2 + (k % 5);
+    const b = 3 + ((k * 3) % 11);
     const newVar = a * a * varX;
     if (k % 2 === 1) {
       const sd = Math.round(Math.sqrt(newVar) * 100) / 100;

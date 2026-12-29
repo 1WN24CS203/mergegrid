@@ -7,6 +7,8 @@ import {
   CHALLENGE_4_FINAL_BOSS_COURSE,
 } from './challenges-catalog';
 import { CHALLENGES_JUDGE_SPECS } from './challenges-judge-specs';
+import { COMPETITIVE_CODING_JUDGE_SPECS } from './competitive-coding-judge-specs';
+import { COMPETITIVE_CODING_COURSES } from './competitive-coding-mastery';
 import { GATE_2027_JUDGE_SPECS } from './gate-cse-2027-judge-specs';
 import {
   GATE_CSE_2027_COURSE,
@@ -76,6 +78,8 @@ export * from './graphs-mastery';
 export * from './graphs-judge-specs';
 export * from './challenges-catalog';
 export * from './challenges-judge-specs';
+export * from './competitive-coding-mastery';
+export * from './competitive-coding-judge-specs';
 export * from './gate-cse-2027-mastery';
 export * from './gate-cse-2027-judge-specs';
 export * from './gate-subjects-1';
@@ -127,6 +131,7 @@ export const GATE_2027_COURSES: MicroCourse[] = [
 
 export const MICRO_COURSES: MicroCourse[] = [
   ...DSA_DATA_STRUCTURES_COURSES,
+  ...COMPETITIVE_CODING_COURSES,
   ...GATE_2027_COURSES,
 ];
 
@@ -147,6 +152,7 @@ export {
   HEAP_TRIE_JUDGE_SPECS,
   GRAPHS_JUDGE_SPECS,
   CHALLENGES_JUDGE_SPECS,
+  COMPETITIVE_CODING_JUDGE_SPECS,
   GATE_2027_JUDGE_SPECS,
   GATE_SUBJECTS_1_SPECS,
   GATE_SUBJECTS_2_SPECS,
