@@ -7,8 +7,21 @@ export interface PlannerCourse {
   ciePattern: string;
   cie: number; // 0-50
   see: number; // 0-50
+  isElective: boolean;
+  included: boolean;
+  examDate: string; // YYYY-MM-DD or ''
+  attendedClasses: number;
+  totalClasses: number;
   desc: string;
   resources: Array<{ label: string; url: string }>;
+}
+
+export interface PastSubjectGrade {
+  code: string;
+  name: string;
+  credits: number;
+  grade: 'O' | 'A+' | 'A' | 'B+' | 'B' | 'C' | 'P' | 'F';
+  gp: number;
 }
 
 export interface PastSemesterRecord {
@@ -16,15 +29,33 @@ export interface PastSemesterRecord {
   sgpa: number;
   credits: number;
   completedAt?: string;
+  subjects: PastSubjectGrade[];
 }
 
-export interface SprintTaskSession {
+export interface ClassSlot {
   id: string;
-  dayLabel: string;
-  time: string;
+  day: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+  startTime: string; // HH:MM
+  endTime: string;   // HH:MM
   subjectCode: string;
-  focus: string;
-  tasks: string[];
+}
+
+export interface PersonalBlock {
+  id: string;
+  day: 'Daily' | 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+  startTime: string;
+  endTime: string;
+  label: string;
+}
+
+export interface GeneratedPrepSession {
+  id: string;
+  date: string; // YYYY-MM-DD
+  dayName: string;
+  slot: string;
+  subjectCode: string;
+  subjectName: string;
+  priorityNote: string;
   done: boolean;
 }
 
@@ -35,6 +66,8 @@ export interface AcademicProfileConfig {
   endYear: number;
   currentSem: number;
   targetCgpa: number;
+  semStartDate: string; // YYYY-MM-DD
+  semEndDate: string;   // YYYY-MM-DD (Last exam date)
 }
 
 export interface GradeInfo {
@@ -42,6 +75,17 @@ export interface GradeInfo {
   gp: number;
   tier: 'high' | 'mid' | 'low';
 }
+
+export const GRADE_POINTS: Record<GradeInfo['letter'], number> = {
+  O: 10,
+  'A+': 9,
+  A: 8,
+  'B+': 7,
+  B: 6,
+  C: 5,
+  P: 4,
+  F: 0,
+};
 
 export function getGradeForMarks(total: number): GradeInfo {
   if (total >= 90) return { letter: 'O', gp: 10, tier: 'high' };
@@ -58,6 +102,7 @@ export function computeSemesterStats(courses: PlannerCourse[]) {
   let totalCredits = 0;
   let totalCreditPoints = 0;
   for (const c of courses) {
+    if (!c.included) continue;
     const total = Math.min(100, Math.max(0, (Number(c.cie) || 0) + (Number(c.see) || 0)));
     const { gp } = getGradeForMarks(total);
     const cr = Math.max(0, Number(c.credits) || 0);
@@ -88,13 +133,7 @@ export function computeCumulativeCgpa(
       ? (prevWeightedPoints + currentSemSgpa * currentSemCredits) / combinedCredits
       : 0;
 
-  return {
-    prevCredits,
-    prevWeightedPoints,
-    prevCgpa,
-    combinedCredits,
-    projectedCgpa,
-  };
+  return { prevCredits, prevWeightedPoints, prevCgpa, combinedCredits, projectedCgpa };
 }
 
 export function computeRequiredCurrentSgpa(
@@ -108,17 +147,13 @@ export function computeRequiredCurrentSgpa(
   return (targetCgpa * totalCredits - prevWeightedPoints) / currentSemCredits;
 }
 
-/**
- * Computes minimum SEE marks (0..50) needed per course to reach targetSgpa,
- * prioritizing higher-credit courses first when raising grade tiers.
- */
 export function optimizeSeeForTargetSgpa(
   courses: PlannerCourse[],
   targetSgpa: number
 ): PlannerCourse[] {
   const clampedTarget = Math.min(10, Math.max(0, targetSgpa));
-  // Start with a baseline pass/A-tier pass and iteratively raise high-credit courses until SGPA >= target
   const draft = courses.map((c) => {
+    if (!c.included) return c;
     const baselineTotal = c.credits <= 2 ? 90 : 80;
     const see = Math.min(50, Math.max(20, baselineTotal - c.cie));
     return { ...c, see };
@@ -126,15 +161,15 @@ export function optimizeSeeForTargetSgpa(
 
   const thresholds = [40, 50, 55, 60, 70, 80, 90];
   let safety = 0;
-  while (computeSemesterStats(draft).sgpa < clampedTarget && safety < 50) {
+  while (computeSemesterStats(draft).sgpa < clampedTarget && safety < 60) {
     safety++;
-    // Pick the course with largest credit weight whose total can still reach the next grade tier with SEE <= 50
     let bestIdx = -1;
     let bestNextSee = 50;
     let bestScore = -1;
 
     for (let i = 0; i < draft.length; i++) {
       const c = draft[i];
+      if (!c.included) continue;
       const curTotal = c.cie + c.see;
       const nextThreshold = thresholds.find((t) => t > curTotal);
       if (!nextThreshold) continue;
@@ -155,6 +190,145 @@ export function optimizeSeeForTargetSgpa(
   return draft;
 }
 
+/**
+ * Parses pasted/uploaded grade card CSV or plain text lines into PastSubjectGrade[] + SGPA/credits.
+ * Supports formats like:
+ *   23CS5PCAIN, Artificial Intelligence, 4, O
+ *   23CS5PCAIN | Artificial Intelligence | 4 | A+
+ *   23CS5PCAIN Artificial Intelligence 4 88
+ */
+export function parseGradeCardText(rawText: string): {
+  subjects: PastSubjectGrade[];
+  sgpa: number;
+  credits: number;
+} {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const subjects: PastSubjectGrade[] = [];
+
+  for (const line of lines) {
+    const parts = line
+      .split(/[,\t|;]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
+    if (parts.length >= 4) {
+      const code = parts[0].toUpperCase();
+      const name = parts[1];
+      const credits = Math.min(20, Math.max(1, Number(parts[2]) || 0));
+      const rawGrade = parts[3].toUpperCase();
+      let grade: GradeInfo['letter'] | null = null;
+      if (rawGrade in GRADE_POINTS) {
+        grade = rawGrade as GradeInfo['letter'];
+      } else if (!Number.isNaN(Number(rawGrade))) {
+        grade = getGradeForMarks(Number(rawGrade)).letter;
+      }
+      if (code && name && credits > 0 && grade) {
+        subjects.push({
+          code,
+          name,
+          credits,
+          grade,
+          gp: GRADE_POINTS[grade],
+        });
+      }
+    }
+  }
+
+  const totalCredits = subjects.reduce((acc, s) => acc + s.credits, 0);
+  const totalPoints = subjects.reduce((acc, s) => acc + s.credits * s.gp, 0);
+  const sgpa = totalCredits > 0 ? Number((totalPoints / totalCredits).toFixed(2)) : 0;
+  return { subjects, sgpa, credits: totalCredits };
+}
+
+/**
+ * Generates a personalized study schedule from exact semester dates,
+ * free hours after class + personal timetables, exam dates, and credit/CIE priority.
+ */
+export function generatePersonalizedPrepSchedule(
+  courses: PlannerCourse[],
+  semStartDate: string,
+  semEndDate: string,
+  classSlots: ClassSlot[],
+  personalBlocks: PersonalBlock[],
+  daysToGenerate = 7
+): GeneratedPrepSession[] {
+  const activeCourses = courses.filter((c) => c.included);
+  if (activeCourses.length === 0) return [];
+
+  const today = new Date();
+  const start = semStartDate ? new Date(`${semStartDate}T00:00:00`) : today;
+  const effectiveStart = start > today ? start : today;
+  const end = semEndDate ? new Date(`${semEndDate}T23:59:59`) : new Date(effectiveStart.getTime() + 14 * 86400000);
+  const totalDays = Math.max(1, Math.min(daysToGenerate, Math.ceil((end.getTime() - effectiveStart.getTime()) / 86400000) + 1));
+
+  // Rank courses by nearest exam date, credit weight, and lowest CIE
+  const ranked = [...activeCourses].sort((a, b) => {
+    if (a.examDate && b.examDate && a.examDate !== b.examDate) {
+      return a.examDate.localeCompare(b.examDate);
+    }
+    if (a.examDate && !b.examDate) return -1;
+    if (!a.examDate && b.examDate) return 1;
+    const scoreA = a.credits * 12 - a.cie;
+    const scoreB = b.credits * 12 - b.cie;
+    return scoreB - scoreA;
+  });
+
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+  const candidateWindows = [
+    { label: '07:00 – 08:30', start: '07:00', end: '08:30' },
+    { label: '17:30 – 19:00', start: '17:30', end: '19:00' },
+    { label: '20:00 – 21:30', start: '20:00', end: '21:30' },
+  ];
+
+  const overlaps = (aStart: string, aEnd: string, bStart: string, bEnd: string) =>
+    aStart < bEnd && bStart < aEnd;
+
+  const schedule: GeneratedPrepSession[] = [];
+  let courseCursor = 0;
+
+  for (let d = 0; d < totalDays; d++) {
+    const dt = new Date(effectiveStart.getTime() + d * 86400000);
+    const iso = dt.toISOString().slice(0, 10);
+    const dayShort = dayNames[dt.getDay()];
+
+    const busyClasses = classSlots.filter((cs) => cs.day === dayShort);
+    const busyPersonal = personalBlocks.filter(
+      (pb) => pb.day === 'Daily' || pb.day === dayShort
+    );
+
+    const freeWindows = candidateWindows.filter(
+      (w) =>
+        !busyClasses.some((c) => overlaps(w.start, w.end, c.startTime, c.endTime)) &&
+        !busyPersonal.some((p) => overlaps(w.start, w.end, p.startTime, p.endTime))
+    );
+
+    const windowsToUse = freeWindows.length > 0 ? freeWindows.slice(0, 2) : [candidateWindows[2]];
+
+    for (const win of windowsToUse) {
+      const course = ranked[courseCursor % ranked.length];
+      courseCursor++;
+      schedule.push({
+        id: `prep-${iso}-${win.start}-${course.code}`,
+        date: iso,
+        dayName: dayShort,
+        slot: win.label,
+        subjectCode: course.code,
+        subjectName: course.name,
+        priorityNote: course.examDate
+          ? `Exam ${course.examDate} · ${course.credits} cr`
+          : `${course.credits} cr · CIE ${course.cie}/50`,
+        done: false,
+      });
+    }
+  }
+
+  return schedule;
+}
+
 export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
   {
     id: 'OOM',
@@ -165,6 +339,11 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: 'Internals (20) + Quiz (5) + Lab (25)',
     cie: 0,
     see: 40,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'Class, State & Interaction Modeling, Domain/Application Analysis, Design Patterns.',
     resources: [
       { label: 'NPTEL OOAD', url: 'https://archive.nptel.ac.in/courses/106105/106105153/' },
@@ -180,6 +359,11 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: 'Internals (40) + AAT (10)',
     cie: 0,
     see: 40,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'EDA steps, data transformation, descriptive stats, TSA, ECDF/Q-Q plots, Pandas.',
     resources: [
       { label: 'Coursera Viz', url: 'https://www.coursera.org/articles/data-visualization' },
@@ -195,6 +379,11 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: 'Internals (20) + Quiz (5) + Lab (25)',
     cie: 0,
     see: 40,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'Agents, informed search (A*), FOL inference, Alpha-Beta pruning, Bayesian Networks.',
     resources: [
       { label: 'NPTEL AI', url: 'https://nptel.ac.in/courses/106105/106105077/' },
@@ -210,6 +399,11 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: 'Internals (20) + Quiz (5) + Lab (25)',
     cie: 0,
     see: 40,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'OSI/TCP-IP, HTTP/DNS/SNMP, UDP/TCP, IPv4/IPv6 routing, CRC, DLC/MAC.',
     resources: [
       { label: 'Tanenbaum PDF', url: 'https://csc-knu.github.io/sys-prog/books/Andrew%20S.%20Tanenbaum%20-%20Computer%20Networks.pdf' },
@@ -219,12 +413,17 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
   {
     id: 'CD',
     code: '23CS5PECPD',
-    name: 'Compiler Design (Elective)',
+    name: 'Compiler Design (Program Elective)',
     credits: 3,
     ltp: '3-0-0',
     ciePattern: '2 Internals (40) + AAT Lex/Yacc (10)',
     cie: 0,
     see: 40,
+    isElective: true,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'Lexical & LR parsing, SDD/SDT, Three-Address Code, DAGs, code generation.',
     resources: [
       { label: 'Douglas Thain PDF', url: 'https://www3.nd.edu/~dthain/compilerbook/compilerbook.pdf' },
@@ -240,6 +439,11 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: 'Avg of 2 CIEs (25M each) · SEE: 50M Pattern',
     cie: 0,
     see: 45,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'Ecosystems, natural & energy resources, pollution control, climate policy.',
     resources: [],
   },
@@ -252,6 +456,11 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: 'Cont. Eval (10) + Record (5) + Lab Test (35)',
     cie: 0,
     see: 45,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'Python implementations: GA, PSO, ACO, Cuckoo Search, Grey Wolf Optimizer.',
     resources: [
       { label: 'Udemy Bio-AI', url: 'https://www.udemy.com/course/bio-inspired-artificial-intelligence-algorithms-for-optimization/' },
@@ -266,6 +475,11 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: 'Regular Lab (15) + Test (35)',
     cie: 0,
     see: 45,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'DSA problem solving, DP, Greedy, Backtracking, Graphs & MST.',
     resources: [
       { label: 'NPTEL CP', url: 'https://onlinecourses.nptel.ac.in/noc22_cs59/preview' },
@@ -280,73 +494,12 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     ciePattern: '3 Reviews (100M scaled to 50)',
     cie: 0,
     see: 45,
+    isElective: false,
+    included: true,
+    examDate: '',
+    attendedClasses: 0,
+    totalClasses: 0,
     desc: 'Research-paper implementation, working model reviews, and report.',
     resources: [],
-  },
-];
-
-export const BMSCE_SEM5_SPRINT_PRESET: SprintTaskSession[] = [
-  {
-    id: 'd1s1',
-    dayLabel: 'Day 1 · DEV & CD Sprint',
-    time: '9:30 AM – 11:00 AM',
-    subjectCode: 'DEV',
-    focus: 'Unit 4: Visualizing Distributions',
-    tasks: ['ECDF & Q-Q plots', 'Visualizing uncertainty & proportions', 'Multi-distribution plotting in Python'],
-    done: false,
-  },
-  {
-    id: 'd1s2',
-    dayLabel: 'Day 1 · DEV & CD Sprint',
-    time: '6:00 PM – 8:00 PM',
-    subjectCode: 'CD',
-    focus: 'Unit 4 & 5: ICG & Code Gen',
-    tasks: ['Three-Address Code, Quadruples & Triples', 'DAGs and value numbering', 'Basic blocks, flow graphs & stack allocation'],
-    done: false,
-  },
-  {
-    id: 'd2s1',
-    dayLabel: 'Day 2 · AI & OOM Sprint',
-    time: '9:30 AM – 11:00 AM',
-    subjectCode: 'AI',
-    focus: 'Unit 4 & 5: FOL & Bayesian Nets',
-    tasks: ['Unification, Forward/Backward Chaining & Resolution', 'Minimax & Alpha-Beta pruning', 'Bayes Rule & Bayesian Networks'],
-    done: false,
-  },
-  {
-    id: 'd2s2',
-    dayLabel: 'Day 2 · AI & OOM Sprint',
-    time: '6:00 PM – 8:00 PM',
-    subjectCode: 'OOM',
-    focus: 'Units 2, 3 & 5: UML & Patterns',
-    tasks: ['Nested state diagrams & concurrency', 'Use case, sequence & activity diagrams', 'Forwarder-Receiver, Client-Dispatcher-Server, Pub-Sub'],
-    done: false,
-  },
-  {
-    id: 'd3s1',
-    dayLabel: 'Day 3 · Labs, CN & Mini Project',
-    time: '9:30 AM – 11:00 AM',
-    subjectCode: 'CN',
-    focus: 'Units 2–4: Transport, IP & DLL',
-    tasks: ['TCP/UDP headers & congestion control', 'IPv4/IPv6 addressing & RIP routing', 'CRC polynomial division & MAC protocols'],
-    done: false,
-  },
-  {
-    id: 'd3s2',
-    dayLabel: 'Day 3 · Labs, CN & Mini Project',
-    time: '3:00 PM – 4:30 PM',
-    subjectCode: 'BIS',
-    focus: 'Bio-Inspired Python Algorithms',
-    tasks: ['Dry run GA, PSO & ACO steps', 'Verify Cuckoo Search, GWO, PCA & GEA code'],
-    done: false,
-  },
-  {
-    id: 'd3s3',
-    dayLabel: 'Day 3 · Labs, CN & Mini Project',
-    time: '6:30 PM – 8:00 PM',
-    subjectCode: 'CCO',
-    focus: 'Competitive Coding Drills',
-    tasks: ['Revise DP, Greedy, Backtracking, Topo Sort & MST', 'Practice fast I/O & edge-case checks'],
-    done: false,
   },
 ];
