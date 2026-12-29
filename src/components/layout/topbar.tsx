@@ -16,6 +16,7 @@ const pageTitles: Record<string, string> = {
   '/opensource': 'Open Source',
   '/projects': 'Projects',
   '/placements': 'Placements',
+  '/study-planner': 'Study Planner',
   '/leaderboard': 'Leaderboard',
   '/notifications': 'Notifications',
   '/profile': 'Profile',

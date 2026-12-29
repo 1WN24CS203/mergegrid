@@ -13,6 +13,7 @@ import {
   GitFork,
   FolderKanban,
   GraduationCap,
+  Calculator,
   BarChart3,
   Bell,
   User,
@@ -54,6 +55,7 @@ const navItems = [
   { label: 'Open Source', href: '/opensource', icon: GitFork },
   { label: 'Projects', href: '/projects', icon: FolderKanban },
   { label: 'Placements', href: '/placements', icon: GraduationCap },
+  { label: 'Study Planner', href: '/study-planner', icon: Calculator },
   { label: 'Leaderboard', href: '/leaderboard', icon: BarChart3 },
 ];
 
