@@ -150,6 +150,15 @@ const formatWindowDateTime = (iso?: string): string => {
   });
 };
 
+const formatCountdown = (targetMs: number, nowMs: number): string => {
+  const diffSec = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+};
+
 const getContestWindowStatus = (
   contest: Pick<Contest, 'startTime' | 'endTime' | 'durationMinutes' | 'bufferMinutes' | 'status'>,
   nowMs: number = Date.now()
@@ -634,7 +643,7 @@ export default function ContestsPage() {
 
     const tickTimer = setInterval(() => {
       setNowTick(Date.now());
-    }, 15000);
+    }, 1000);
 
     return () => {
       clearInterval(tickTimer);
@@ -2540,10 +2549,22 @@ export default function ContestsPage() {
                     <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">
                       {c.title}
                     </h3>
-                    {c.status === 'live' && (
-                      <span className="flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-200 dark:border-rose-900/40">
-                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                        LIVE NOW
+                    {c.status === 'live' && (() => {
+                      const baseEnd = c.endTime
+                        ? Date.parse(c.endTime)
+                        : Date.parse(c.startTime) + (c.durationMinutes || 60) * 60_000;
+                      const hardEnd = baseEnd + Math.max(0, c.bufferMinutes ?? 0) * 60_000;
+                      return (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2 py-0.5 border border-[#FF6230]/50 bg-[#FF6230]/10 text-[#FF6230]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#FF6230] mg-live-dot" />
+                          LIVE · {formatCountdown(hardEnd, nowTick)}
+                        </span>
+                      );
+                    })()}
+                    {c.status === 'upcoming' && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold px-2 py-0.5 border border-neutral-300 dark:border-[#373C46] text-neutral-700 dark:text-neutral-300">
+                        <Clock className="w-3 h-3" />
+                        Starts in {formatCountdown(Date.parse(c.startTime), nowTick)}
                       </span>
                     )}
                     <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-950/40 dark:text-brand-300 border border-brand-200 dark:border-brand-900/40">

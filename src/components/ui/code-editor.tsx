@@ -33,6 +33,58 @@ const PAIR_MAP: Record<string, string> = {
   '`': '`',
 };
 
+const MATCH_OPEN_TO_CLOSE: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+const MATCH_CLOSE_TO_OPEN: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+
+function findMatchingBracketPair(text: string, caret: number): Set<number> {
+  const result = new Set<number>();
+  const tryAt = (idx: number): boolean => {
+    if (idx < 0 || idx >= text.length) return false;
+    const ch = text[idx];
+    if (MATCH_OPEN_TO_CLOSE[ch]) {
+      const target = MATCH_OPEN_TO_CLOSE[ch];
+      let depth = 0;
+      for (let i = idx; i < text.length; i++) {
+        if (text[i] === ch) depth++;
+        else if (text[i] === target) {
+          depth--;
+          if (depth === 0) {
+            result.add(idx);
+            result.add(i);
+            return true;
+          }
+        }
+      }
+    } else if (MATCH_CLOSE_TO_OPEN[ch]) {
+      const target = MATCH_CLOSE_TO_OPEN[ch];
+      let depth = 0;
+      for (let i = idx; i >= 0; i--) {
+        if (text[i] === ch) depth++;
+        else if (text[i] === target) {
+          depth--;
+          if (depth === 0) {
+            result.add(idx);
+            result.add(i);
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+  if (!tryAt(caret)) tryAt(caret - 1);
+  return result;
+}
+
+function getCaretRowCol(text: string, caret: number): { line: number; col: number } {
+  const clamped = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, clamped);
+  const lastNl = before.lastIndexOf('\n');
+  const line = (before.match(/\n/g)?.length ?? 0);
+  const col = lastNl === -1 ? clamped : clamped - lastNl - 1;
+  return { line, col };
+}
+
 const CLOSERS = new Set(['}', ')', ']']);
 
 const CONTROL_KEYWORDS = new Set([
@@ -662,11 +714,45 @@ export function CodeEditor({
   };
 
   const lineCount = tokenizedLines.length;
+  const [caretPos, setCaretPos] = React.useState(0);
+  const [isFocused, setIsFocused] = React.useState(false);
+
+  const syncCaretState = useCallback(
+    (e?: React.SyntheticEvent<HTMLTextAreaElement>) => {
+      if (e) trackCursor(e);
+      if (textareaRef.current) {
+        setCaretPos(textareaRef.current.selectionStart ?? 0);
+      }
+    },
+    [trackCursor]
+  );
+
+  const { line: activeLineIdx, col: activeCol } = useMemo(
+    () => getCaretRowCol(value, caretPos),
+    [value, caretPos]
+  );
+
+  const matchedBracketIndices = useMemo(
+    () => (isFocused ? findMatchingBracketPair(value, caretPos) : new Set<number>()),
+    [value, caretPos, isFocused]
+  );
+
+  // Precompute global character start offset for every line so bracket matching highlights instantaneously
+  const lineStartOffsets = useMemo(() => {
+    const rawLines = value.split('\n');
+    const offsets: number[] = [];
+    let acc = 0;
+    for (const l of rawLines) {
+      offsets.push(acc);
+      acc += l.length + 1;
+    }
+    return offsets;
+  }, [value]);
 
   return (
     <div
       className={cn(
-        'flex w-full h-full overflow-hidden font-mono text-xs bg-[#fafbfc] dark:bg-[#0d1117]',
+        'flex w-full h-full overflow-hidden font-mono text-xs bg-[#faf9f6] dark:bg-[#0D0E10] border border-neutral-200 dark:border-[#252930]',
         className
       )}
     >
@@ -674,11 +760,12 @@ export function CodeEditor({
         <div
           ref={gutterRef}
           aria-hidden="true"
-          className="py-4 px-2.5 select-none text-right bg-neutral-100/80 dark:bg-[#0d1117] border-r border-neutral-200 dark:border-neutral-800 overflow-hidden shrink-0 min-w-[2.75rem]"
+          className="py-4 px-2.5 select-none text-right bg-neutral-100 dark:bg-[#141619] border-r border-neutral-200 dark:border-[#252930] overflow-hidden shrink-0 min-w-[2.75rem]"
         >
           {Array.from({ length: lineCount }, (_, i) => {
             const lineNum = i + 1;
             const isErr = errorLine === lineNum;
+            const isActive = isFocused && i === activeLineIdx;
             return (
               <div
                 key={lineNum}
@@ -686,7 +773,9 @@ export function CodeEditor({
                   'leading-6 h-6 text-[11px] font-mono',
                   isErr
                     ? 'text-rose-500 font-bold'
-                    : 'text-neutral-400 dark:text-neutral-600'
+                    : isActive
+                    ? 'text-[#FF6230] font-bold'
+                    : 'text-neutral-400 dark:text-[#5c6068]'
                 )}
               >
                 {lineNum}
@@ -696,32 +785,69 @@ export function CodeEditor({
         </div>
       )}
 
-      {/* Layered Syntax Highlighting Backdrop + Transparent Textarea */}
+      {/* Layered Syntax Highlighting Backdrop + Active Line + Block Cursor + Transparent Textarea */}
       <div className="relative flex-1 h-full overflow-hidden">
         <pre
           ref={highlightRef}
           aria-hidden="true"
-          className="pointer-events-none m-0 h-full w-full overflow-hidden p-4 font-mono text-xs leading-6 whitespace-pre select-none"
+          className="pointer-events-none m-0 h-full w-full overflow-hidden p-4 font-mono text-xs leading-6 whitespace-pre select-none relative"
           style={{ tabSize: indentLen }}
         >
           {tokenizedLines.map((lineTokens, idx) => {
             const isErr = errorLine === idx + 1;
+            const isActive = isFocused && idx === activeLineIdx;
+            const lineOffset = lineStartOffsets[idx] ?? 0;
+            let charCursor = lineOffset;
+
             return (
               <div
                 key={idx}
                 className={cn(
-                  'h-6 leading-6 min-w-full w-max',
-                  isErr && 'bg-rose-500/15 -mx-4 px-4 border-l-2 border-rose-500'
+                  'h-6 leading-6 min-w-full w-max relative',
+                  isErr && 'bg-rose-500/15 -mx-4 px-4 border-l-2 border-rose-500',
+                  !isErr && isActive && 'bg-[#FF6230]/[0.07] -mx-4 px-4'
                 )}
               >
                 {lineTokens.length === 0 ? (
                   <span>{'\u200B'}</span>
                 ) : (
-                  lineTokens.map((tok, tIdx) => (
-                    <span key={tIdx} className={tok.cls}>
-                      {tok.text}
-                    </span>
-                  ))
+                  lineTokens.map((tok, tIdx) => {
+                    const startChar = charCursor;
+                    charCursor += tok.text.length;
+                    const hasMatch =
+                      matchedBracketIndices.size > 0 &&
+                      Array.from({ length: tok.text.length }, (_, k) => startChar + k).some((pos) =>
+                        matchedBracketIndices.has(pos)
+                      );
+                    if (!hasMatch) {
+                      return (
+                        <span key={tIdx} className={tok.cls}>
+                          {tok.text}
+                        </span>
+                      );
+                    }
+                    return (
+                      <span key={tIdx} className={tok.cls}>
+                        {tok.text.split('').map((ch, k) => {
+                          const abs = startChar + k;
+                          return matchedBracketIndices.has(abs) ? (
+                            <span key={k} className="mg-bracket-match">
+                              {ch}
+                            </span>
+                          ) : (
+                            ch
+                          );
+                        })}
+                      </span>
+                    );
+                  })
+                )}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="mg-block-cursor pointer-events-none absolute top-0.5 h-5 w-[0.6em]"
+                    style={{ left: `calc(1rem + ${activeCol}ch)` }}
+                  />
                 )}
               </div>
             );
@@ -734,11 +860,19 @@ export function CodeEditor({
           rows={rows}
           disabled={disabled}
           wrap="off"
-          onChange={handleNativeChange}
+          onChange={(e) => {
+            handleNativeChange(e);
+            setCaretPos(e.target.selectionStart ?? 0);
+          }}
           onKeyDown={handleKeyDown}
-          onClick={trackCursor}
-          onKeyUp={trackCursor}
-          onSelect={trackCursor}
+          onFocus={(e) => {
+            setIsFocused(true);
+            syncCaretState(e);
+          }}
+          onBlur={() => setIsFocused(false)}
+          onClick={syncCaretState}
+          onKeyUp={syncCaretState}
+          onSelect={syncCaretState}
           onScroll={handleScroll}
           onPaste={onPaste}
           spellCheck={false}
@@ -750,9 +884,10 @@ export function CodeEditor({
             backgroundColor: 'transparent',
             color: 'transparent',
             WebkitTextFillColor: 'transparent',
+            caretColor: 'transparent',
           }}
           className={cn(
-            'mg-code-textarea absolute inset-0 w-full h-full bg-transparent text-transparent caret-neutral-900 dark:caret-sky-400 p-4 font-mono text-xs leading-6 outline-none resize-none overflow-auto whitespace-pre selection:bg-sky-500/25 dark:selection:bg-sky-400/30 placeholder:text-neutral-400 dark:placeholder:text-neutral-600',
+            'mg-code-textarea absolute inset-0 w-full h-full bg-transparent text-transparent p-4 font-mono text-xs leading-6 outline-none resize-none overflow-auto whitespace-pre selection:bg-[#FF6230]/25 placeholder:text-neutral-400 dark:placeholder:text-[#5c6068]',
             textareaClassName
           )}
         />

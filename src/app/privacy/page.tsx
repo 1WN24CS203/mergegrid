@@ -61,7 +61,7 @@ export default function PrivacyPage() {
           <div className="space-y-2">
             <h2 className="text-lg font-bold text-white">4. Cookies &amp; Local Storage</h2>
             <p>
-              MergeGrid uses strictly necessary session cookies for authentication and a read-only demo flag when exploring Demo Mode. Local storage may cache theme settings and code editor drafts inside your browser.
+              MergeGrid uses strictly necessary session cookies for authentication. Local storage may cache theme settings and code editor drafts inside your browser.
             </p>
           </div>
 

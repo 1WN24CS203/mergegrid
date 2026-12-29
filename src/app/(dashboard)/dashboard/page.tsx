@@ -5,8 +5,6 @@ import { DashboardContent } from '@/components/dashboard/dashboard-content';
 
 async function DashboardContentLoader() {
   const cookieStore = await cookies();
-  const demoCookie = cookieStore.get('mergegrid_demo_session')?.value;
-
   const hasAuthCookie = cookieStore
     .getAll()
     .some((c) => c.name.startsWith('sb-') && c.name.includes('-auth-token') && Boolean(c.value));
@@ -61,11 +59,6 @@ async function DashboardContentLoader() {
     } catch {
       // Fallback safely
     }
-  }
-
-  // Handle demo session naming if not logged into Supabase
-  if (displayName === 'Developer' && demoCookie) {
-    displayName = 'Developer';
   }
 
   return <DashboardContent displayName={displayName} />;

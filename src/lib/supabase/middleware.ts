@@ -131,7 +131,6 @@ export async function updateSession(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-mg-pathname', pathname);
 
-  const demoSession = request.cookies.get('mergegrid_demo_session')?.value;
   const authCookies = getSupabaseAuthCookies(request);
   const hasAuthCookie = authCookies.length > 0;
 
@@ -157,8 +156,8 @@ export async function updateSession(request: NextRequest) {
   const authPaths = ['/login', '/register'];
   const isAuthPage = authPaths.some((path) => pathname.startsWith(path));
 
-  // Fast-path: no cookies on a new/logged-out device -> always redirect protected routes (including prefetches!) to /login
-  if (!hasAuthCookie && !demoSession) {
+  // Fast-path: no auth cookies -> redirect protected routes to /login
+  if (!hasAuthCookie) {
     if (isProtected) {
       const url = request.nextUrl.clone();
       url.pathname = '/login';
@@ -170,7 +169,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   let supabaseResponse = NextResponse.next({ request: { headers: requestHeaders } });
-  let isAuthenticated = Boolean(demoSession);
+  let isAuthenticated = false;
 
   if (!isAuthenticated && hasAuthCookie) {
     const supabaseUrl = sanitizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);

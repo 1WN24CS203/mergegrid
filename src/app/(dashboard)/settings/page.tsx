@@ -23,7 +23,6 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { useTheme } from '@/components/theme/theme-provider';
 import { createClient } from '@/lib/supabase/client';
-import { isClientDemoSession } from '@/lib/demo-mode';
 import { DeleteAccountModal } from '@/components/ui/delete-account-modal';
 
 export default function SettingsPage() {
@@ -119,14 +118,6 @@ export default function SettingsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
-    if (isClientDemoSession()) {
-      toast({
-        type: 'info',
-        title: 'Read-Only Demo Mode',
-        message: 'Create a free account to edit profile settings and preferences.',
-      });
-      return;
-    }
     setIsSaving(true);
 
     // 1. Instant local storage update

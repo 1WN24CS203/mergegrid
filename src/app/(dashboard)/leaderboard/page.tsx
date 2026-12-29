@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import Link from 'next/link';
 import {
   Trophy,
@@ -65,6 +65,41 @@ export default function LeaderboardPage() {
   const [groupsData, setGroupsData] = useState<GroupRank[]>([]);
   const [collegesData, setCollegesData] = useState<CollegeRank[]>([]);
   const [loading, setLoading] = useState(true);
+  const [realtimeLive, setRealtimeLive] = useState(false);
+
+  // FLIP animation tracking: stores previous row vertical positions by stable entity key
+  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const prevTopsRef = useRef<Map<string, number>>(new Map());
+
+  const captureRowPositions = () => {
+    const map = new Map<string, number>();
+    rowRefs.current.forEach((el, key) => {
+      if (el) map.set(key, el.getBoundingClientRect().top);
+    });
+    prevTopsRef.current = map;
+  };
+
+  useLayoutEffect(() => {
+    const prevTops = prevTopsRef.current;
+    if (prevTops.size === 0) return;
+
+    rowRefs.current.forEach((el, key) => {
+      const oldTop = prevTops.get(key);
+      if (oldTop === undefined || !el) return;
+      const newTop = el.getBoundingClientRect().top;
+      const deltaY = oldTop - newTop;
+      if (Math.abs(deltaY) < 1) return;
+
+      el.style.transition = 'none';
+      el.style.transform = `translateY(${deltaY}px)`;
+      requestAnimationFrame(() => {
+        el.style.transition = 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)';
+        el.style.transform = 'translateY(0)';
+      });
+    });
+
+    prevTopsRef.current = new Map();
+  }, [usersData, groupsData, collegesData, tab]);
 
   useEffect(() => {
     // 1. Load local solved & profile fallback
@@ -243,6 +278,26 @@ export default function LeaderboardPage() {
     }
 
     fetchLiveLeaderboard();
+
+    // Subscribe to Supabase Realtime updates on public.profiles so rank changes animate via FLIP
+    const supabase = createClient();
+    const channel = supabase
+      .channel('leaderboard-realtime-profiles')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles' },
+        () => {
+          captureRowPositions();
+          void fetchLiveLeaderboard();
+        }
+      )
+      .subscribe((status) => {
+        setRealtimeLive(status === 'SUBSCRIBED');
+      });
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
   }, [solvedCount, currentDisplayName, currentUsername, currentCollege]);
 
   // Safe podium items
@@ -317,8 +372,13 @@ export default function LeaderboardPage() {
           <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight">
             Developer Leaderboard
           </h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            Live rankings of coders, practice circles, and collegiate guilds. Solve arena problems to climb!
+          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1 flex items-center gap-2">
+            <span>Live rankings of coders, practice circles, and collegiate guilds.</span>
+            {realtimeLive && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 border border-[#FF6230]/40 text-[#FF6230]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#FF6230] mg-live-dot" /> Realtime
+              </span>
+            )}
           </p>
         </div>
 
@@ -471,10 +531,10 @@ export default function LeaderboardPage() {
         )}
       </div>
 
-      {/* Detailed Table */}
-      <Card className="overflow-hidden border border-neutral-200 dark:border-[#383838] bg-white dark:bg-[#282828]">
+      {/* Detailed Table — 0px radius data grid */}
+      <Card className="overflow-hidden rounded-none border border-neutral-200 dark:border-[#252930] bg-white dark:bg-[#141619] shadow-none">
         <table className="w-full text-left text-sm">
-          <thead className="bg-neutral-50 dark:bg-[#202020] border-b border-neutral-200 dark:border-[#383838] text-xs text-neutral-500 dark:text-neutral-400 uppercase tracking-wider font-semibold">
+          <thead className="bg-neutral-100 dark:bg-[#0D0E10] border-b border-neutral-200 dark:border-[#252930] text-xs text-neutral-500 dark:text-[#A6A8AD] uppercase tracking-wider font-mono">
             <tr>
               <th className="py-3 px-4 w-16 text-center">Rank</th>
               <th className="py-3 px-4">
@@ -494,7 +554,14 @@ export default function LeaderboardPage() {
           <tbody className="divide-y divide-neutral-100 dark:divide-[#333333]">
             {tab === 'colleges' ? (
               collegesData.map((col) => (
-                <tr key={col.rank} className="hover:bg-neutral-50/70 dark:hover:bg-[#303030] transition-colors">
+                <tr
+                  key={col.college}
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(`col:${col.college}`, el);
+                    else rowRefs.current.delete(`col:${col.college}`);
+                  }}
+                  className="hover:bg-neutral-50/70 dark:hover:bg-[#1B1E23] border-b border-neutral-200 dark:border-[#252930]"
+                >
                   <td className="py-3.5 px-4 text-center font-bold font-mono text-neutral-700 dark:text-neutral-300">
                     #{col.rank}
                   </td>
@@ -558,9 +625,13 @@ export default function LeaderboardPage() {
             ) : (
               usersData.map((usr) => (
                 <tr
-                  key={usr.rank}
-                  className={`hover:bg-neutral-50/70 dark:hover:bg-[#303030] transition-colors ${
-                    usr.isCurrentUser ? 'bg-brand-50/40 dark:bg-brand-950/20 font-semibold' : ''
+                  key={usr.username}
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(`usr:${usr.username}`, el);
+                    else rowRefs.current.delete(`usr:${usr.username}`);
+                  }}
+                  className={`hover:bg-neutral-50/70 dark:hover:bg-[#1B1E23] border-b border-neutral-200 dark:border-[#252930] ${
+                    usr.isCurrentUser ? 'bg-[#FF6230]/10 font-semibold' : ''
                   }`}
                 >
                   <td className="py-3.5 px-4 text-center font-bold font-mono text-neutral-700 dark:text-neutral-300">

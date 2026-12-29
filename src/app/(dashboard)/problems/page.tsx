@@ -52,7 +52,6 @@ import { useToast } from '@/components/ui/toast';
 import { ProposeProblemModal, ProposedProblemData } from '@/components/problems/propose-problem-modal';
 import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { createClient } from '@/lib/supabase/client';
-import { isClientDemoSession } from '@/lib/demo-mode';
 import { curatedProblemsCatalog, Problem as CatalogProblem } from '@/lib/problems-data';
 import {
   formatCustomInputTemplate,
@@ -114,7 +113,7 @@ const baseProblemsCatalog: Problem[] = curatedProblemsCatalog as Problem[];
 export default function ProblemsPage() {
   const [problems, setProblems] = useState<Problem[]>(baseProblemsCatalog);
   const [isLoadingLive, setIsLoadingLive] = useState(false);
-  const [authState, setAuthState] = useState<'loading' | 'guest' | 'demo' | 'user'>('loading');
+  const [authState, setAuthState] = useState<'loading' | 'guest' | 'user'>('loading');
 
   useEffect(() => {
     let active = true;
@@ -123,16 +122,10 @@ export default function ProblemsPage() {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!active) return;
-        if (user?.id) {
-          setAuthState('user');
-        } else if (isClientDemoSession()) {
-          setAuthState('demo');
-        } else {
-          setAuthState('guest');
-        }
+        setAuthState(user?.id ? 'user' : 'guest');
       } catch {
         if (!active) return;
-        setAuthState(isClientDemoSession() ? 'demo' : 'guest');
+        setAuthState('guest');
       }
     };
     checkAuth();
@@ -141,18 +134,10 @@ export default function ProblemsPage() {
 
   const requireSignedInUser = (actionLabel: string): boolean => {
     if (authState === 'user') return true;
-    if (authState === 'demo') {
-      toast({
-        type: 'info',
-        title: 'Read-Only Demo Account',
-        message: `Create a free account to ${actionLabel}. Demo mode cannot modify real data.`,
-      });
-      return false;
-    }
     toast({
       type: 'info',
       title: 'Sign in required',
-      message: `Sign in to ${actionLabel}. Browsing and running sample tests are free without an account.`,
+      message: `Sign in to ${actionLabel}. Browsing problem statements is free without an account.`,
     });
     const back = typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/problems';
     window.location.assign(`/login?redirect=${encodeURIComponent(back)}`);

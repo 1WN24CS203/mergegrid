@@ -3,15 +3,13 @@
 import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Mail, Lock, Eye, EyeOff, Sparkles, ArrowRight } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { Github } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { createClient } from '@/lib/supabase/client';
-
 import { getSafeRedirect } from '@/lib/safe-redirect';
-import { activateClientDemoSession } from '@/lib/demo-mode';
 
 function SearchParamsSync({
   onRedirectChange,
@@ -67,16 +65,6 @@ function LoginForm() {
     },
     [toast]
   );
-
-  const handleDemoLogin = () => {
-    activateClientDemoSession();
-    toast({
-      type: 'info',
-      title: 'Read-Only Demo Mode',
-      message: 'Signed into a limited demo account. Real data cannot be modified.',
-    });
-    window.location.assign(getSafeRedirect(redirectTo, '/dashboard', ['/login', '/register', '/onboarding']));
-  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,33 +219,6 @@ function LoginForm() {
         <p className="text-sm text-neutral-500 mt-1.5">
           Sign in to your MergeGrid developer workspace
         </p>
-      </div>
-
-      {/* Demo Sign In Accent Box */}
-      <div className="mb-6 p-4 rounded-xl bg-gradient-to-r from-brand-50 to-emerald-50 border border-brand-200/80 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-brand-600 text-white rounded-lg shadow-sm">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-neutral-900">
-                Explore in 1-Click
-              </p>
-              <p className="text-xs text-neutral-500">
-                Limited read-only preview (cannot modify real data)
-              </p>
-            </div>
-          </div>
-          <Button
-            size="sm"
-            type="button"
-            onClick={handleDemoLogin}
-            className="bg-brand-600 hover:bg-brand-700 text-white font-medium shadow-sm"
-          >
-            Enter Demo <ArrowRight className="w-3.5 h-3.5 ml-1" />
-          </Button>
-        </div>
       </div>
 
       {/* GitHub OAuth Button */}

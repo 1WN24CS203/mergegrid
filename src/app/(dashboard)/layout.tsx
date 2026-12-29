@@ -3,7 +3,6 @@ import { redirect } from 'next/navigation';
 import { cookies, headers } from 'next/headers';
 import { createClient } from '@/lib/supabase/server';
 import { DashboardShell } from '@/components/layout/dashboard-shell';
-import { DEMO_USER } from '@/lib/demo-mode';
 
 function hasSupabaseAuthCookie(allCookies: Array<{ name: string; value: string }>): boolean {
   return allCookies.some(
@@ -58,7 +57,6 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
   const isPublicDashboardRoute =
     currentPath === '/problems' || currentPath.startsWith('/problems/');
 
-  const demoCookie = cookieStore.get('mergegrid_demo_session')?.value;
   const onboardedUidCookie = cookieStore.get('mergegrid_onboarded_uid')?.value;
   const hasAuthCookie = hasSupabaseAuthCookie(cookieStore.getAll());
 
@@ -133,7 +131,7 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
             ? true
             : Boolean(profile?.college) && profile?.college !== 'Engineering Guild';
 
-        if ((!hasOnboardedMeta || !hasConfiguredCollege) && !demoCookie) {
+        if (!hasOnboardedMeta || !hasConfiguredCollege) {
           needsOnboarding = true;
         } else if (!profile && profileResult !== null) {
           // Ensure profile exists asynchronously without blocking page load
@@ -178,7 +176,7 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
     redirect('/onboarding');
   }
 
-  if (!userId && !demoCookie && !isPublicDashboardRoute) {
+  if (!userId && !isPublicDashboardRoute) {
     redirect('/login');
   }
 
@@ -205,15 +203,6 @@ async function DashboardSessionShell({ children }: { children: React.ReactNode }
           userMeta?.picture ||
           null,
         email: userEmail,
-        isDemo: false,
-      }
-    : demoCookie
-    ? {
-        display_name: DEMO_USER.display_name,
-        username: DEMO_USER.username,
-        avatar_url: DEMO_USER.avatar_url,
-        email: DEMO_USER.email,
-        isDemo: true,
       }
     : null;
 

@@ -1,228 +1,327 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import {
-  Code2,
-  Trophy,
-  Layers,
-  GitFork,
-  ArrowRight,
-  Users,
-  ShieldCheck,
-} from 'lucide-react';
-import { activateClientDemoSession } from '@/lib/demo-mode';
+import { ArrowRight, Play, CheckCircle2, XCircle, Loader2, Terminal } from 'lucide-react';
+import { CodeEditor } from '@/components/ui/code-editor';
+import type { JudgeResponse, JudgeTestCaseOutcome } from '@/lib/judge-specs';
+
+const HERO_STARTER = `// Fixed sample problem: Two Sum (runs in real server node:vm sandbox)
+var twoSum = function(nums, target) {
+  const seen = new Map();
+  for (let i = 0; i < nums.length; i++) {
+    const need = target - nums[i];
+    if (seen.has(need)) return [seen.get(need), i];
+    seen.set(nums[i], i);
+  }
+  return [];
+};`;
 
 export default function LandingPage() {
-  const [liveCount, setLiveCount] = React.useState<number | null>(null);
+  const [liveCount, setLiveCount] = useState<number | null>(null);
+  const [recentSolvers, setRecentSolvers] = useState<number | null>(null);
 
-  React.useEffect(() => {
+  const [code, setCode] = useState(HERO_STARTER);
+  const [running, setRunning] = useState(false);
+  const [judgeError, setJudgeError] = useState<string | null>(null);
+  const [judgeResult, setJudgeResult] = useState<JudgeResponse | null>(null);
+  const [revealedCases, setRevealedCases] = useState<JudgeTestCaseOutcome[]>([]);
+
+  useEffect(() => {
     let active = true;
-    fetch('/api/stats/problems')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && d && typeof d.total === 'number') {
-          setLiveCount(d.total);
-        }
-      })
-      .catch((err) => {
-        console.warn('[landing] Could not load live problem count:', err);
-      });
-    return () => { active = false; };
+    const loadSignals = () => {
+      fetch('/api/stats/problems')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d && typeof d.total === 'number') setLiveCount(d.total);
+        })
+        .catch((err) => console.warn('[landing] Failed loading problem count:', err));
+
+      fetch('/api/stats/presence')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d && d.available && typeof d.recentDevelopersLastHour === 'number') {
+            setRecentSolvers(d.recentDevelopersLastHour);
+          }
+        })
+        .catch((err) => console.warn('[landing] Failed loading presence count:', err));
+    };
+
+    loadSignals();
+    const interval = setInterval(loadSignals, 60_000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, []);
 
-  const handleEnterDemo = () => {
-    activateClientDemoSession();
-    window.location.assign('/dashboard');
+  const handleRunHeroSample = async () => {
+    if (running) return;
+    setRunning(true);
+    setJudgeError(null);
+    setJudgeResult(null);
+    setRevealedCases([]);
+
+    try {
+      const res = await fetch('/api/judge/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setJudgeError(data?.error || `Execution returned HTTP ${res.status}.`);
+        return;
+      }
+
+      const typed = data as JudgeResponse;
+      setJudgeResult(typed);
+
+      // Reveal each real returned test case sequentially (instant color snap, not a fade)
+      const cases = typed.testResults ?? [];
+      cases.forEach((tc, idx) => {
+        setTimeout(() => {
+          setRevealedCases((prev) => [...prev, tc]);
+        }, idx * 140);
+      });
+    } catch (err) {
+      setJudgeError(err instanceof Error ? err.message : 'Unable to reach /api/judge/demo.');
+    } finally {
+      setRunning(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0d12] text-neutral-100 selection:bg-brand-500 selection:text-white overflow-x-hidden font-sans">
-      {/* Background radial glow effects */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-        <div className="absolute -top-[20%] left-1/2 -translate-x-1/2 w-[1000px] h-[600px] bg-gradient-to-b from-brand-600/20 via-emerald-500/10 to-transparent blur-[120px] rounded-full" />
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,#ffffff05_1px,transparent_1px),linear-gradient(to_bottom,#ffffff05_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)]" />
-      </div>
-
-      {/* Navigation Header */}
-      <header className="sticky top-0 z-50 backdrop-blur-md bg-[#0a0d12]/80 border-b border-neutral-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-[#0D0E10] text-[#F3F2EE] font-sans">
+      {/* Hairline Header — no backdrop blur blobs */}
+      <header className="sticky top-0 z-40 bg-[#0D0E10] border-b border-[#252930]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2.5 shrink-0">
-            <div className="w-8 h-8 rounded-xl bg-neutral-900 border border-neutral-700/60 p-1.5 flex items-center justify-center">
-              <img src="/logo.png" alt="MergeGrid Logo" className="w-full h-full object-contain" />
-            </div>
-            <span className="text-lg font-bold tracking-tight text-white">
-              Merge<span className="text-brand-400">Grid</span>
+            <img src="/logo.png" alt="MergeGrid Logo" className="w-7 h-7 object-contain" />
+            <span className="text-base font-bold tracking-tight text-[#F3F2EE]">
+              Merge<span className="text-[#FF6230]">Grid</span>
             </span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-neutral-400">
-            <Link href="#features" className="hover:text-white transition-colors">
-              Features
-            </Link>
-            <Link href="/problems" className="hover:text-white transition-colors">
+          <nav className="hidden md:flex items-center gap-6 text-xs font-mono uppercase tracking-wider text-[#A6A8AD]">
+            <Link href="/problems" className="hover:text-[#F3F2EE]">
               Problems
             </Link>
-            <Link href="/terms" className="hover:text-white transition-colors">
-              Terms
+            <Link href="/contests" className="hover:text-[#F3F2EE]">
+              Contests
             </Link>
-            <Link href="/privacy" className="hover:text-white transition-colors">
-              Privacy
+            <Link href="/courses" className="hover:text-[#F3F2EE]">
+              Courses
+            </Link>
+            <Link href="/leaderboard" className="hover:text-[#F3F2EE]">
+              Leaderboard
             </Link>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleEnterDemo}
-              className="hidden sm:inline-flex text-xs font-medium text-neutral-300 hover:text-white px-3 py-2 rounded-lg border border-neutral-700/70 hover:bg-neutral-800/60 transition-all cursor-pointer"
-            >
-              Read-Only Demo
-            </button>
+          <div className="flex items-center gap-3 shrink-0">
             <Link
               href="/login"
-              className="text-sm font-medium text-neutral-300 hover:text-white px-3 py-2 rounded-lg hover:bg-neutral-800/60 transition-all"
+              className="text-xs font-mono text-[#A6A8AD] hover:text-[#F3F2EE] px-2.5 py-1.5"
             >
               Sign in
+            </Link>
+            <Link
+              href="/register"
+              className="text-xs font-semibold rounded-[6px] border border-[#373C46] text-[#F3F2EE] hover:border-[#FF6230] px-3 py-1.5"
+            >
+              Create account
             </Link>
           </div>
         </div>
       </header>
 
-      {/* Hero Section — One Primary CTA: "Solve a problem" */}
-      <section className="relative z-10 pt-20 pb-20 md:pt-28 md:pb-24 px-4 sm:px-6 lg:px-8 max-w-5xl mx-auto text-center">
-        <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-[1.12]">
-          Practice algorithms.{' '}
-          <span className="bg-clip-text text-transparent bg-gradient-to-r from-brand-400 via-teal-300 to-emerald-400">
-            Compete with real scenarios.
-          </span>
-        </h1>
+      {/* Main Hero: Left statement + single CTA, Right REAL live judge panel */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-12 lg:py-16">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Left column */}
+          <div className="lg:col-span-5 space-y-6">
+            {/* Real signal strip — only shows DB values when actually available */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] font-mono text-[#A6A8AD] border-l-2 border-[#FF6230] pl-3">
+              {liveCount !== null && (
+                <span>
+                  <strong className="text-[#F3F2EE]">{liveCount}</strong> problems indexed
+                </span>
+              )}
+              {recentSolvers !== null && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#FF6230] mg-live-dot" />
+                  <strong className="text-[#F3F2EE]">{recentSolvers}</strong> solved in the last hour
+                </span>
+              )}
+              {liveCount === null && recentSolvers === null && (
+                <span>Public problem arena · Server-backed judge</span>
+              )}
+            </div>
 
-        <p className="mt-6 text-base sm:text-lg text-neutral-400 max-w-2xl mx-auto leading-relaxed">
-          Browse public coding problems and run sample tests without signing up. Sign in only when you want to submit solutions, save progress, join contests, or collaborate with study groups.
-        </p>
+            <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-[#F3F2EE] leading-[1.08]">
+              Write code.
+              <br />
+              Run real judges.
+              <br />
+              <span className="text-[#FF6230]">Climb the board.</span>
+            </h1>
 
-        {/* Single Primary CTA */}
-        <div className="mt-10 flex flex-col items-center justify-center gap-3">
-          <Link
-            href="/problems"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-gradient-to-r from-brand-500 to-emerald-500 text-white font-bold text-base shadow-xl shadow-brand-500/25 hover:brightness-110 transition-all"
-          >
-            Solve a problem <ArrowRight className="w-4 h-4" />
-          </Link>
-          <p className="text-xs text-neutral-500">
-            {liveCount !== null ? `${liveCount} curated problems live right now · ` : ''}
-            No account needed to browse statements.{' '}
-            <button
-              type="button"
-              onClick={handleEnterDemo}
-              className="text-neutral-300 underline hover:text-white cursor-pointer"
-            >
-              Preview read-only demo
-            </button>
-          </p>
-        </div>
-      </section>
-
-      {/* Real Implemented Features Section (no fabricated metrics or testimonials) */}
-      <section id="features" className="relative z-10 py-20 border-t border-neutral-800/80 bg-neutral-950/60">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-14">
-            <h2 className="text-xs font-bold uppercase tracking-widest text-brand-400 mb-3">
-              What&apos;s Live Today
-            </h2>
-            <p className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
-              Focused tools for structured coding prep.
+            <p className="text-sm sm:text-base text-[#A6A8AD] leading-relaxed">
+              No fake hero screenshots and no throwaway demo accounts. Browse public coding problems immediately, run real code against our sandboxed judge, and compete in scenario-wrapped contests.
             </p>
+
+            {/* Single Primary CTA */}
+            <div className="pt-2">
+              <Link
+                href="/problems"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-[6px] bg-[#FF6230] hover:bg-[#FF7A4D] text-[#0D0E10] font-bold text-sm"
+              >
+                Solve a problem <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+
+            {/* Flat hairline spec table (0px radius) */}
+            <div className="border-t border-[#252930] pt-6 grid grid-cols-1 sm:grid-cols-2 gap-y-4 gap-x-6 text-xs">
+              <div>
+                <div className="font-mono uppercase tracking-wider text-[#787B84]">Contests</div>
+                <div className="text-[#F3F2EE] mt-0.5">Live ticking countdowns + full-length engineering scenarios</div>
+              </div>
+              <div>
+                <div className="font-mono uppercase tracking-wider text-[#787B84]">Leaderboard</div>
+                <div className="text-[#F3F2EE] mt-0.5">Supabase Realtime row reordering via FLIP transitions</div>
+              </div>
+              <div>
+                <div className="font-mono uppercase tracking-wider text-[#787B84]">Micro Courses</div>
+                <div className="text-[#F3F2EE] mt-0.5">DSA, BMSCE Competitive Coding, GATE CSE &amp; Aptitude</div>
+              </div>
+              <div>
+                <div className="font-mono uppercase tracking-wider text-[#787B84]">Security</div>
+                <div className="text-[#F3F2EE] mt-0.5">Strict PostgreSQL RLS, no unsigned demo bypass</div>
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <div className="p-6 rounded-2xl bg-neutral-900/50 border border-neutral-800 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-brand-500/10 border border-brand-500/20 text-brand-400 flex items-center justify-center">
-                <Code2 className="w-5 h-5" />
+          {/* Right column: REAL interactive judge execution panel */}
+          <div className="lg:col-span-7 border border-[#252930] bg-[#141619]">
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-[#252930] bg-[#0D0E10]">
+              <div className="flex items-center gap-2 text-xs font-mono text-[#A6A8AD]">
+                <Terminal className="w-3.5 h-3.5 text-[#FF6230]" />
+                <span>two-sum.js</span>
+                <span className="text-[#5c6068]">·</span>
+                <span className="text-[#787B84]">POST /api/judge/demo (node:vm)</span>
               </div>
-              <h3 className="text-lg font-bold text-white">Public Problem Arena</h3>
-              <p className="text-sm text-neutral-400 leading-relaxed">
-                Search, filter, read statements, and run sample test cases publicly. Sign in to submit against hidden tests and save solved status.
-              </p>
+              <button
+                type="button"
+                onClick={handleRunHeroSample}
+                disabled={running}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#FF6230] hover:bg-[#FF7A4D] disabled:opacity-60 text-[#0D0E10] text-xs font-bold cursor-pointer"
+              >
+                {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                {running ? 'Running…' : 'Run Sample'}
+              </button>
             </div>
 
-            <div className="p-6 rounded-2xl bg-neutral-900/50 border border-neutral-800 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center">
-                <Trophy className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white">Scenario-Based Contests</h3>
-              <p className="text-sm text-neutral-400 leading-relaxed">
-                Random contest questions are wrapped in detailed engineering scenarios with rules, contracts, and timed proctored evaluation.
-              </p>
+            <div className="h-[260px]">
+              <CodeEditor
+                value={code}
+                onChange={(val) => setCode(val)}
+                language="javascript"
+              />
             </div>
 
-            <div className="p-6 rounded-2xl bg-neutral-900/50 border border-neutral-800 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center">
-                <Layers className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white">Guided Micro Courses</h3>
-              <p className="text-sm text-neutral-400 leading-relaxed">
-                Step-by-step practice tracks for Data Structures, Competitive Coding (including BMSCE syllabus sessions), GATE CSE prep, and Aptitude speed drills.
-              </p>
-            </div>
+            {/* Real Judge Output Strip */}
+            <div className="border-t border-[#252930] bg-[#0D0E10] px-4 py-3 font-mono text-xs min-h-[96px]">
+              {!running && !judgeError && !judgeResult && (
+                <div className="text-[#787B84]">
+                  Click <span className="text-[#F3F2EE]">Run Sample</span> to execute your code on the server and inspect real test verdicts and runtimes.
+                </div>
+              )}
 
-            <div className="p-6 rounded-2xl bg-neutral-900/50 border border-neutral-800 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center">
-                <Users className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white">Groups &amp; Practice Circles</h3>
-              <p className="text-sm text-neutral-400 leading-relaxed">
-                Organize study groups and host scoped contests for your peers backed by Supabase.
-              </p>
-            </div>
+              {running && (
+                <div className="text-[#A6A8AD] flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF6230]" />
+                  Evaluating inside server node:vm sandbox…
+                </div>
+              )}
 
-            <div className="p-6 rounded-2xl bg-neutral-900/50 border border-neutral-800 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                <GitFork className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white">GitHub Repository Workspace</h3>
-              <p className="text-sm text-neutral-400 leading-relaxed">
-                Connect your GitHub account or token to explore repositories and commit solutions directly to your own repo.
-              </p>
-            </div>
+              {judgeError && (
+                <div className="text-[#F87171]">{judgeError}</div>
+              )}
 
-            <div className="p-6 rounded-2xl bg-neutral-900/50 border border-neutral-800 space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white">Row-Level Security</h3>
-              <p className="text-sm text-neutral-400 leading-relaxed">
-                Powered by Supabase Auth and PostgreSQL RLS policies protecting private assessment results, preferences, and server-only test suites.
-              </p>
+              {judgeResult && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#252930]">
+                    <span
+                      className={
+                        judgeResult.status === 'success'
+                          ? 'text-[#4ADE80] font-bold'
+                          : 'text-[#F87171] font-bold'
+                      }
+                    >
+                      {judgeResult.verdict} · {judgeResult.passedCount}/{judgeResult.totalCount} cases
+                    </span>
+                    {judgeResult.runtime && (
+                      <span className="text-[#A6A8AD]">{judgeResult.runtime}</span>
+                    )}
+                  </div>
+
+                  {judgeResult.errorDetails && (
+                    <div className="text-[#F87171] text-[11px]">
+                      {judgeResult.errorDetails.message}
+                    </div>
+                  )}
+
+                  {revealedCases.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                      {revealedCases.map((tc) => (
+                        <div
+                          key={tc.id}
+                          className={`mg-verdict-snap border px-2.5 py-2 text-[11px] ${
+                            tc.passed
+                              ? 'border-[#4ADE80]/40 bg-[#4ADE80]/10 text-[#4ADE80]'
+                              : 'border-[#F87171]/40 bg-[#F87171]/10 text-[#F87171]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 font-bold">
+                            <span className="inline-flex items-center gap-1">
+                              {tc.passed ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <XCircle className="w-3 h-3" />
+                              )}
+                              {tc.name}
+                            </span>
+                            <span className="text-[#A6A8AD] font-normal">{tc.runtimeMs}ms</span>
+                          </div>
+                          {tc.actual !== undefined && (
+                            <div className="text-[#A6A8AD] truncate mt-0.5">
+                              out: {tc.actual}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
-      </section>
+      </main>
 
-      {/* Footer */}
-      <footer className="relative z-10 border-t border-neutral-800/80 bg-neutral-950 py-10 text-sm text-neutral-400">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="MergeGrid Logo" className="w-6 h-6 object-contain" />
-            <span className="font-bold text-white">MergeGrid</span>
+      {/* Flat Hairline Footer */}
+      <footer className="border-t border-[#252930] mt-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-mono text-[#787B84]">
+          <div className="flex items-center gap-2">
+            <img src="/logo.png" alt="MergeGrid Logo" className="w-5 h-5 object-contain" />
+            <span className="text-[#F3F2EE] font-bold">MergeGrid</span>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-neutral-400">
-            <Link href="/problems" className="hover:text-white transition-colors">
-              Problems
-            </Link>
-            <Link href="/login" className="hover:text-white transition-colors">
-              Sign in
-            </Link>
-            <Link href="/register" className="hover:text-white transition-colors">
-              Create account
-            </Link>
-            <Link href="/terms" className="hover:text-white transition-colors">
-              Terms (Draft)
-            </Link>
-            <Link href="/privacy" className="hover:text-white transition-colors">
-              Privacy (Draft)
-            </Link>
+          <div className="flex flex-wrap items-center gap-5">
+            <Link href="/problems" className="hover:text-[#F3F2EE]">Problems</Link>
+            <Link href="/login" className="hover:text-[#F3F2EE]">Sign in</Link>
+            <Link href="/register" className="hover:text-[#F3F2EE]">Register</Link>
+            <Link href="/terms" className="hover:text-[#F3F2EE]">Terms (Draft)</Link>
+            <Link href="/privacy" className="hover:text-[#F3F2EE]">Privacy (Draft)</Link>
           </div>
         </div>
       </footer>

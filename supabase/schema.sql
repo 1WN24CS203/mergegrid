@@ -894,3 +894,18 @@ STABLE
 AS $$
   SELECT COALESCE(problems_solved, 0) FROM public.profiles WHERE id = target_user_id;
 $$;
+
+-- Safe aggregate presence RPC: count of distinct users who solved a problem in the last hour
+CREATE OR REPLACE FUNCTION public.get_recent_solves_count()
+RETURNS INTEGER
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT COUNT(DISTINCT user_id)::INTEGER
+  FROM public.user_solved_problems
+  WHERE solved_at >= NOW() - INTERVAL '1 hour';
+$$;
+
+REVOKE ALL ON FUNCTION public.get_recent_solves_count() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_recent_solves_count() TO anon, authenticated;

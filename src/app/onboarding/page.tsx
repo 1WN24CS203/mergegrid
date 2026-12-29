@@ -52,7 +52,6 @@ function OnboardingForm() {
   const [isLoadingUser, setIsLoadingUser] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const [isDemoMode, setIsDemoMode] = useState(false);
   const [userId, setUserId] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [avatarUrl, setAvatarUrl] = useState<string>('');
@@ -75,17 +74,8 @@ function OnboardingForm() {
           data: { user },
         } = await supabase.auth.getUser();
 
-        const hasDemoCookie = document.cookie
-          .split(';')
-          .some((c) => c.trim().startsWith('mergegrid_demo_session='));
-
-        if (!user && !hasDemoCookie) {
+        if (!user) {
           window.location.assign('/login');
-          return;
-        }
-
-        if (!user && hasDemoCookie) {
-          window.location.assign('/dashboard');
           return;
         }
 
@@ -219,37 +209,6 @@ function OnboardingForm() {
       const finalHeadline = headline.trim() || 'Full-Stack Developer & Algorithm Practitioner';
       const finalBio = bio.trim() || `Developer at ${cleanCollege} building on MergeGrid.`;
       const finalGithub = githubUrl.trim() || `https://github.com/${cleanUsername}`;
-
-      // Demo Mode onboarding path
-      if (isDemoMode) {
-        const finalAvatar =
-          avatarUrl ||
-          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}`;
-        localStorage.setItem(
-          'mergegrid_user_profile',
-          JSON.stringify({
-            id: 'demo-user-id',
-            displayName: cleanName,
-            username: cleanUsername,
-            headline: finalHeadline,
-            avatarUrl: finalAvatar,
-            college: cleanCollege,
-            identityKey: `MG-${cleanUsername.toUpperCase().slice(0, 4)}-DEMO`,
-            bio: finalBio,
-            skills,
-            githubUrl: finalGithub,
-          })
-        );
-        document.cookie = `mergegrid_demo_session=${encodeURIComponent(cleanUsername)}; path=/; max-age=31536000; SameSite=Lax`;
-        document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=31536000; SameSite=Lax';
-        toast({
-          type: 'success',
-          title: `Welcome to MergeGrid, ${cleanName}!`,
-          message: 'Your demo developer profile is ready.',
-        });
-        window.location.assign(redirectTo);
-        return;
-      }
 
       const supabase = createClient();
       const {
