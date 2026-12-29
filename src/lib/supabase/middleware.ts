@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { getSafeRedirect } from '@/lib/safe-redirect';
 
 function sanitizeSupabaseUrl(url?: string): string {
   if (!url) return '';
@@ -43,7 +44,8 @@ function hasNonExpiredJwtCookie(request: NextRequest): boolean {
       return false;
     }
     return true;
-  } catch {
+  } catch (err) {
+    console.warn('[middleware] Malformed auth JWT cookie during fallback check:', err);
     return false;
   }
 }
@@ -107,7 +109,8 @@ async function resolveMiddlewareAuth(
     } else if (sessionResult?.data?.session?.user) {
       return { isAuthenticated: true, response: supabaseResponse };
     }
-  } catch {
+  } catch (err) {
+    console.warn('[middleware] Supabase session verification threw; using network-error fallback:', err);
     timedOutOrNetworkError = true;
   }
 
@@ -118,19 +121,25 @@ async function resolveMiddlewareAuth(
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
+  const fullPath = `${pathname}${request.nextUrl.search}`;
 
   if (pathname.startsWith('/api/')) {
     return NextResponse.next({ request });
   }
 
+  // Forward current pathname to Server Components so /problems can render publicly inside the dashboard shell
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-mg-pathname', pathname);
+
   const demoSession = request.cookies.get('mergegrid_demo_session')?.value;
   const authCookies = getSupabaseAuthCookies(request);
   const hasAuthCookie = authCookies.length > 0;
 
+  // /problems (list and statements) is intentionally public.
+  // Login is required only for submitting solutions and saving progress.
   const protectedPaths = [
     '/onboarding',
     '/dashboard',
-    '/problems',
     '/courses',
     '/contests',
     '/discussions',
@@ -153,13 +162,14 @@ export async function updateSession(request: NextRequest) {
     if (isProtected) {
       const url = request.nextUrl.clone();
       url.pathname = '/login';
-      url.searchParams.set('redirect', pathname);
+      url.search = '';
+      url.searchParams.set('redirect', getSafeRedirect(fullPath, '/dashboard'));
       return NextResponse.redirect(url);
     }
-    return NextResponse.next({ request });
+    return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
-  let supabaseResponse = NextResponse.next({ request });
+  let supabaseResponse = NextResponse.next({ request: { headers: requestHeaders } });
   let isAuthenticated = Boolean(demoSession);
 
   if (!isAuthenticated && hasAuthCookie) {
@@ -176,13 +186,15 @@ export async function updateSession(request: NextRequest) {
       const resolved = await resolveMiddlewareAuth(request, supabaseUrl, supabaseKey);
       isAuthenticated = resolved.isAuthenticated;
       supabaseResponse = resolved.response;
+      supabaseResponse.headers.set('x-mg-pathname', pathname);
     }
   }
 
   if (!isAuthenticated && isProtected) {
     const url = request.nextUrl.clone();
     url.pathname = '/login';
-    url.searchParams.set('redirect', pathname);
+    url.search = '';
+    url.searchParams.set('redirect', getSafeRedirect(fullPath, '/dashboard'));
     const redirectRes = NextResponse.redirect(url);
     if (hasAuthCookie) {
       clearAuthCookiesOnResponse(request, redirectRes);
@@ -195,8 +207,10 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (isAuthenticated && isAuthPage) {
+    const safeTarget = getSafeRedirect(request.nextUrl.searchParams.get('redirect'), '/dashboard', ['/login', '/register']);
     const url = request.nextUrl.clone();
-    url.pathname = '/dashboard';
+    url.pathname = safeTarget.split('?')[0];
+    url.search = safeTarget.includes('?') ? `?${safeTarget.split('?')[1]}` : '';
     return NextResponse.redirect(url);
   }
 

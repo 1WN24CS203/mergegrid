@@ -1,19 +1,21 @@
 import type { Metadata } from 'next';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import { ToastProvider } from '@/components/ui/toast';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 
-const inter = Inter({
-  subsets: ['latin'],
+const inter = localFont({
+  src: '../../public/fonts/InterVariable.woff2',
   variable: '--font-sans',
   display: 'swap',
+  weight: '100 900',
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
+const jetbrainsMono = localFont({
+  src: '../../public/fonts/JetBrainsMono-Variable.woff2',
   variable: '--font-mono',
   display: 'swap',
+  weight: '100 800',
 });
 
 export const metadata: Metadata = {

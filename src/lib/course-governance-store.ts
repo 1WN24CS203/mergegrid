@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { cookies } from 'next/headers';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import {
   canModerateCommunity,
@@ -195,59 +194,18 @@ export async function getSessionActor(): Promise<SessionActor | null> {
           email: user.email || '',
         };
 
-        // Ensure Founder (@prathyushjain_m_16) has their locked founder row synced seamlessly
-        if (isFounderUsername(actor.username)) {
-          await syncFounderRowIfNeeded(actor);
-        }
-
+        // Security: Never auto-grant or sync founder status based on username.
+        // Founder/admin authority comes strictly from DB rows keyed by auth.uid().
         return actor;
       }
-    } catch {
-      // Fall through to demo cookie check
+    } catch (err) {
+      console.error('[governance] Failed to resolve authenticated session actor:', err);
     }
   }
 
-  try {
-    const cookieStore = await cookies();
-    const demoCookie = cookieStore.get('mergegrid_demo_session')?.value;
-    if (demoCookie) {
-      const cleanName = demoCookie.replace(/^demo_/, '').trim() || 'demo_member';
-      return {
-        userId: `demo:${demoCookie}`,
-        displayName: isFounderUsername(cleanName) ? 'Prathyush Jain' : 'Demo Member',
-        username: cleanName === demoCookie ? cleanName : `demo_${cleanName}`,
-        email: '',
-      };
-    }
-  } catch {
-    // Ignore cookie errors
-  }
-
+  // Security: never trust unsigned client-side demo cookies as authenticated governance actors.
+  // Demo visitors are strictly read-only and have no write/governance identity.
   return null;
-}
-
-async function syncFounderRowIfNeeded(actor: SessionActor): Promise<void> {
-  if (!isFounderUsername(actor.username)) return;
-  if (isSupabaseConfigured() && !actor.userId.startsWith('demo:')) {
-    try {
-      const supabase = await createServerSupabase();
-      const { error } = await supabase.from('course_governance_roles').upsert(
-        {
-          user_id: actor.userId,
-          role: 'founder',
-          is_locked: true,
-          appointed_by: null,
-          display_name: actor.displayName,
-          username: FOUNDER_USERNAME,
-          term_year: 'Permanent',
-        },
-        { onConflict: 'user_id' }
-      );
-      if (!error) return;
-    } catch {
-      // Fall through to fallback
-    }
-  }
 }
 
 function mapSupabaseRoleRow(row: {
@@ -358,18 +316,32 @@ export async function listGovernanceRoles(): Promise<{
 export async function getUserGovernanceRole(actorOrId: SessionActor | string | null): Promise<CourseGovernanceRole> {
   if (!actorOrId) return 'member';
   const userId = typeof actorOrId === 'string' ? actorOrId : actorOrId.userId;
-  const username = typeof actorOrId === 'string' ? undefined : actorOrId.username;
-
-  if (isFounderUsername(username)) {
-    return 'founder';
+  // Security: reject demo pseudo-IDs and never grant roles by matching username strings.
+  if (!userId || userId.startsWith('demo:') || userId.startsWith('founder:')) {
+    return 'member';
   }
 
   const { roles } = await listGovernanceRoles();
-  const matched = roles.find(
-    (r) => r.userId === userId || (username && normalizeUsername(r.username) === normalizeUsername(username))
-  );
+  const matched = roles.find((r) => r.userId === userId);
 
-  if (!matched) return 'member';
+  if (!matched) {
+    // Also honor profiles.role = 'admin' strictly by auth.uid() when no governance row exists
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = await createServerSupabase();
+        const { data: prof } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', userId)
+          .maybeSingle();
+        if (prof?.role === 'admin') return 'founder';
+      } catch (err) {
+        console.error('[governance] Failed to check profiles.role for user:', userId, err);
+      }
+    }
+    return 'member';
+  }
+
   if (matched.role === 'annual_head' && matched.isTermExpired) {
     return 'member';
   }
@@ -551,8 +523,12 @@ export async function listSubmittedMicroCourses(): Promise<{
           description: row.description,
           sourceUrl: row.source_url,
           authorityTier: row.authority_tier,
-          topics: Array.isArray(row.topics) ? row.topics : [],
-          verificationChecks: Array.isArray(row.verification_checks) ? row.verification_checks : [],
+          topics: Array.isArray(row.topics)
+            ? (row.topics as unknown as StoredMicroCourseSubmission['topics'])
+            : [],
+          verificationChecks: Array.isArray(row.verification_checks)
+            ? (row.verification_checks as unknown as StoredMicroCourseSubmission['verificationChecks'])
+            : [],
           status: row.status,
           submittedBy: row.submitted_by || 'member',
           submittedByName: row.submitted_by_name || 'Contributor',
@@ -567,8 +543,8 @@ export async function listSubmittedMicroCourses(): Promise<{
       if (error && !isMissingTableError(error)) {
         throw error;
       }
-    } catch {
-      // Fallback below
+    } catch (err) {
+      console.error('[governance] Failed listing custom_micro_courses:', err);
     }
   }
 
@@ -591,8 +567,8 @@ export async function saveSubmittedMicroCourse(
       description: submission.description,
       source_url: submission.sourceUrl,
       authority_tier: submission.authorityTier,
-      topics: submission.topics,
-      verification_checks: submission.verificationChecks,
+      topics: submission.topics as unknown as import('@/lib/supabase/database.types').Json,
+      verification_checks: submission.verificationChecks as unknown as import('@/lib/supabase/database.types').Json,
       status: submission.status,
       submitted_by: submission.submittedBy.startsWith('demo:') ? null : submission.submittedBy,
       submitted_by_name: submission.submittedByName,
@@ -735,10 +711,10 @@ export async function listCommunityReports(actor: SessionActor | null): Promise<
       if (!error && Array.isArray(data)) {
         all = data.map((row) => ({
           id: row.id,
-          category: row.category,
+          category: row.category as ReportCategory,
           targetTitle: row.target_title,
           details: row.details,
-          status: row.status,
+          status: row.status as ReportStatus,
           reporterId: row.reporter_id || 'member',
           reporterName: row.reporter_name || 'Member',
           resolvedBy: row.resolved_by || null,
@@ -749,8 +725,8 @@ export async function listCommunityReports(actor: SessionActor | null): Promise<
         }));
         return isLeader ? all : all.filter((r) => actor && r.reporterId === actor.userId);
       }
-    } catch {
-      // Fallback below
+    } catch (err) {
+      console.error('[governance] Failed listing community_reports:', err);
     }
   }
 

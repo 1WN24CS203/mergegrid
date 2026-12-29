@@ -34,8 +34,23 @@ const VALID_REPORT_CATEGORIES: ReportCategory[] = [
   'platform_bug',
 ];
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // Reject any call carrying a demo cookie or lacking a verified Supabase session
+  if (req.cookies.get('mergegrid_demo_session')?.value) {
+    return NextResponse.json(
+      { error: 'Demo accounts are forbidden from accessing community governance.' },
+      { status: 403 }
+    );
+  }
+
   const actor = await getSessionActor();
+  if (!actor) {
+    return NextResponse.json(
+      { error: 'Authentication required to access community governance.' },
+      { status: 401 }
+    );
+  }
+
   const [{ roles, founder }, myRole] = await Promise.all([
     listGovernanceRoles(),
     getUserGovernanceRole(actor),
@@ -68,8 +83,8 @@ export async function GET() {
               username: p.username || 'member',
             }));
         }
-      } catch {
-        // Ignore directory lookup error
+      } catch (err) {
+        console.error('[governance] Directory lookup error:', err);
       }
     }
   }
@@ -96,6 +111,13 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (req.cookies.get('mergegrid_demo_session')?.value) {
+    return NextResponse.json(
+      { error: 'Demo accounts are forbidden from modifying community governance.' },
+      { status: 403 }
+    );
+  }
+
   const actor = await getSessionActor();
   if (!actor) {
     return NextResponse.json(
@@ -206,8 +228,8 @@ export async function POST(req: NextRequest) {
             targetDisplayName = prof.display_name || prof.username || lookup;
             targetUsername = normalizeUsername(prof.username) || lookup;
           }
-        } catch {
-          // Fall through
+        } catch (err) {
+          console.error('[governance] Target profile lookup failed:', err);
         }
       }
     }

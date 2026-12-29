@@ -80,11 +80,10 @@ export function Topbar() {
       {/* Notifications bell */}
       <Link
         href="/notifications"
-        className="relative text-neutral-500 hover:text-neutral-700 transition-colors p-1.5 rounded-lg hover:bg-neutral-100"
+        className="relative text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-white transition-colors p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-[#282828]"
         title="View Notifications"
       >
         <Bell className="w-5 h-5" />
-        <span className="absolute top-1 right-1 w-2 h-2 bg-brand-600 rounded-full" />
       </Link>
     </header>
   );

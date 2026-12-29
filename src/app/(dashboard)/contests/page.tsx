@@ -2083,7 +2083,7 @@ export default function ContestsPage() {
             contest_id: incident.contestId,
             contest_title: incident.contestTitle,
             violations: incident.violationsSummary,
-            organizers: incident.organizers,
+            organizers: incident.organizers as unknown as import('@/lib/supabase/database.types').Json,
             required_approval_percent: 100,
             is_dismissed: false,
           });
@@ -2162,12 +2162,18 @@ export default function ContestsPage() {
               error: r.error,
             })),
           };
-        } catch {
-          const fallback = evaluateProblemInAssessment(q, code, assessmentLanguage);
+        } catch (err) {
+          console.error('[contests] Server judge submission failed for problem:', q.slug, err);
           return {
-            ...fallback,
+            problemId: q.id,
+            problemTitle: q.title,
+            passedCount: 0,
+            totalCount: 0,
+            isAllPassed: false,
+            score: 0,
             maxScore: qMaxScore,
-            score: Math.round((fallback.score / 100) * qMaxScore),
+            error: 'Server judge unavailable — submission could not be graded. Do not treat as an accepted verdict.',
+            results: [],
           };
         }
       })
@@ -3658,7 +3664,7 @@ export default function ContestsPage() {
                           toast({
                             type: 'error',
                             title: 'Tap Tap Extension Blocked 🛑',
-                            message: `Simulated human-typing bot blocked. Integrity is now ${nextIntegrity}%.`,
+                            message: `Rapid automated typing pattern blocked. Integrity is now ${nextIntegrity}%.`,
                           });
                           return;
                         }

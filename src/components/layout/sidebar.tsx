@@ -163,7 +163,7 @@ export function SidebarProvider({ children, user, onSignOut }: SidebarProviderPr
           </div>
 
           {/* User section */}
-          {user && (
+          {user ? (
             <div className={cn(
               'border-t border-neutral-100 dark:border-[#2e2e2e] p-2.5',
               collapsed ? 'flex justify-center' : ''
@@ -191,6 +191,36 @@ export function SidebarProvider({ children, user, onSignOut }: SidebarProviderPr
                     </button>
                   )}
                 </div>
+              )}
+            </div>
+          ) : (
+            <div className={cn(
+              'border-t border-neutral-100 dark:border-[#2e2e2e] p-2.5',
+              collapsed ? 'flex justify-center' : 'space-y-1.5'
+            )}>
+              {collapsed ? (
+                <Link
+                  href="/login?redirect=/problems"
+                  className="flex items-center justify-center w-10 h-10 rounded-lg bg-brand-600 text-white hover:bg-brand-700"
+                  title="Sign in"
+                >
+                  <User className="w-4 h-4" />
+                </Link>
+              ) : (
+                <>
+                  <Link
+                    href="/login?redirect=/problems"
+                    className="flex items-center justify-center w-full h-9 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 transition-colors"
+                  >
+                    Sign in to Save Progress
+                  </Link>
+                  <Link
+                    href="/register"
+                    className="flex items-center justify-center w-full h-8 rounded-lg border border-neutral-200 dark:border-[#383838] text-neutral-700 dark:text-neutral-300 text-xs font-medium hover:bg-neutral-50 dark:hover:bg-[#282828] transition-colors"
+                  >
+                    Create Account
+                  </Link>
+                </>
               )}
             </div>
           )}

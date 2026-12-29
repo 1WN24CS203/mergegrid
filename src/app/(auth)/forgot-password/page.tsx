@@ -16,7 +16,10 @@ export default function ForgotPasswordPage() {
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email) {
+    if (loading) return;
+
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
       toast({ type: 'error', title: 'Please enter your email' });
       return;
     }
@@ -24,21 +27,31 @@ export default function ForgotPasswordPage() {
     setLoading(true);
     try {
       const supabase = createClient();
-      await supabase.auth.resetPasswordForEmail(email, {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: `${window.location.origin}/login`,
       });
+      if (error) {
+        toast({
+          type: 'error',
+          title: 'Reset failed',
+          message: error.message || 'Unable to send reset email right now.',
+        });
+        return;
+      }
       setSubmitted(true);
       toast({
         type: 'success',
         title: 'Reset instructions sent',
         message: 'If an account exists with that email, you will receive a reset link.',
       });
-    } catch {
-      setSubmitted(true);
+    } catch (err: unknown) {
       toast({
-        type: 'info',
-        title: 'Demo / Offline mode',
-        message: 'Password reset link simulated for demo purposes.',
+        type: 'error',
+        title: 'Unable to send reset link',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Authentication service is unreachable. Please try again later.',
       });
     } finally {
       setLoading(false);

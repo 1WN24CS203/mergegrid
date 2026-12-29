@@ -83,13 +83,16 @@ export default function PlacementsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-neutral-900 tracking-tight">
-            Placement & Interview Hub
+          <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight">
+            Placement Prep Directory
           </h1>
-          <p className="text-sm text-neutral-500 mt-1">
-            Company-specific question archives, interview rounds breakdown, and core CS cheat sheets.
+          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+            Quick links into company-filtered problem sets. Verified interview debriefs &amp; archives are coming soon.
           </p>
         </div>
+        <span className="inline-flex items-center self-start text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+          Archives Coming Soon
+        </span>
       </div>
 
       {/* Quick Prep Tracks */}
@@ -191,20 +194,12 @@ export default function PlacementsPage() {
               </div>
 
               <div className="sm:text-right shrink-0">
-                <div className="text-xs text-neutral-500 mb-1">
-                  Progress: {company.solvedCount} / {company.totalQuestions} Solved
-                </div>
-                <div className="w-44 bg-neutral-100 h-2 rounded-full overflow-hidden mb-3">
-                  <div
-                    className="bg-brand-600 h-full rounded-full"
-                    style={{
-                      width: `${(company.solvedCount / company.totalQuestions) * 100}%`,
-                    }}
-                  />
+                <div className="text-xs text-neutral-500 mb-2">
+                  Curated archive count coming soon
                 </div>
                 <Link href={`/problems?search=${encodeURIComponent(company.name)}`}>
                   <Button size="sm" variant="outline" className="hover:border-brand-500 hover:text-brand-600">
-                    Practice Set <ChevronRight className="w-3.5 h-3.5 ml-1" />
+                    Search {company.name} Problems <ChevronRight className="w-3.5 h-3.5 ml-1" />
                   </Button>
                 </Link>
               </div>

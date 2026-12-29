@@ -1,19 +1,25 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { Mail, Lock, Eye, EyeOff, User } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { Github } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { createClient } from '@/lib/supabase/client';
+import { getSafeRedirect } from '@/lib/safe-redirect';
+
+function RedirectSync({ onChange }: { onChange: (val: string) => void }) {
+  const searchParams = useSearchParams();
+  React.useEffect(() => {
+    onChange(getSafeRedirect(searchParams.get('redirect'), '/dashboard', ['/login', '/register']));
+  }, [searchParams, onChange]);
+  return null;
+}
 
 export default function RegisterPage() {
-  const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState('');
-  const [college, setCollege] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -21,6 +27,7 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [agreed, setAgreed] = useState(false);
+  const [redirectTo, setRedirectTo] = useState('/dashboard');
   const router = useRouter();
   const { toast } = useToast();
 
@@ -28,20 +35,9 @@ export default function RegisterPage() {
     e.preventDefault();
     if (loading) return;
 
-    const cleanName = fullName.trim();
-    const cleanUsername = (username.trim() || email.split('@')[0] || 'developer')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '');
-    const cleanCollege = college.trim();
     const cleanEmail = email.trim();
-
-    if (!cleanName || !cleanUsername || !cleanCollege || !cleanEmail || !password || !confirmPassword) {
+    if (!cleanEmail || !password || !confirmPassword) {
       toast({ type: 'error', title: 'Please fill in all fields' });
-      return;
-    }
-
-    if (cleanUsername.length < 3) {
-      toast({ type: 'error', title: 'Username must be at least 3 characters' });
       return;
     }
 
@@ -56,7 +52,7 @@ export default function RegisterPage() {
     }
 
     if (!agreed) {
-      toast({ type: 'error', title: 'Please agree to the terms' });
+      toast({ type: 'error', title: 'Please agree to the Terms and Privacy Policy' });
       return;
     }
 
@@ -67,12 +63,9 @@ export default function RegisterPage() {
         email: cleanEmail,
         password,
         options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?redirect=${encodeURIComponent(redirectTo)}`,
           data: {
-            display_name: cleanName,
-            full_name: cleanName,
-            user_name: cleanUsername,
-            college: cleanCollege,
-            onboarded: true,
+            onboarded: false,
           },
         },
       });
@@ -88,43 +81,26 @@ export default function RegisterPage() {
         return;
       }
 
-      // If Supabase returned an active session immediately (email confirmation disabled),
-      // sync profile in the background and take the user straight to the dashboard.
+      // If email confirmation is disabled and a session is immediately active,
+      // send the user straight to /onboarding to set name, username, and college.
       if (data?.session && data?.user) {
-        void supabase
-          .from('profiles')
-          .upsert(
-            {
-              id: data.user.id,
-              display_name: cleanName,
-              username: cleanUsername,
-              avatar_url: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}`,
-              college: cleanCollege,
-              reputation_points: 120,
-              problems_solved: 0,
-            },
-            { onConflict: 'id' }
-          )
-          .then(() => {}, () => {});
-
-        document.cookie = `mergegrid_onboarded_uid=${data.user.id}; path=/; max-age=31536000; SameSite=Lax`;
+        document.cookie = 'mergegrid_onboarded_uid=; path=/; max-age=0';
         toast({
           type: 'success',
           title: 'Account created!',
-          message: 'Signing you into your workspace...',
+          message: 'Complete your name, username, and college in onboarding.',
         });
-        window.location.assign('/dashboard');
+        window.location.assign(`/onboarding?redirect=${encodeURIComponent(redirectTo)}`);
         return;
       }
 
-      // Email confirmation required
       toast({
         type: 'success',
-        title: 'Account created!',
-        message: 'Check your email inbox to confirm your account, then sign in.',
+        title: 'Verification email sent',
+        message: 'Check your inbox to confirm your email, then sign in to finish onboarding.',
       });
       setLoading(false);
-      router.push('/login');
+      router.push(`/login?redirect=${encodeURIComponent(redirectTo)}`);
     } catch (err: unknown) {
       toast({
         type: 'error',
@@ -145,7 +121,7 @@ export default function RegisterPage() {
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'github',
         options: {
-          redirectTo: `${window.location.origin}/auth/callback?redirect=/dashboard`,
+          redirectTo: `${window.location.origin}/auth/callback?redirect=${encodeURIComponent(redirectTo)}`,
         },
       });
 
@@ -162,7 +138,8 @@ export default function RegisterPage() {
       } else {
         setOauthLoading(false);
       }
-    } catch {
+    } catch (err) {
+      console.error('[register] GitHub OAuth signUp threw:', err);
       toast({ type: 'error', title: 'Could not connect to GitHub OAuth' });
       setOauthLoading(false);
     }
@@ -170,10 +147,14 @@ export default function RegisterPage() {
 
   return (
     <div>
+      <Suspense fallback={null}>
+        <RedirectSync onChange={setRedirectTo} />
+      </Suspense>
+
       {/* Mobile logo */}
       <div className="flex justify-center lg:hidden mb-8">
         <div className="flex items-center gap-2">
-          <img src="/logo.png" alt="MergeGrid" className="w-8 h-8" />
+          <img src="/logo.png" alt="MergeGrid" className="w-8 h-8 object-contain" />
           <span className="text-xl font-bold text-neutral-900">
             Merge<span className="text-brand-600">Grid</span>
           </span>
@@ -185,7 +166,7 @@ export default function RegisterPage() {
           Create your account
         </h2>
         <p className="text-sm text-neutral-500 mt-1.5">
-          Join the developer community
+          Sign up with GitHub or email. You&apos;ll add your name, username, and college next.
         </p>
       </div>
 
@@ -215,40 +196,6 @@ export default function RegisterPage() {
       </div>
 
       <form onSubmit={handleRegister} className="space-y-4">
-        <Input
-          label="Full name"
-          type="text"
-          placeholder="Jane Doe"
-          value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
-          icon={<User className="w-4 h-4" />}
-          autoComplete="name"
-          required
-        />
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Input
-            label="Username"
-            type="text"
-            placeholder="jane_doe"
-            value={username}
-            onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''))}
-            icon={<User className="w-4 h-4" />}
-            autoComplete="username"
-            required
-          />
-
-          <Input
-            label="College / University"
-            type="text"
-            placeholder="e.g. BMSCE / IIT / NIT"
-            value={college}
-            onChange={(e) => setCollege(e.target.value)}
-            autoComplete="organization"
-            required
-          />
-        </div>
-
         <Input
           label="Email"
           type="email"
@@ -319,11 +266,11 @@ export default function RegisterPage() {
           />
           <span className="text-xs text-neutral-600 leading-relaxed">
             I agree to the{' '}
-            <Link href="#" className="text-brand-600 hover:text-brand-700">
+            <Link href="/terms" className="text-brand-600 hover:text-brand-700 underline">
               Terms of Service
             </Link>{' '}
             and{' '}
-            <Link href="#" className="text-brand-600 hover:text-brand-700">
+            <Link href="/privacy" className="text-brand-600 hover:text-brand-700 underline">
               Privacy Policy
             </Link>
           </span>

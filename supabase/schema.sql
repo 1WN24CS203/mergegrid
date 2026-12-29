@@ -134,7 +134,7 @@ CREATE POLICY "Public profiles are viewable by everyone"
 DROP POLICY IF EXISTS "Users can insert their own profile" ON public.profiles;
 CREATE POLICY "Users can insert their own profile"
   ON public.profiles FOR INSERT
-  WITH CHECK (auth.uid() = id OR auth.uid() IS NOT NULL);
+  WITH CHECK (auth.uid() = id);
 
 DROP POLICY IF EXISTS "Users can update their own profile" ON public.profiles;
 CREATE POLICY "Users can update their own profile"
@@ -153,20 +153,20 @@ CREATE POLICY "Custom problems are viewable by everyone"
   USING (true);
 
 DROP POLICY IF EXISTS "Anyone can publish custom problems" ON public.custom_problems;
-CREATE POLICY "Anyone can publish custom problems"
+CREATE POLICY "Authenticated users can publish their own custom problems"
   ON public.custom_problems FOR INSERT
-  WITH CHECK (true);
+  WITH CHECK (auth.uid() IS NOT NULL AND created_by = auth.uid());
 
 DROP POLICY IF EXISTS "Authors can update their problems" ON public.custom_problems;
 CREATE POLICY "Authors can update their problems"
   ON public.custom_problems FOR UPDATE
-  USING (auth.uid() = created_by OR created_by IS NULL);
+  USING (auth.uid() = created_by);
 
--- Solved Problems: Users can view all solved counts & manage their own
+-- Solved Problems: Private per user (public leaderboard uses aggregate columns on public.profiles)
 DROP POLICY IF EXISTS "Solved records are viewable by everyone" ON public.user_solved_problems;
-CREATE POLICY "Solved records are viewable by everyone"
+CREATE POLICY "Users can view their own solved problems"
   ON public.user_solved_problems FOR SELECT
-  USING (true);
+  USING (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Users can record their solved problems" ON public.user_solved_problems;
 CREATE POLICY "Users can record their solved problems"
@@ -377,7 +377,7 @@ CREATE POLICY "Groups are viewable by everyone"
 DROP POLICY IF EXISTS "Authenticated users can create groups" ON public.groups;
 CREATE POLICY "Authenticated users can create groups"
   ON public.groups FOR INSERT
-  WITH CHECK (auth.uid() IS NOT NULL);
+  WITH CHECK (auth.uid() IS NOT NULL AND leader_id = auth.uid());
 
 DROP POLICY IF EXISTS "Group leaders can update their group" ON public.groups;
 CREATE POLICY "Group leaders can update their group"
@@ -414,7 +414,7 @@ CREATE POLICY "Contests are viewable by everyone"
 DROP POLICY IF EXISTS "Contest creation RLS" ON public.contests;
 CREATE POLICY "Contest creation RLS"
   ON public.contests FOR INSERT
-  WITH CHECK (auth.uid() IS NOT NULL);
+  WITH CHECK (auth.uid() IS NOT NULL AND created_by = auth.uid());
 
 DROP POLICY IF EXISTS "Creators can update their contests" ON public.contests;
 CREATE POLICY "Creators can update their contests"
@@ -430,9 +430,15 @@ CREATE POLICY "Creators can delete their contests"
 ALTER TABLE public.user_assessment_results ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Assessment results are viewable by everyone" ON public.user_assessment_results;
-CREATE POLICY "Assessment results are viewable by everyone"
+CREATE POLICY "Users and contest organizers can view assessment results"
   ON public.user_assessment_results FOR SELECT
-  USING (true);
+  USING (
+    auth.uid() = user_id
+    OR EXISTS (
+      SELECT 1 FROM public.contests c
+      WHERE c.id::text = contest_id AND c.created_by = auth.uid()
+    )
+  );
 
 DROP POLICY IF EXISTS "Users can record their own assessment results" ON public.user_assessment_results;
 CREATE POLICY "Users can record their own assessment results"
@@ -450,7 +456,13 @@ ALTER TABLE public.proctor_incidents ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Proctor incidents are viewable by involved users" ON public.proctor_incidents;
 CREATE POLICY "Proctor incidents are viewable by involved users"
   ON public.proctor_incidents FOR SELECT
-  USING (true);
+  USING (
+    auth.uid() = user_id
+    OR EXISTS (
+      SELECT 1 FROM public.contests c
+      WHERE c.id::text = contest_id AND c.created_by = auth.uid()
+    )
+  );
 
 DROP POLICY IF EXISTS "Candidates record their own proctor incidents" ON public.proctor_incidents;
 CREATE POLICY "Candidates record their own proctor incidents"
@@ -667,16 +679,10 @@ CREATE POLICY "Course governance roles readable by everyone"
 
 DROP POLICY IF EXISTS "First user can claim main_head if none exists" ON public.course_governance_roles;
 DROP POLICY IF EXISTS "Founder can register own locked founder row" ON public.course_governance_roles;
-CREATE POLICY "Founder can register own locked founder row"
+-- Security: Founder rows must only be assigned via service_role / SQL migration by owner.
+CREATE POLICY "Deny client self-grant founder row"
   ON public.course_governance_roles FOR INSERT
-  WITH CHECK (
-    auth.uid() = user_id
-    AND role = 'founder'
-    AND EXISTS (
-      SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
-    )
-  );
+  WITH CHECK (false);
 
 DROP POLICY IF EXISTS "Main head can manage delegated heads" ON public.course_governance_roles;
 DROP POLICY IF EXISTS "Founder and Annual Head can manage community roles" ON public.course_governance_roles;
@@ -686,7 +692,7 @@ CREATE POLICY "Founder and Annual Head can manage community roles"
     (
       EXISTS (
         SELECT 1 FROM public.profiles p
-        WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+        WHERE p.id = auth.uid() AND p.role = 'admin'
       )
       OR EXISTS (
         SELECT 1 FROM public.course_governance_roles g
@@ -704,7 +710,7 @@ CREATE POLICY "Approved micro courses viewable by everyone"
     OR submitted_by = auth.uid()
     OR EXISTS (
       SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+      WHERE p.id = auth.uid() AND p.role = 'admin'
     )
     OR EXISTS (
       SELECT 1 FROM public.course_governance_roles g
@@ -723,7 +729,7 @@ CREATE POLICY "Heads can review micro courses"
   USING (
     EXISTS (
       SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+      WHERE p.id = auth.uid() AND p.role = 'admin'
     )
     OR EXISTS (
       SELECT 1 FROM public.course_governance_roles g
@@ -738,7 +744,7 @@ CREATE POLICY "Community reports readable by leaders and reporter"
     reporter_id = auth.uid()
     OR EXISTS (
       SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+      WHERE p.id = auth.uid() AND p.role = 'admin'
     )
     OR EXISTS (
       SELECT 1 FROM public.course_governance_roles g
@@ -757,7 +763,7 @@ CREATE POLICY "Leaders can resolve reports"
   USING (
     EXISTS (
       SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+      WHERE p.id = auth.uid() AND p.role = 'admin'
     )
     OR EXISTS (
       SELECT 1 FROM public.course_governance_roles g
@@ -765,16 +771,126 @@ CREATE POLICY "Leaders can resolve reports"
     )
   );
 
+-- ====================================================================
+-- 10. PROTECTED HIDDEN TEST CASES & OFFICIAL SOLUTIONS (SERVER-ONLY)
+-- No anon/authenticated policies -> RLS denies ALL client reads/writes.
+-- Only trusted server/service_role judge workers may read or manage these.
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.problem_hidden_tests (
+  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+  problem_slug TEXT NOT NULL,
+  case_order INTEGER NOT NULL DEFAULT 0,
+  input_json JSONB NOT NULL,
+  expected_json JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.problem_solutions (
+  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+  problem_slug TEXT NOT NULL,
+  language TEXT NOT NULL,
+  source_code TEXT NOT NULL,
+  complexity_note TEXT,
+  is_published BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(problem_slug, language)
+);
+
+ALTER TABLE public.problem_hidden_tests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.problem_solutions ENABLE ROW LEVEL SECURITY;
+
+-- Explicitly revoke direct public/authenticated privileges on sensitive judge tables
+REVOKE ALL ON TABLE public.problem_hidden_tests FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.problem_solutions FROM PUBLIC, anon, authenticated;
+
+-- Explicitly deny any direct access via policies (service_role bypasses RLS safely on server)
+DROP POLICY IF EXISTS "Deny public hidden tests" ON public.problem_hidden_tests;
+CREATE POLICY "Deny public hidden tests"
+  ON public.problem_hidden_tests FOR ALL
+  USING (false)
+  WITH CHECK (false);
+
+DROP POLICY IF EXISTS "Deny public unpublished solutions" ON public.problem_solutions;
+CREATE POLICY "Deny public unpublished solutions"
+  ON public.problem_solutions FOR ALL
+  USING (false)
+  WITH CHECK (false);
+
+-- Optional safe RPC for public aggregate counts (never exposes individual solved rows)
+CREATE OR REPLACE FUNCTION public.get_user_public_solved_count(target_user_id UUID)
+RETURNS INTEGER
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT COALESCE(problems_solved, 0) FROM public.profiles WHERE id = target_user_id;
+$$;
+
 DROP POLICY IF EXISTS "Leaders can read and append audit logs" ON public.governance_audit_logs;
 CREATE POLICY "Leaders can read and append audit logs"
   ON public.governance_audit_logs FOR ALL
   USING (
     EXISTS (
       SELECT 1 FROM public.profiles p
-      WHERE p.id = auth.uid() AND lower(p.username) = 'prathyushjain_m_16'
+      WHERE p.id = auth.uid() AND p.role = 'admin'
     )
     OR EXISTS (
       SELECT 1 FROM public.course_governance_roles g
       WHERE g.user_id = auth.uid() AND g.role IN ('founder', 'annual_head', 'curriculum_head', 'community_mod')
     )
   );
+
+-- ====================================================================
+-- 10. PROTECTED HIDDEN TEST CASES & OFFICIAL SOLUTIONS (SERVER-ONLY)
+-- No anon/authenticated policies -> RLS denies ALL client reads/writes.
+-- Only trusted server/service_role judge workers may read or manage these.
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.problem_hidden_tests (
+  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+  problem_slug TEXT NOT NULL,
+  case_order INTEGER NOT NULL DEFAULT 0,
+  input_json JSONB NOT NULL,
+  expected_json JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.problem_solutions (
+  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+  problem_slug TEXT NOT NULL,
+  language TEXT NOT NULL,
+  source_code TEXT NOT NULL,
+  complexity_note TEXT,
+  is_published BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(problem_slug, language)
+);
+
+ALTER TABLE public.problem_hidden_tests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.problem_solutions ENABLE ROW LEVEL SECURITY;
+
+-- Explicitly revoke direct public/authenticated privileges on sensitive judge tables
+REVOKE ALL ON TABLE public.problem_hidden_tests FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.problem_solutions FROM PUBLIC, anon, authenticated;
+
+-- Explicitly deny any direct access via policies (service_role bypasses RLS safely on server)
+DROP POLICY IF EXISTS "Deny public hidden tests" ON public.problem_hidden_tests;
+CREATE POLICY "Deny public hidden tests"
+  ON public.problem_hidden_tests FOR ALL
+  USING (false)
+  WITH CHECK (false);
+
+DROP POLICY IF EXISTS "Deny public unpublished solutions" ON public.problem_solutions;
+CREATE POLICY "Deny public unpublished solutions"
+  ON public.problem_solutions FOR ALL
+  USING (false)
+  WITH CHECK (false);
+
+-- Optional safe RPC for public aggregate counts (never exposes individual solved rows)
+CREATE OR REPLACE FUNCTION public.get_user_public_solved_count(target_user_id UUID)
+RETURNS INTEGER
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT COALESCE(problems_solved, 0) FROM public.profiles WHERE id = target_user_id;
+$$;

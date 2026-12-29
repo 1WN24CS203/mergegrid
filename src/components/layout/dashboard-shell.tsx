@@ -14,7 +14,8 @@ interface DashboardShellProps {
     username: string;
     avatar_url: string | null;
     email: string;
-  };
+    isDemo?: boolean;
+  } | null;
 }
 
 export function DashboardShell({ children, user }: DashboardShellProps) {
@@ -93,6 +94,19 @@ export function DashboardShell({ children, user }: DashboardShellProps) {
   return (
     <SidebarProvider user={user} onSignOut={handleSignOut}>
       <Topbar />
+      {user?.isDemo && (
+        <div className="shrink-0 px-4 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Read-Only Demo Mode:</strong> You are exploring a limited demo account. Saving progress, submitting changes, and modifying real data are disabled.
+          </span>
+          <a
+            href="/register"
+            className="font-semibold underline hover:opacity-80 whitespace-nowrap"
+          >
+            Create a free account
+          </a>
+        </div>
+      )}
       <main className="flex-1 overflow-y-auto bg-neutral-50 dark:bg-[#1a1a1a] transition-colors">
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           {children}

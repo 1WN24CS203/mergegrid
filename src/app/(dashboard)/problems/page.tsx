@@ -52,6 +52,7 @@ import { useToast } from '@/components/ui/toast';
 import { ProposeProblemModal, ProposedProblemData } from '@/components/problems/propose-problem-modal';
 import { CodeEditor, formatCodeIndentation } from '@/components/ui/code-editor';
 import { createClient } from '@/lib/supabase/client';
+import { isClientDemoSession } from '@/lib/demo-mode';
 import { curatedProblemsCatalog, Problem as CatalogProblem } from '@/lib/problems-data';
 import {
   formatCustomInputTemplate,
@@ -113,6 +114,50 @@ const baseProblemsCatalog: Problem[] = curatedProblemsCatalog as Problem[];
 export default function ProblemsPage() {
   const [problems, setProblems] = useState<Problem[]>(baseProblemsCatalog);
   const [isLoadingLive, setIsLoadingLive] = useState(false);
+  const [authState, setAuthState] = useState<'loading' | 'guest' | 'demo' | 'user'>('loading');
+
+  useEffect(() => {
+    let active = true;
+    const checkAuth = async () => {
+      try {
+        const supabase = createClient();
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!active) return;
+        if (user?.id) {
+          setAuthState('user');
+        } else if (isClientDemoSession()) {
+          setAuthState('demo');
+        } else {
+          setAuthState('guest');
+        }
+      } catch {
+        if (!active) return;
+        setAuthState(isClientDemoSession() ? 'demo' : 'guest');
+      }
+    };
+    checkAuth();
+    return () => { active = false; };
+  }, []);
+
+  const requireSignedInUser = (actionLabel: string): boolean => {
+    if (authState === 'user') return true;
+    if (authState === 'demo') {
+      toast({
+        type: 'info',
+        title: 'Read-Only Demo Account',
+        message: `Create a free account to ${actionLabel}. Demo mode cannot modify real data.`,
+      });
+      return false;
+    }
+    toast({
+      type: 'info',
+      title: 'Sign in required',
+      message: `Sign in to ${actionLabel}. Browsing and running sample tests are free without an account.`,
+    });
+    const back = typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/problems';
+    window.location.assign(`/login?redirect=${encodeURIComponent(back)}`);
+    return false;
+  };
   const [timeframe, setTimeframe] = useState<'30days' | 'all'>('all');
   const [trackStats, setTrackStats] = useState<{ total: number; easy: number; medium: number; hard: number } | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
@@ -244,7 +289,7 @@ export default function ProblemsPage() {
               .select('problem_id')
               .eq('user_id', user.id);
             if (dbSolved && Array.isArray(dbSolved)) {
-              const cloudIds = dbSolved.map((r: any) => r.problem_id);
+              const cloudIds = dbSolved.map((r) => r.problem_id);
               const saved = localStorage.getItem('mergegrid_solved_problems');
               const localIds: string[] = saved ? JSON.parse(saved) : [];
               const merged = Array.from(new Set([...cloudIds, ...localIds]));
@@ -309,9 +354,13 @@ export default function ProblemsPage() {
             solved: false,
             companies: item.companies || ['Community'],
             description: item.description,
-            examples: item.examples || [],
+            examples: Array.isArray(item.examples)
+              ? (item.examples as unknown as Problem['examples'])
+              : [],
             constraints: item.constraints || [],
-            starterCode: item.starter_code || {},
+            starterCode: (item.starter_code && typeof item.starter_code === 'object'
+              ? item.starter_code
+              : {}) as Record<string, string>,
           }));
 
           setProblems((prev) => {
@@ -375,7 +424,7 @@ export default function ProblemsPage() {
                     .select('problem_id')
                     .eq('user_id', user.id);
                   if (dbSolved && Array.isArray(dbSolved)) {
-                    dbSolved.forEach((r: any) => solvedSet.add(r.problem_id));
+                    dbSolved.forEach((r) => solvedSet.add(r.problem_id));
                     localStorage.setItem('mergegrid_solved_problems', JSON.stringify(Array.from(solvedSet)));
                   }
                 }
@@ -414,9 +463,13 @@ export default function ProblemsPage() {
                     solved: solvedSet.has(item.id),
                     companies: item.companies || ['Community'],
                     description: item.description,
-                    examples: item.examples || [],
+                    examples: Array.isArray(item.examples)
+                      ? (item.examples as unknown as Problem['examples'])
+                      : [],
                     constraints: item.constraints || [],
-                    starterCode: item.starter_code || {},
+                    starterCode: (item.starter_code && typeof item.starter_code === 'object'
+                      ? item.starter_code
+                      : {}) as Record<string, string>,
                   }));
 
                   const liveSlugs = new Set(liveList.map((p) => p.slug));
@@ -520,6 +573,7 @@ export default function ProblemsPage() {
   };
 
   const handleProblemApproved = async (newProblem: ProposedProblemData) => {
+    if (!requireSignedInUser('save proposed problems')) return;
     setProblems((prev) => [newProblem as any, ...prev]);
     setActiveProblem(newProblem as any);
 
@@ -585,6 +639,15 @@ export default function ProblemsPage() {
           customInput: isCustomMode ? customInputText : undefined,
         }),
       });
+      if (!res.ok) {
+        const errPayload = await res.json().catch(() => ({}));
+        toast({
+          type: 'error',
+          title: res.status === 401 ? 'Sign in required' : res.status === 429 ? 'Rate limit reached' : 'Execution blocked',
+          message: errPayload?.error || `Judge returned HTTP ${res.status}.`,
+        });
+        return;
+      }
       const result: JudgeResponse = await res.json();
       setRunOutput(result);
       setConsoleTab('result');
@@ -615,9 +678,10 @@ export default function ProblemsPage() {
     }
   };
 
-  // IN-APP SUBMIT (Evaluates Visible + Invisible Hidden Test Cases — Only marks solved on 100% pass)
+  // IN-APP SUBMIT (Evaluates Visible + Invisible Hidden Test Cases — Requires real login to submit & save progress)
   const handleInAppSubmit = async () => {
     if (!activeProblem || isRunning || isSubmittingInApp) return;
+    if (!requireSignedInUser('submit solutions and save progress')) return;
     setIsSubmittingInApp(true);
     setRunOutput(null);
     setSelectedTestIdx(0);
@@ -635,6 +699,15 @@ export default function ProblemsPage() {
           examples: activeProblem.examples,
         }),
       });
+      if (!res.ok) {
+        const errPayload = await res.json().catch(() => ({}));
+        toast({
+          type: 'error',
+          title: res.status === 401 ? 'Sign in required' : res.status === 429 ? 'Rate limit reached' : 'Execution blocked',
+          message: errPayload?.error || `Judge returned HTTP ${res.status}.`,
+        });
+        return;
+      }
       const result: JudgeResponse = await res.json();
       setRunOutput(result);
       setConsoleTab('result');
@@ -716,6 +789,7 @@ export default function ProblemsPage() {
   // DIRECT CODE TRANSFER TO LEETCODE / PLATFORM (No Manual Pasting!)
   const handleSubmitToPlatform = async () => {
     if (!activeProblem || isSubmittingPlatform) return;
+    if (!requireSignedInUser('submit solutions to external platforms')) return;
 
     if (!userCode || !userCode.trim()) {
       toast({
@@ -828,6 +902,7 @@ export default function ProblemsPage() {
   // REAL GITHUB COMMIT ENGINE (Requires valid GitHub PAT & repo; never fakes success)
   const handleSubmitAndCommit = async () => {
     if (!activeProblem || isCommitting) return;
+    if (!requireSignedInUser('commit solutions to GitHub')) return;
 
     if (!githubToken || !githubUser || !githubRepo) {
       setShowSyncConfig(true);
@@ -938,6 +1013,7 @@ export default function ProblemsPage() {
   };
 
   const markProblemSolved = async (id: string) => {
+    if (authState !== 'user') return;
     const updatedProblems = problems.map((p) =>
       p.id === id ? { ...p, solved: true } : p
     );
@@ -1086,9 +1162,12 @@ export default function ProblemsPage() {
           <Button
             size="sm"
             className="bg-brand-600 hover:bg-brand-700 text-white font-medium shadow-sm flex items-center gap-1.5"
-            onClick={() => setShowProposeModal(true)}
+            onClick={() => {
+              if (!requireSignedInUser('propose a problem')) return;
+              setShowProposeModal(true);
+            }}
           >
-            <Sparkles className="w-4 h-4 text-amber-300" /> Propose Question (AI Review)
+            <Sparkles className="w-4 h-4 text-amber-300" /> Propose Question
           </Button>
         </div>
       </div>

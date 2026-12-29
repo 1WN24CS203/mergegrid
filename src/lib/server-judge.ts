@@ -37,6 +37,25 @@ export type { JudgeDiagnostic, JudgeResponse, JudgeTestCaseOutcome };
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Builds a minimal environment for local judge subprocesses so secrets
+ * (Supabase keys, GitHub tokens, etc.) are never leaked to user code, and
+ * directs temp/home paths strictly inside the per-run temp directory.
+ */
+function makeSandboxEnv(tmpDir: string): NodeJS.ProcessEnv {
+  return {
+    NODE_ENV: 'production',
+    PATH: process.env.PATH || process.env.Path || '',
+    HOME: tmpDir,
+    TMPDIR: tmpDir,
+    TEMP: tmpDir,
+    TMP: tmpDir,
+    USERPROFILE: tmpDir,
+    NO_PROXY: '*',
+  };
+}
+const JUDGE_MAX_BUFFER = 1024 * 1024; // 1 MiB stdout/stderr cap
+
 // ---------------------------------------------------------------------------
 // Comparison & Anti-Stub Helpers
 // ---------------------------------------------------------------------------
@@ -2256,6 +2275,8 @@ async function executeCompiledLanguage(
             const { stdout } = await execFileAsync(javaBins.java, ['-Xmx256m', 'Main'], {
               cwd: tmpDir,
               timeout: 4000,
+              maxBuffer: JUDGE_MAX_BUFFER,
+              env: makeSandboxEnv(tmpDir),
             });
             const parsed = parseMarkedResults(stdout, marker, spec, testCases);
             if (parsed) return { results: parsed };
@@ -2412,7 +2433,12 @@ async function executeCompiledLanguage(
 
         if (localCompiled) {
           try {
-            const { stdout } = await execFileAsync(exePath, [], { cwd: tmpDir, timeout: 4000 });
+            const { stdout } = await execFileAsync(exePath, [], {
+            cwd: tmpDir,
+            timeout: 4000,
+            maxBuffer: JUDGE_MAX_BUFFER,
+            env: makeSandboxEnv(tmpDir),
+          });
             const parsed = parseMarkedResults(stdout, marker, spec, testCases);
             if (parsed) return { results: parsed };
           } catch (runErr: any) {
@@ -2525,7 +2551,12 @@ async function executeCompiledLanguage(
             cwd: tmpDir,
             timeout: 10000,
           });
-          const { stdout } = await execFileAsync(exePath, [], { cwd: tmpDir, timeout: 4000 });
+          const { stdout } = await execFileAsync(exePath, [], {
+            cwd: tmpDir,
+            timeout: 4000,
+            maxBuffer: JUDGE_MAX_BUFFER,
+            env: makeSandboxEnv(tmpDir),
+          });
           const parsed = parseMarkedResults(stdout, marker, spec, testCases);
           if (parsed) return { results: parsed };
         } catch (err: any) {
@@ -2594,7 +2625,12 @@ async function executeCompiledLanguage(
 
         if (localCompiled) {
           try {
-            const { stdout } = await execFileAsync(exePath, [], { cwd: tmpDir, timeout: 4000 });
+            const { stdout } = await execFileAsync(exePath, [], {
+            cwd: tmpDir,
+            timeout: 4000,
+            maxBuffer: JUDGE_MAX_BUFFER,
+            env: makeSandboxEnv(tmpDir),
+          });
             const parsed = parseMarkedResults(stdout, marker, spec, testCases);
             if (parsed) return { results: parsed };
           } catch (runErr: any) {

@@ -33,20 +33,20 @@ export default function AuthLayout({
             Build together. Compete fairly.<br />
             Contribute openly. Grow together.
           </p>
-          <div className="mt-10 flex items-center justify-center gap-8 text-sm text-neutral-500">
+          <div className="mt-10 flex items-center justify-center gap-6 text-xs text-neutral-400">
             <div className="text-center">
-              <div className="text-lg font-semibold text-white">500+</div>
-              <div>Problems</div>
+              <div className="text-sm font-semibold text-white">Public</div>
+              <div>Problem Arena</div>
             </div>
             <div className="w-px h-8 bg-neutral-700" />
             <div className="text-center">
-              <div className="text-lg font-semibold text-white">1K+</div>
-              <div>Developers</div>
+              <div className="text-sm font-semibold text-white">Timed</div>
+              <div>Contests</div>
             </div>
             <div className="w-px h-8 bg-neutral-700" />
             <div className="text-center">
-              <div className="text-lg font-semibold text-white">50+</div>
-              <div>Projects</div>
+              <div className="text-sm font-semibold text-white">Structured</div>
+              <div>Micro Courses</div>
             </div>
           </div>
         </div>

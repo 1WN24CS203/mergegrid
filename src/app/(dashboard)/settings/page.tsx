@@ -23,13 +23,14 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { useTheme } from '@/components/theme/theme-provider';
 import { createClient } from '@/lib/supabase/client';
+import { isClientDemoSession } from '@/lib/demo-mode';
 import { DeleteAccountModal } from '@/components/ui/delete-account-modal';
 
 export default function SettingsPage() {
   const [displayName, setDisplayName] = useState('Developer');
   const [username, setUsername] = useState('developer');
-  const [college, setCollege] = useState('BMS College of Engineering (BMSCE)');
-  const [bio, setBio] = useState('Student engineer building distributed systems, open source, and algorithmic solutions.');
+  const [college, setCollege] = useState('');
+  const [bio, setBio] = useState('');
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [contestReminders, setContestReminders] = useState(true);
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
@@ -117,6 +118,15 @@ export default function SettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
+    if (isClientDemoSession()) {
+      toast({
+        type: 'info',
+        title: 'Read-Only Demo Mode',
+        message: 'Create a free account to edit profile settings and preferences.',
+      });
+      return;
+    }
     setIsSaving(true);
 
     // 1. Instant local storage update

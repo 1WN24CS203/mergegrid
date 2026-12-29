@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import type { Database } from './database.types';
 
 function sanitizeSupabaseUrl(url?: string): string {
   if (!url) return '';
@@ -11,7 +12,7 @@ export async function createClient() {
   const url = sanitizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
 
-  return createServerClient(url, key, {
+  return createServerClient<Database>(url, key, {
     cookieOptions: {
       path: '/',
       maxAge: 60 * 60 * 24 * 365,
@@ -31,8 +32,8 @@ export async function createClient() {
               sameSite: options?.sameSite ?? 'lax',
             })
           );
-        } catch {
-          // Ignore from Server Component where middleware refreshes sessions
+        } catch (err) {
+          console.warn('[supabase/server] Cookie write skipped in Server Component context:', err);
         }
       },
     },

@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { getSafeRedirect } from '@/lib/safe-redirect';
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get('code');
-  const redirect = searchParams.get('redirect') || '/dashboard';
+  const redirect = getSafeRedirect(searchParams.get('redirect'), '/dashboard', ['/login', '/register']);
   const errorParam = searchParams.get('error_description') || searchParams.get('error');
 
   if (errorParam) {
@@ -98,7 +99,8 @@ export async function GET(request: Request) {
       }
 
       return NextResponse.redirect(`${origin}${redirect}`);
-    } catch {
+    } catch (err) {
+      console.error('[auth/callback] OAuth code exchange failed:', err);
       return NextResponse.redirect(`${origin}/login?error=auth_failed`);
     }
   }

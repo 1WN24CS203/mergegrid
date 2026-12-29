@@ -10,13 +10,8 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { createClient } from '@/lib/supabase/client';
 
-function getSafeRedirect(rawRedirect: string | null): string {
-  if (!rawRedirect) return '/dashboard';
-  if (rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
-    return rawRedirect;
-  }
-  return '/dashboard';
-}
+import { getSafeRedirect } from '@/lib/safe-redirect';
+import { activateClientDemoSession } from '@/lib/demo-mode';
 
 function SearchParamsSync({
   onRedirectChange,
@@ -41,9 +36,25 @@ function SearchParamsSync({
 }
 
 function LoginForm() {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return localStorage.getItem('mergegrid_remembered_email') || '';
+    } catch (err) {
+      console.warn('[login] Failed reading remembered email:', err);
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return localStorage.getItem('mergegrid_remember_me') !== '0';
+    } catch (err) {
+      console.warn('[login] Failed reading rememberMe pref:', err);
+      return true;
+    }
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
@@ -57,39 +68,14 @@ function LoginForm() {
     [toast]
   );
 
-  React.useEffect(() => {
-    try {
-      const rememberedEmail = localStorage.getItem('mergegrid_remembered_email');
-      if (rememberedEmail) setEmail(rememberedEmail);
-      const pref = localStorage.getItem('mergegrid_remember_me');
-      if (pref === '0') setRememberMe(false);
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
-
   const handleDemoLogin = () => {
-    document.cookie = 'mergegrid_demo_session=developer; path=/; max-age=31536000; SameSite=Lax';
-    let hasSavedDemoProfile = false;
-    try {
-      const raw = localStorage.getItem('mergegrid_user_profile');
-      const parsed = raw ? JSON.parse(raw) : null;
-      hasSavedDemoProfile = Boolean(parsed?.username && parsed?.college && parsed.college !== 'Engineering Guild');
-    } catch {
-      // Ignore
-    }
-
-    if (!hasSavedDemoProfile) {
-      document.cookie = 'mergegrid_demo_onboarded=; path=/; max-age=0';
-      toast({ type: 'info', title: 'Initial Setup Required', message: 'Set your demo username and college to continue.' });
-      window.location.assign(`/onboarding?redirect=${encodeURIComponent(redirectTo)}`);
-      return;
-    }
-
-    document.cookie = 'mergegrid_demo_onboarded=1; path=/; max-age=31536000; SameSite=Lax';
-    toast({ type: 'success', title: 'Welcome to MergeGrid!', message: 'Signed in as Developer.' });
-    // Full navigation guarantees middleware + server layout see the fresh cookie on the 1st try
-    window.location.assign(redirectTo);
+    activateClientDemoSession();
+    toast({
+      type: 'info',
+      title: 'Read-Only Demo Mode',
+      message: 'Signed into a limited demo account. Real data cannot be modified.',
+    });
+    window.location.assign(getSafeRedirect(redirectTo, '/dashboard', ['/login', '/register', '/onboarding']));
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -209,7 +195,8 @@ function LoginForm() {
       } else {
         setOauthLoading(false);
       }
-    } catch {
+    } catch (err) {
+      console.error('[login] GitHub OAuth signInWithOAuth threw:', err);
       toast({
         type: 'error',
         title: 'GitHub OAuth notice',
@@ -258,7 +245,7 @@ function LoginForm() {
                 Explore in 1-Click
               </p>
               <p className="text-xs text-neutral-500">
-                No credentials needed to preview full app
+                Limited read-only preview (cannot modify real data)
               </p>
             </div>
           </div>

@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
 import { createClient } from '@/lib/supabase/client';
+import { getSafeRedirect } from '@/lib/safe-redirect';
 
 const POPULAR_COLLEGES = [
   'BMS College of Engineering (BMSCE)',
@@ -43,17 +44,9 @@ const POPULAR_SKILLS = [
   'System Design',
 ];
 
-function getSafeRedirect(rawRedirect: string | null): string {
-  if (!rawRedirect) return '/dashboard';
-  if (rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/onboarding')) {
-    return rawRedirect;
-  }
-  return '/dashboard';
-}
-
 function OnboardingForm() {
   const searchParams = useSearchParams();
-  const redirectTo = getSafeRedirect(searchParams.get('redirect'));
+  const redirectTo = getSafeRedirect(searchParams.get('redirect'), '/dashboard', ['/onboarding', '/login', '/register']);
   const { toast } = useToast();
 
   const [isLoadingUser, setIsLoadingUser] = useState(true);
@@ -92,26 +85,7 @@ function OnboardingForm() {
         }
 
         if (!user && hasDemoCookie) {
-          if (!active) return;
-          setIsDemoMode(true);
-          try {
-            const rawSaved = localStorage.getItem('mergegrid_user_profile');
-            if (rawSaved) {
-              const p = JSON.parse(rawSaved);
-              if (p.displayName) setDisplayName(p.displayName);
-              if (p.username) setUsername(p.username);
-              if (p.college && p.college !== 'Engineering Guild') setCollege(p.college);
-              if (p.headline) setHeadline(p.headline);
-              if (p.bio) setBio(p.bio);
-              if (p.githubUrl) setGithubUrl(p.githubUrl);
-              if (Array.isArray(p.skills) && p.skills.length > 0) setSkills(p.skills);
-            } else {
-              setDisplayName('Developer');
-              setUsername('developer');
-            }
-          } catch {
-            // Ignore
-          }
+          window.location.assign('/dashboard');
           return;
         }
 

@@ -1,11 +1,12 @@
 import { createBrowserClient } from '@supabase/ssr';
+import type { Database } from './database.types';
 
 function sanitizeSupabaseUrl(url?: string): string {
   if (!url) return '';
   return url.trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
 }
 
-let browserClient: ReturnType<typeof createBrowserClient<any>> | null = null;
+let browserClient: ReturnType<typeof createBrowserClient<Database>> | null = null;
 
 export function createClient() {
   if (browserClient) return browserClient;
@@ -13,7 +14,7 @@ export function createClient() {
   const url = sanitizeSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
 
-  browserClient = createBrowserClient<any>(url, key, {
+  browserClient = createBrowserClient<Database>(url, key, {
     cookieOptions: {
       path: '/',
       maxAge: 60 * 60 * 24 * 365,
