@@ -3325,23 +3325,63 @@ export default function ContestsPage() {
                         </p>
                       </div>
 
-                      <div className="p-3.5 rounded-xl bg-indigo-950/25 border border-indigo-500/30 space-y-1.5">
-                        <h4 className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
-                          <Target className="w-3.5 h-3.5 text-indigo-400" />
-                          Scenario Brief
-                        </h4>
-                        <p className="text-sm text-neutral-200 leading-relaxed">
-                          {currentQuestion.scenarioBrief}
-                        </p>
-                      </div>
+                      <div className="space-y-4">
+                        <div className="p-4 rounded-xl bg-indigo-950/25 border border-indigo-500/30 space-y-3">
+                          <h4 className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                            <Target className="w-3.5 h-3.5 text-indigo-400" />
+                            System Context &amp; Problem Background
+                          </h4>
+                          <div className="space-y-3">
+                            {(currentQuestion.scenarioBackground?.length
+                              ? currentQuestion.scenarioBackground
+                              : [currentQuestion.scenarioBrief]
+                            ).map((para, i) => (
+                              <p
+                                key={i}
+                                className="text-[13px] text-neutral-200 leading-relaxed"
+                              >
+                                {para}
+                              </p>
+                            ))}
+                          </div>
+                        </div>
 
-                      <div>
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400 mb-2">
-                          Engineering Objective
-                        </h4>
-                        <p className="text-sm text-neutral-300 leading-relaxed">
-                          {currentQuestion.scenarioObjective}
-                        </p>
+                        {currentQuestion.scenarioRules?.length > 0 && (
+                          <div className="p-4 rounded-xl bg-[#161b22] border border-neutral-800 space-y-2.5">
+                            <h4 className="text-[11px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" />
+                              Functional Requirements &amp; Business Rules
+                            </h4>
+                            <ul className="space-y-1.5 text-[13px] text-neutral-300 list-disc list-inside leading-relaxed">
+                              {currentQuestion.scenarioRules.map((rule, i) => (
+                                <li key={i}>{rule}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {currentQuestion.scenarioInputContract?.length > 0 && (
+                          <div className="p-4 rounded-xl bg-[#161b22] border border-neutral-800 space-y-2">
+                            <h4 className="text-[11px] font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                              <Code2 className="w-3.5 h-3.5 text-sky-400" />
+                              Input / Output Contract
+                            </h4>
+                            <ul className="space-y-1.5 text-xs font-mono text-neutral-300 list-disc list-inside leading-relaxed">
+                              {currentQuestion.scenarioInputContract.map((line, i) => (
+                                <li key={i}>{line}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {currentQuestion.scenarioScaleNote && (
+                          <div className="p-3.5 rounded-xl bg-amber-950/20 border border-amber-500/30 text-xs text-amber-200/90 leading-relaxed">
+                            <span className="font-bold text-amber-300 uppercase tracking-wider mr-1.5">
+                              Scale &amp; SLA:
+                            </span>
+                            {currentQuestion.scenarioScaleNote}
+                          </div>
+                        )}
                       </div>
 
                       {/* 2 Visible Test Cases Display */}
@@ -3353,13 +3393,15 @@ export default function ContestsPage() {
                           <span className="text-[11px] text-neutral-500">Public verification</span>
                         </div>
 
-                        {currentVisibleCases.map((tc, i) => (
+                        {currentVisibleCases.map((tc, i) => {
+                          const walkthrough = currentQuestion.examples?.[i]?.explanation;
+                          return (
                           <div
                             key={tc.id}
                             className="p-3.5 rounded-xl bg-[#161b22] border border-neutral-800 font-mono text-xs space-y-1.5"
                           >
                             <div className="text-[11px] font-bold text-brand-400 uppercase tracking-wider">
-                              Visible Test Case #{i + 1}
+                              Sample Case #{i + 1}
                             </div>
                             <div className="text-neutral-400">
                               <span className="text-neutral-200 font-bold">Input: </span>
@@ -3369,8 +3411,15 @@ export default function ContestsPage() {
                               <span className="text-neutral-200 font-bold">Expected Output: </span>
                               {tc.expectedOutput}
                             </div>
+                            {walkthrough && (
+                              <div className="pt-1.5 mt-1 border-t border-neutral-800/80 font-sans text-xs text-neutral-300 leading-relaxed">
+                                <span className="font-semibold text-indigo-300">Walkthrough: </span>
+                                {walkthrough}
+                              </div>
+                            )}
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       {/* 10 Hidden Test Cases Notice */}
