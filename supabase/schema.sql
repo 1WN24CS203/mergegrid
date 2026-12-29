@@ -139,7 +139,56 @@ CREATE POLICY "Users can insert their own profile"
 DROP POLICY IF EXISTS "Users can update their own profile" ON public.profiles;
 CREATE POLICY "Users can update their own profile"
   ON public.profiles FOR UPDATE
-  USING (auth.uid() = id);
+  USING (auth.uid() = id)
+  WITH CHECK (auth.uid() = id);
+
+-- Prevent non-admin authenticated users from self-modifying privileged/integrity fields
+-- or bypassing the 60-day primary identity_key cooldown.
+CREATE OR REPLACE FUNCTION public.guard_profile_sensitive_columns()
+RETURNS TRIGGER AS $$
+DECLARE
+  caller_role TEXT;
+BEGIN
+  -- Allow server/service_role and direct postgres migrations
+  IF current_setting('role', true) = 'service_role' OR auth.uid() IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT role INTO caller_role FROM public.profiles WHERE id = auth.uid();
+  IF caller_role = 'admin' THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.role IS DISTINCT FROM OLD.role THEN
+    RAISE EXCEPTION 'Cannot self-modify profile role';
+  END IF;
+  IF NEW.is_flagged_for_ai IS DISTINCT FROM OLD.is_flagged_for_ai
+     OR NEW.ai_flags_count IS DISTINCT FROM OLD.ai_flags_count THEN
+    RAISE EXCEPTION 'Cannot self-modify integrity flags';
+  END IF;
+  IF NEW.reputation_points IS DISTINCT FROM OLD.reputation_points
+     OR NEW.problems_solved IS DISTINCT FROM OLD.problems_solved
+     OR NEW.streak_days IS DISTINCT FROM OLD.streak_days THEN
+    RAISE EXCEPTION 'Cannot self-modify server-calculated statistics';
+  END IF;
+
+  -- Enforce 60-day identity_key cooldown on the database level
+  IF NEW.identity_key IS DISTINCT FROM OLD.identity_key THEN
+    IF OLD.identity_key_changed_at IS NOT NULL
+       AND OLD.identity_key_changed_at > NOW() - INTERVAL '60 days' THEN
+      RAISE EXCEPTION 'identity_key is locked for 60 days after the previous change';
+    END IF;
+    NEW.identity_key_changed_at := NOW();
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS trg_guard_profile_sensitive_columns ON public.profiles;
+CREATE TRIGGER trg_guard_profile_sensitive_columns
+  BEFORE UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.guard_profile_sensitive_columns();
 
 DROP POLICY IF EXISTS "Users can delete their own profile" ON public.profiles;
 CREATE POLICY "Users can delete their own profile"
@@ -894,18 +943,3 @@ STABLE
 AS $$
   SELECT COALESCE(problems_solved, 0) FROM public.profiles WHERE id = target_user_id;
 $$;
-
--- Safe aggregate presence RPC: count of distinct users who solved a problem in the last hour
-CREATE OR REPLACE FUNCTION public.get_recent_solves_count()
-RETURNS INTEGER
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-AS $$
-  SELECT COUNT(DISTINCT user_id)::INTEGER
-  FROM public.user_solved_problems
-  WHERE solved_at >= NOW() - INTERVAL '1 hour';
-$$;
-
-REVOKE ALL ON FUNCTION public.get_recent_solves_count() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.get_recent_solves_count() TO anon, authenticated;

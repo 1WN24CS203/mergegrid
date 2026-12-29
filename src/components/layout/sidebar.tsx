@@ -115,7 +115,7 @@ export function SidebarProvider({ children, user, onSignOut }: SidebarProviderPr
                 />
               </div>
               {!collapsed && (
-                <span className="text-base font-bold text-[var(--text)] tracking-tight">
+                <span className="text-sm font-bold uppercase text-[var(--text)] tracking-tight">
                   MergeGrid
                 </span>
               )}
@@ -274,7 +274,7 @@ function NavItem({
       href={href}
       onClick={onNavigate}
       className={cn(
-        'flex items-center gap-2.5 rounded-[6px] transition-colors duration-150',
+        'flex items-center gap-2.5 rounded-none transition-colors duration-150',
         collapsed ? 'justify-center w-10 h-10 mx-auto' : 'px-3 h-9',
         isActive
           ? 'bg-[var(--surface-muted)] text-[var(--text)] font-semibold border-l-2 border-[var(--text)]'
@@ -282,8 +282,8 @@ function NavItem({
       )}
       title={collapsed ? label : undefined}
     >
-      <Icon className={cn('w-[18px] h-[18px] shrink-0', isActive ? 'text-[var(--text)]' : 'text-[var(--text-muted)]')} />
-      {!collapsed && <span className="text-sm truncate">{label}</span>}
+      <Icon className={cn('w-4 h-4 shrink-0', isActive ? 'text-[var(--text)]' : 'text-[var(--text-muted)]')} />
+      {!collapsed && <span className="font-mono text-[11px] uppercase tracking-[0.14em] truncate">{label}</span>}
     </Link>
   );
 }

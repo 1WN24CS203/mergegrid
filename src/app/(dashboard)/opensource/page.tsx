@@ -322,38 +322,43 @@ export default function OpenSourcePage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-[var(--border)] pb-5">
         <div>
-          <h1 className="text-2xl font-bold text-neutral-900 dark:text-white tracking-tight">
+          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-muted)] mb-1">
             Open Source Hub
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl text-[var(--text)] tracking-tight">
+            Open Source
           </h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+          <p className="text-sm text-[var(--text-muted)] mt-1">
             Fork, clone, edit files, and raise Pull Requests directly from MergeGrid to GitHub.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
+            size="sm"
             icon={<Github className="w-4 h-4" />}
             onClick={() => setShowAuthModal(true)}
-            className="cursor-pointer"
           >
             {ghAuth.connected && ghAuth.user ? `@${ghAuth.user.login}` : 'Connect GitHub'}
           </Button>
+          {/* Single --accent button on /opensource */}
           <Button
+            variant="primary"
+            size="sm"
             icon={<Github className="w-4 h-4" />}
-            className="bg-neutral-900 hover:bg-neutral-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white cursor-pointer"
             onClick={() => setShowSubmitModal(true)}
           >
-            Add GitHub Repository
+            Add Repository
           </Button>
         </div>
       </div>
 
       {/* GitHub Auth Status Banner */}
-      <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-neutral-200 dark:border-[#30363D]">
+      <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-[var(--border)] bg-[var(--surface)]">
         {checkingAuth ? (
-          <div className="flex items-center gap-2 text-xs text-neutral-500">
+          <div className="flex items-center gap-2 font-mono text-xs text-[var(--text-muted)]">
             <Loader2 className="w-4 h-4 animate-spin" /> Checking GitHub connection...
           </div>
         ) : ghAuth.connected && ghAuth.user ? (
@@ -363,22 +368,22 @@ export default function OpenSourcePage() {
                 <img
                   src={ghAuth.user.avatarUrl}
                   alt={ghAuth.user.login}
-                  className="w-9 h-9 rounded-full border border-neutral-200 dark:border-[#30363D]"
+                  className="w-9 h-9 border border-[var(--border-strong)]"
                 />
               ) : (
-                <div className="w-9 h-9 rounded-full bg-neutral-900 text-white flex items-center justify-center">
+                <div className="w-9 h-9 bg-[var(--surface-muted)] border border-[var(--border-strong)] text-[var(--text)] flex items-center justify-center">
                   <Github className="w-4 h-4" />
                 </div>
               )}
               <div>
-                <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900 dark:text-white">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--text)]">
                   <span>Connected as @{ghAuth.user.login}</span>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/20">
-                    <CheckCircle2 className="w-3 h-3" /> Ready to Fork &amp; PR
+                  <span className="font-mono text-[10px] uppercase px-2 py-0.5 border border-[var(--diff-easy-border)] bg-[var(--diff-easy-bg)] text-[var(--diff-easy)]">
+                    Connected
                   </span>
                 </div>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Direct GitHub REST integration enabled ({ghAuth.scopes.length ? `Scopes: ${ghAuth.scopes.join(', ')}` : 'Fine-grained / OAuth token active'}).
+                <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                  {ghAuth.scopes.length ? `Scopes: ${ghAuth.scopes.join(', ')}` : 'Fine-grained / OAuth token active'}
                 </p>
               </div>
             </div>
@@ -386,7 +391,7 @@ export default function OpenSourcePage() {
               <Button size="sm" variant="outline" onClick={() => setShowAuthModal(true)} className="text-xs">
                 Switch Token
               </Button>
-              <Button size="sm" variant="ghost" onClick={handleDisconnectGitHub} className="text-xs text-rose-500 gap-1">
+              <Button size="sm" variant="ghost" onClick={handleDisconnectGitHub} className="text-xs text-[var(--mg-fail)] gap-1">
                 <LogOut className="w-3.5 h-3.5" /> Disconnect
               </Button>
             </div>
@@ -394,24 +399,25 @@ export default function OpenSourcePage() {
         ) : (
           <>
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-neutral-900 text-white">
+              <div className="p-2.5 bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--text)]">
                 <Github className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-neutral-900 dark:text-white">
-                  Connect GitHub to Fork, Push Branches &amp; Raise Pull Requests
+                <p className="text-sm font-semibold text-[var(--text)]">
+                  Connect GitHub to Fork, Push Branches &amp; Raise PRs
                 </p>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Authorize via GitHub OAuth (`public_repo`) or connect a Personal Access Token in one step.
+                <p className="text-xs text-[var(--text-muted)]">
+                  Authorize via GitHub OAuth (public_repo) or a Personal Access Token.
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
+                variant="outline"
                 onClick={handleConnectGitHubOAuth}
                 disabled={oauthConnecting}
-                className="bg-neutral-900 hover:bg-neutral-800 text-white text-xs gap-1.5"
+                className="text-xs gap-1.5"
               >
                 <Github className="w-3.5 h-3.5" />
                 {oauthConnecting ? 'Redirecting...' : 'Authorize via GitHub'}
@@ -440,15 +446,16 @@ export default function OpenSourcePage() {
             icon={<Search className="w-4 h-4" />}
           />
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {['All', 'TypeScript', 'Python', 'Go', 'Rust', 'JavaScript'].map((lang) => (
             <button
               key={lang}
+              type="button"
               onClick={() => setSelectedLang(lang)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`px-3 py-2 font-mono text-[11px] uppercase tracking-wider border transition-colors cursor-pointer ${
                 selectedLang === lang
-                  ? 'bg-neutral-900 text-white shadow-sm dark:bg-sky-600'
-                  : 'bg-white dark:bg-[#161B22] border border-neutral-200 dark:border-[#30363D] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#21262D]'
+                  ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-bold'
+                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]'
               }`}
             >
               {lang}
@@ -458,51 +465,38 @@ export default function OpenSourcePage() {
       </div>
 
       {/* Repositories Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filtered.map((repo) => (
-          <Card key={repo.id} className="p-5 flex flex-col justify-between hover:shadow-md transition-shadow">
+          <Card key={repo.id} className="p-5 flex flex-col justify-between border-[var(--border)] bg-[var(--surface)]">
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-neutral-400 font-mono">
-                  {repo.owner} /
-                </span>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                  {repo.goodFirstIssues} Open Issues
-                </span>
+              <div className="flex items-center justify-between mb-2 font-mono text-[11px] text-[var(--text-subtle)]">
+                <span>{repo.owner} /</span>
+                <span>{repo.goodFirstIssues} open issues</span>
               </div>
-              <h3 className="text-base font-bold text-neutral-900 dark:text-white hover:text-brand-600 transition-colors">
+              <h3 className="font-display text-lg uppercase text-[var(--text)]">
                 {repo.name}
               </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1.5 leading-relaxed line-clamp-2">
+              <p className="text-xs text-[var(--text-muted)] mt-1.5 leading-relaxed line-clamp-2">
                 {repo.description}
               </p>
 
-              <div className="flex flex-wrap gap-1.5 mt-3">
-                {repo.topics.map((t) => (
-                  <span
-                    key={t}
-                    className="text-[10px] px-2 py-0.5 rounded bg-neutral-100 dark:bg-[#21262D] text-neutral-600 dark:text-neutral-300 font-mono"
-                  >
-                    {t}
-                  </span>
-                ))}
+              <div className="mt-3 font-mono text-[11px] text-[var(--text-subtle)]">
+                {repo.topics.join(' · ')}
               </div>
             </div>
 
-            <div className="mt-5 pt-4 border-t border-neutral-100 dark:border-[#30363D] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 text-xs text-neutral-500 font-mono">
+            <div className="mt-5 pt-4 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 text-xs text-[var(--text-muted)] font-mono">
+                <span>{repo.language}</span>
                 <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-brand-500" /> {repo.language}
+                  <Star className="w-3.5 h-3.5" /> {repo.stars}
                 </span>
                 <span className="flex items-center gap-1">
-                  <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" /> {repo.stars}
-                </span>
-                <span className="flex items-center gap-1">
-                  <GitFork className="w-3.5 h-3.5 text-neutral-400" /> {repo.forks}
+                  <GitFork className="w-3.5 h-3.5" /> {repo.forks}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <Button
                   size="sm"
                   variant="outline"
@@ -510,14 +504,14 @@ export default function OpenSourcePage() {
                   className="h-8 px-2.5 text-xs gap-1"
                   title="Copy git clone command"
                 >
-                  {copiedRepoId === repo.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedRepoId === repo.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   Clone
                 </Button>
                 <a
                   href={repo.githubUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-[#30363D] text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#21262D]"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] border border-[var(--border-strong)] text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
@@ -528,21 +522,22 @@ export default function OpenSourcePage() {
                     setWorkspaceSection('issues');
                     setActiveWorkspaceRepo(repo);
                   }}
-                  className="h-8 px-2.5 text-xs gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                  className="h-8 px-2.5 text-xs gap-1"
                 >
                   <AlertCircle className="w-3.5 h-3.5" />
-                  Raise Issue
+                  Issue
                 </Button>
                 <Button
                   size="sm"
+                  variant="secondary"
                   onClick={() => {
                     setWorkspaceSection('code-pr');
                     setActiveWorkspaceRepo(repo);
                   }}
-                  className="h-8 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold gap-1.5"
+                  className="h-8 px-2.5 text-xs font-semibold gap-1.5"
                 >
                   <GitPullRequest className="w-3.5 h-3.5" />
-                  Fork &amp; Raise PR
+                  Fork &amp; PR
                 </Button>
               </div>
             </div>
@@ -552,14 +547,14 @@ export default function OpenSourcePage() {
 
       {/* Submit Modal */}
       {showSubmitModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#161B22] rounded-2xl shadow-xl max-w-lg w-full border border-neutral-200 dark:border-[#30363D] p-6 animate-scale-in">
-            <h3 className="text-lg font-bold text-neutral-900 dark:text-white mb-4">
-              Add GitHub Repository to Open Source Hub
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-[var(--surface)] border border-[var(--border-strong)] max-w-lg w-full p-6 space-y-4">
+            <h3 className="font-display text-base uppercase text-[var(--text)]">
+              Add GitHub Repository
             </h3>
             <form onSubmit={handleAddRepo} className="space-y-4">
               <div>
-                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                <label className="text-xs font-semibold text-[var(--text)] block mb-1">
                   GitHub Repository URL
                 </label>
                 <Input
@@ -572,7 +567,7 @@ export default function OpenSourcePage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                  <label className="text-xs font-semibold text-[var(--text)] block mb-1">
                     Owner / Organization
                   </label>
                   <Input
@@ -583,7 +578,7 @@ export default function OpenSourcePage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                  <label className="text-xs font-semibold text-[var(--text)] block mb-1">
                     Repository Name
                   </label>
                   <Input
@@ -596,26 +591,26 @@ export default function OpenSourcePage() {
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
-                  Description (auto-fetched from GitHub if left blank)
+                <label className="text-xs font-semibold text-[var(--text)] block mb-1">
+                  Description (optional — auto-fetched from GitHub)
                 </label>
                 <textarea
                   rows={2}
                   placeholder="Explain what the repository does..."
                   value={repoDesc}
                   onChange={(e) => setRepoDesc(e.target.value)}
-                  className="w-full text-sm border border-neutral-200 dark:border-[#30363D] rounded-lg p-2.5 bg-white dark:bg-[#0D1117] text-neutral-800 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                  className="w-full text-sm border border-[var(--border-strong)] rounded-[6px] p-2.5 bg-[var(--bg)] text-[var(--text)]"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
+                <label className="text-xs font-semibold text-[var(--text)] block mb-1">
                   Primary Language
                 </label>
                 <select
                   value={repoLang}
                   onChange={(e) => setRepoLang(e.target.value)}
-                  className="w-full text-sm border border-neutral-200 dark:border-[#30363D] rounded-lg p-2.5 bg-white dark:bg-[#0D1117] text-neutral-800 dark:text-neutral-100"
+                  className="w-full text-sm border border-[var(--border-strong)] rounded-[6px] p-2.5 bg-[var(--bg)] text-[var(--text)]"
                 >
                   <option value="TypeScript">TypeScript</option>
                   <option value="Python">Python</option>
@@ -626,19 +621,11 @@ export default function OpenSourcePage() {
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowSubmitModal(false)}
-                >
+                <Button type="button" variant="outline" onClick={() => setShowSubmitModal(false)}>
                   Cancel
                 </Button>
-                <Button
-                  type="submit"
-                  disabled={submittingRepo}
-                  className="bg-brand-600 hover:bg-brand-700 text-white font-medium"
-                >
-                  {submittingRepo ? 'Fetching GitHub Metadata...' : 'Add Repository'}
+                <Button type="submit" variant="primary" disabled={submittingRepo}>
+                  {submittingRepo ? 'Fetching Metadata...' : 'Add Repository'}
                 </Button>
               </div>
             </form>
@@ -646,7 +633,6 @@ export default function OpenSourcePage() {
         </div>
       )}
 
-      {/* Connect GitHub Modal */}
       {showAuthModal && (
         <GitHubConnectModal
           patInput={patInput}
@@ -680,40 +666,41 @@ function GitHubConnectModal({
   onClose: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-[#161B22] rounded-2xl shadow-xl max-w-md w-full border border-neutral-200 dark:border-[#30363D] p-6 space-y-5">
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div className="bg-[var(--surface)] border border-[var(--border-strong)] max-w-md w-full p-6 space-y-5">
         <div>
-          <h3 className="text-lg font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+          <h3 className="font-display text-base uppercase text-[var(--text)] flex items-center gap-2">
             <Github className="w-5 h-5" />
-            Connect GitHub Account
+            Connect GitHub
           </h3>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-            Needed to create forks, push commits to your branches, and open Pull Requests directly on GitHub.
+          <p className="text-xs text-[var(--text-muted)] mt-1">
+            Required to create forks, push commits, and open Pull Requests directly on GitHub.
           </p>
         </div>
 
         <Button
           type="button"
+          variant="primary"
           onClick={onConnectOAuth}
           disabled={oauthConnecting}
-          className="w-full bg-neutral-900 hover:bg-neutral-800 text-white gap-2"
+          className="w-full gap-2"
         >
           <Github className="w-4 h-4" />
-          {oauthConnecting ? 'Redirecting to GitHub...' : 'Authorize with GitHub OAuth (public_repo)'}
+          {oauthConnecting ? 'Redirecting to GitHub...' : 'Authorize with GitHub OAuth'}
         </Button>
 
         <div className="relative flex items-center justify-center">
-          <div className="w-full border-t border-neutral-200 dark:border-[#30363D]" />
-          <span className="bg-white dark:bg-[#161B22] px-2 text-[11px] text-neutral-400 uppercase tracking-wider shrink-0">
-            or connect via PAT
+          <div className="w-full border-t border-[var(--border)]" />
+          <span className="bg-[var(--surface)] px-2 font-mono text-[10px] text-[var(--text-subtle)] uppercase tracking-wider shrink-0">
+            or PAT
           </span>
-          <div className="w-full border-t border-neutral-200 dark:border-[#30363D]" />
+          <div className="w-full border-t border-[var(--border)]" />
         </div>
 
         <form onSubmit={onSavePat} className="space-y-3">
           <div>
-            <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 block mb-1">
-              GitHub Personal Access Token (`public_repo` / `repo`)
+            <label className="text-xs font-semibold text-[var(--text)] block mb-1">
+              GitHub Personal Access Token (public_repo / repo)
             </label>
             <Input
               type="password"
@@ -725,10 +712,8 @@ function GitHubConnectModal({
             />
           </div>
           <div className="flex items-center justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={savingPat}>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="outline" disabled={savingPat}>
               {savingPat ? 'Verifying...' : 'Verify & Connect'}
             </Button>
           </div>

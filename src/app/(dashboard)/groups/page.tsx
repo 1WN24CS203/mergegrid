@@ -715,44 +715,44 @@ export default function GroupsPage() {
   return (
     <div className="space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-[var(--border)] pb-5">
         <div>
-          <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight flex items-center gap-2.5">
-            Groups &amp; Practice Circles
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 dark:bg-[#333333] dark:text-brand-300 font-semibold border border-brand-200 dark:border-[#3e3e3e]">
-              Collaborative Practice
-            </span>
+          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-muted)] mb-1">
+            Collaborative Practice
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl text-[var(--text)] tracking-tight">
+            Groups &amp; Circles
           </h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            Form friends groups to practice algorithm patterns, review each other&apos;s code, and call spontaneous coding clashes.
+          <p className="text-sm text-[var(--text-muted)] mt-1">
+            Form circles to practice algorithm patterns, review code, and call scenario clashes.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          {/* Single --accent primary button on /groups */}
           <Button
+            variant="primary"
+            size="sm"
             onClick={() => setShowCreateGroupModal(true)}
-            className="bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm shadow-sm"
             icon={<Plus className="w-4 h-4" />}
           >
-            Create New Group
+            Create Group
           </Button>
         </div>
       </div>
 
       {/* Pending Invitations Approval Banner */}
       {pendingInvitations.length > 0 && (
-        <Card className="p-4 sm:p-5 bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-800/60 shadow-sm">
+        <Card className="p-4 sm:p-5 bg-[var(--surface-muted)] border border-[var(--border-strong)]">
           <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
-              <Clock className="w-5 h-5" />
-            </div>
+            <Clock className="w-4 h-4 text-[var(--text)] shrink-0 mt-1" />
             <div className="flex-1 space-y-2">
               <div>
-                <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-sm flex items-center gap-2">
-                  Incoming Group Invitations ({pendingInvitations.length})
+                <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-[var(--text)]">
+                  Incoming Invitations ({pendingInvitations.length})
                 </h3>
-                <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-0.5">
-                  You have been invited to join the following practice circles. Please approve or decline:
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  Approve or decline invitations to join practice circles.
                 </p>
               </div>
 
@@ -760,31 +760,32 @@ export default function GroupsPage() {
                 {pendingInvitations.map((grp) => (
                   <div
                     key={grp.id}
-                    className="p-3 rounded-xl bg-white dark:bg-[#202020] border border-amber-200 dark:border-amber-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-3 bg-[var(--surface)] border border-[var(--border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div>
-                      <span className="font-bold text-neutral-900 dark:text-[#eff1f6] text-sm">
+                      <span className="font-bold text-[var(--text)] text-sm">
                         {grp.name}
                       </span>
-                      <span className="text-xs text-neutral-500 dark:text-neutral-400 ml-2">
-                        • Leader: {grp.leaderName} ({grp.type === 'friends' ? 'Friends Group' : 'Official Guild'})
+                      <span className="font-mono text-xs text-[var(--text-muted)] ml-2">
+                        · Leader: {grp.leaderName} ({grp.type === 'friends' ? 'Friends' : 'Guild'})
                       </span>
                     </div>
 
                     <div className="flex items-center gap-2">
                       <Button
                         size="sm"
+                        variant="outline"
                         onClick={() => handleAcceptInvite(grp.id)}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs"
+                        className="bg-[var(--text)] text-[var(--bg)] border-[var(--text)] text-xs"
                         icon={<Check className="w-3.5 h-3.5" />}
                       >
-                        Accept &amp; Join
+                        Accept
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => handleDeclineInvite(grp.id)}
-                        className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-rose-600"
+                        className="text-xs"
                         icon={<X className="w-3.5 h-3.5" />}
                       >
                         Decline
@@ -800,33 +801,34 @@ export default function GroupsPage() {
 
       {/* Groups List */}
       {groups.length === 0 ? (
-        <Card className="p-10 sm:p-14 text-center border-dashed border-2 border-neutral-200 dark:border-[#383838] bg-white dark:bg-[#282828]">
-          <div className="w-16 h-16 rounded-2xl bg-brand-50 dark:bg-[#242c3d] text-brand-600 dark:text-brand-400 flex items-center justify-center mx-auto mb-4 border border-brand-200/80 dark:border-[#383838]">
-            <Users className="w-8 h-8" />
+        <Card className="p-10 sm:p-14 text-center border-dashed border border-[var(--border-strong)] bg-[var(--surface)]">
+          <div className="w-12 h-12 bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--text)] flex items-center justify-center mx-auto mb-4">
+            <Users className="w-6 h-6" />
           </div>
-          <h3 className="text-lg font-bold text-neutral-900 dark:text-[#eff1f6]">
+          <h3 className="font-display text-lg uppercase text-[var(--text)]">
             No Groups Formed Yet
           </h3>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 max-w-md mx-auto mt-2 leading-relaxed">
-            Create your first Friends Group to practice interview patterns with your peers, solve daily curated problems, and call speedrun clashes.
+          <p className="text-sm text-[var(--text-muted)] max-w-md mx-auto mt-2 leading-relaxed">
+            Create your first practice circle to solve curated problems and run speedrun clashes with peers.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button
+              variant="outline"
               onClick={() => setShowCreateGroupModal(true)}
-              className="bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm shadow-sm"
+              className="bg-[var(--text)] text-[var(--bg)] border-[var(--text)] text-sm font-semibold"
               icon={<Plus className="w-4 h-4" />}
             >
-              Create Your First Group
+              Create First Group
             </Button>
             <Link href="/problems">
-              <Button variant="outline" className="text-sm dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300">
-                Practice in Problem Arena
+              <Button variant="outline" className="text-sm">
+                Problem Arena
               </Button>
             </Link>
           </div>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {groups.map((group) => {
             const isFriendsGroup = group.type === 'friends';
             const isLeader = group.leaderId === currentUserId;
@@ -841,48 +843,30 @@ export default function GroupsPage() {
             return (
               <Card
                 key={group.id}
-                className="p-5 flex flex-col justify-between hover:shadow-md transition-shadow border-neutral-200 dark:border-[#383838] bg-white dark:bg-[#282828]"
+                className="p-5 flex flex-col justify-between border-[var(--border)] bg-[var(--surface)]"
               >
                 <div className="space-y-4">
-                  {/* Card Header */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div
-                        className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-base shadow-xs shrink-0 ${
-                          isFriendsGroup
-                            ? 'bg-emerald-50 text-emerald-600 dark:bg-[#00b8a3]/15 dark:text-[#00b8a3] border border-emerald-200 dark:border-[#00b8a3]/30'
-                            : 'bg-indigo-50 text-indigo-600 dark:bg-[#6366f1]/15 dark:text-[#818cf8] border border-indigo-200 dark:border-[#6366f1]/30'
-                        }`}
-                      >
-                        {isFriendsGroup ? <Users className="w-5 h-5" /> : <Shield className="w-5 h-5" />}
+                      <div className="w-10 h-10 bg-[var(--surface-muted)] border border-[var(--border-strong)] text-[var(--text)] flex items-center justify-center shrink-0">
+                        {isFriendsGroup ? <Users className="w-4 h-4" /> : <Shield className="w-4 h-4" />}
                       </div>
                       <div>
-                        <h3 className="font-bold text-neutral-900 dark:text-[#eff1f6] text-base">
+                        <h3 className="font-display text-base uppercase text-[var(--text)]">
                           {group.name}
                         </h3>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <Badge
-                            variant="outline"
-                            className={`text-[10px] font-bold uppercase ${
-                              isFriendsGroup
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-[#00b8a3]/15 dark:text-[#00b8a3] dark:border-[#00b8a3]/30'
-                                : 'bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-[#6366f1]/15 dark:text-[#818cf8] dark:border-[#6366f1]/30'
-                            }`}
-                          >
-                            {isFriendsGroup ? 'Friends Group' : 'Official Guild'}
-                          </Badge>
-                          <span className="text-xs text-neutral-400 dark:text-neutral-500">• Leader: {group.leaderName}</span>
+                        <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mt-0.5">
+                          {isFriendsGroup ? 'Friends' : 'Guild'} · Leader: {group.leaderName}
                         </div>
                       </div>
                     </div>
 
-                    {/* Delete or Leave Group Actions */}
                     <div className="flex items-center gap-1.5">
                       {isLeader ? (
                         <button
                           type="button"
                           onClick={() => handleDeleteGroup(group.id, group.name)}
-                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                          className="p-1.5 text-[var(--text-muted)] hover:text-[var(--mg-fail)] transition-colors cursor-pointer"
                           title="Delete Group (Leader Action)"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -891,7 +875,7 @@ export default function GroupsPage() {
                         <button
                           type="button"
                           onClick={() => handleExitGroup(group.id, group.name)}
-                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                          className="p-1.5 text-[var(--text-muted)] hover:text-[var(--mg-fail)] transition-colors cursor-pointer"
                           title="Exit Group"
                         >
                           <LogOut className="w-4 h-4" />
@@ -900,32 +884,22 @@ export default function GroupsPage() {
                     </div>
                   </div>
 
-                  {/* Description */}
-                  <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                     {group.description}
                   </p>
 
-                  {/* Topics */}
                   <div>
-                    <div className="text-[11px] font-semibold text-neutral-400 dark:text-neutral-500 uppercase tracking-wider mb-1.5">
+                    <div className="font-mono text-[10px] text-[var(--text-subtle)] uppercase tracking-wider mb-1">
                       Practice Focus
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {group.topics.map((t) => (
-                        <span
-                          key={t}
-                          className="text-xs px-2.5 py-0.5 rounded-md bg-neutral-100 text-neutral-700 border border-neutral-200 dark:bg-[#333333] dark:border-[#3c3c3c] dark:text-neutral-300 font-medium"
-                        >
-                          {t}
-                        </span>
-                      ))}
+                    <div className="font-mono text-[11px] text-[var(--text-muted)]">
+                      {group.topics.join(' · ')}
                     </div>
                   </div>
 
-                  {/* Members */}
                   <div>
-                    <div className="flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400 mb-2">
-                      <span className="font-semibold">
+                    <div className="flex items-center justify-between font-mono text-xs text-[var(--text-muted)] mb-2">
+                      <span>
                         Members ({activeMembers.length})
                         {pendingMembers.length > 0 && (
                           <span className="text-amber-600 dark:text-amber-400 font-normal ml-1">

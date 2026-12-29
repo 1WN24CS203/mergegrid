@@ -105,60 +105,53 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
   ];
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-6">
       {/* Greeting section */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-[var(--border)] pb-5">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
-            {greeting}, {displayName} 👋
-          </h1>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-0.5">
-            Your developer workspace is ready.
+          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-muted)] mb-1">
+            Developer Workspace
           </p>
+          <h1 className="font-display text-2xl sm:text-4xl text-[var(--text)]">
+            {greeting}, {displayName}
+          </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Link href="/settings">
             <Button variant="outline" size="sm" icon={<Target className="w-3.5 h-3.5" />}>
-              Account Settings
+              Settings
             </Button>
           </Link>
+          {/* Single --accent primary button on /dashboard */}
           <Link href="/problems">
-            <Button size="sm" icon={<Code2 className="w-3.5 h-3.5" />}>
-              Solve Problems
+            <Button variant="primary" size="sm" icon={<Code2 className="w-3.5 h-3.5" />}>
+              Solve a problem
             </Button>
           </Link>
         </div>
       </div>
 
-      {/* Stats row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {/* Stats strip — 0px hairline grid, mono digits */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
         <StatCard
-          icon={<Flame className="w-4 h-4 text-orange-500" />}
-          label="Day Streak"
-          value="1"
-          sublabel="Daily active streak"
-          color="orange"
-        />
-        <StatCard
-          icon={<CheckCircle2 className="w-4 h-4 text-green-500" />}
           label="Solved"
           value={String(solvedCount)}
-          sublabel="problems completed"
-          color="green"
+          sublabel="Problems completed"
         />
         <StatCard
-          icon={<Trophy className="w-4 h-4 text-brand-500" />}
           label="Contests"
           value={String(contestsCount)}
-          sublabel="registered"
-          color="blue"
+          sublabel="Registered"
         />
         <StatCard
-          icon={<TrendingUp className="w-4 h-4 text-purple-500" />}
           label="Reputation"
           value={String(100 + solvedCount * 50)}
-          sublabel="developer points"
-          color="purple"
+          sublabel="Points"
+        />
+        <StatCard
+          label="Workspace"
+          value="LIVE"
+          sublabel="Supabase synced"
         />
       </div>
 
@@ -166,85 +159,75 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left column - 2/3 */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Quick Problem Recommendations */}
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                <div className="flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-amber-500" />
-                  Recommended Starter Problems
-                </div>
-              </CardTitle>
+          <Card padding="none">
+            <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-muted)] flex items-center justify-between">
+              <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--text)]">
+                Starter Problem Index
+              </h2>
               <Link
                 href="/problems"
-                className="text-xs text-brand-600 hover:text-brand-700 flex items-center gap-1 transition-colors"
+                className="font-mono text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center gap-1"
               >
-                View all in Arena <ArrowRight className="w-3 h-3" />
+                Full grid <ArrowRight className="w-3 h-3" />
               </Link>
-            </CardHeader>
-            <div className="space-y-1">
+            </div>
+            <div className="divide-y divide-[var(--border)]">
               {[
-                { title: 'Two Sum & Hash Map Lookups', difficulty: 'Easy', category: 'Arrays & Hashing' },
-                { title: 'Valid Parentheses & Stack Evaluation', difficulty: 'Easy', category: 'Stacks' },
-                { title: 'Coin Change (Min Coins & DP)', difficulty: 'Medium', category: 'Dynamic Programming' },
-              ].map((problem, i) => (
+                { idx: '01', title: 'Two Sum', difficulty: 'Easy', category: 'Arrays & Hashing' },
+                { idx: '02', title: 'Valid Parentheses', difficulty: 'Easy', category: 'Stacks & Queues' },
+                { idx: '03', title: 'Coin Change', difficulty: 'Medium', category: 'Dynamic Programming' },
+              ].map((problem) => (
                 <Link
-                  key={i}
-                  href="/problems"
-                  className="flex items-center justify-between p-2.5 rounded-lg hover:bg-neutral-50 dark:hover:bg-[#282828] transition-colors group"
+                  key={problem.idx}
+                  href={`/problems?q=${encodeURIComponent(problem.title)}`}
+                  className="flex items-center justify-between px-4 py-3 hover:bg-[var(--surface-muted)]/60 transition-colors"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        problem.difficulty === 'Easy' ? 'bg-green-500' : 'bg-amber-500'
-                      }`}
-                    />
-                    <div>
-                      <span className="text-sm font-medium text-neutral-800 dark:text-[#eff1f6] group-hover:text-brand-600 dark:group-hover:text-brand-400 truncate transition-colors">
+                  <div className="flex items-baseline gap-3 min-w-0">
+                    <span className="font-mono text-[11px] text-[var(--text-subtle)] shrink-0">
+                      {problem.idx}
+                    </span>
+                    <div className="min-w-0">
+                      <span className="text-sm font-medium text-[var(--text)] truncate block">
                         {problem.title}
                       </span>
-                      <span className="text-xs text-neutral-500 dark:text-neutral-400 block">{problem.category}</span>
+                      <span className="font-mono text-[11px] text-[var(--text-muted)] block">
+                        {problem.category}
+                      </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 ml-3">
-                    <Badge variant={problem.difficulty === 'Easy' ? 'success' : 'warning'}>
+                  <div className="flex items-center gap-3 shrink-0 ml-3">
+                    <span
+                      className={`font-mono text-[11px] font-semibold px-2 py-0.5 border ${
+                        problem.difficulty === 'Easy'
+                          ? 'bg-[var(--diff-easy-bg)] text-[var(--diff-easy)] border-[var(--diff-easy-border)]'
+                          : 'bg-[var(--diff-medium-bg)] text-[var(--diff-medium)] border-[var(--diff-medium-border)]'
+                      }`}
+                    >
                       {problem.difficulty}
-                    </Badge>
-                    <ArrowRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-neutral-600 dark:group-hover:text-neutral-200 transition-colors" />
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--text-subtle)]" />
                   </div>
                 </Link>
               ))}
             </div>
           </Card>
 
-          {/* Clean Discussions Preview */}
           <Card>
-            <CardHeader>
-              <CardTitle>
-                <div className="flex items-center gap-2">
-                  <MessageSquare className="w-4 h-4 text-brand-600" />
-                  Technical Discussions
-                </div>
-              </CardTitle>
-              <Link
-                href="/discussions"
-                className="text-xs text-brand-600 hover:text-brand-700 flex items-center gap-1 transition-colors"
-              >
-                Go to Forum <ArrowRight className="w-3 h-3" />
-              </Link>
-            </CardHeader>
-            <div className="p-4 rounded-xl bg-neutral-50 dark:bg-[#1a1a1a] border border-neutral-100 dark:border-[#2e2e2e] flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-neutral-900 dark:text-[#eff1f6]">
-                  Join collegiate developer discussions
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                  Micro Courses
                 </p>
-                <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5">
-                  Share interview debriefs, ask architecture questions, or discuss algorithm solutions.
+                <h2 className="font-display text-lg uppercase text-[var(--text)] mt-0.5">
+                  Continue Structured Tracks
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  DSA, GATE CSE 2027, OA heuristics, and BMSCE competitive coding.
                 </p>
               </div>
-              <Link href="/discussions">
+              <Link href="/courses" className="shrink-0">
                 <Button size="sm" variant="outline">
-                  Browse Forum
+                  Open Courses
                 </Button>
               </Link>
             </div>
@@ -253,51 +236,45 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
 
         {/* Right column - 1/3 */}
         <div className="space-y-4">
-          {/* Quick links */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Platform Navigation</CardTitle>
-            </CardHeader>
-            <div className="space-y-1">
-              {quickLinks.map((link, i) => (
+          <Card padding="none">
+            <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-muted)]">
+              <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--text)]">
+                Arena Index
+              </h2>
+            </div>
+            <div className="divide-y divide-[var(--border)]">
+              {quickLinks.map((link) => (
                 <Link
-                  key={i}
+                  key={link.href}
                   href={link.href}
-                  className="flex items-center gap-2.5 p-2.5 rounded-lg text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-[#282828] hover:text-neutral-900 dark:hover:text-white transition-colors"
+                  className="flex items-center justify-between px-4 py-2.5 text-xs font-mono uppercase tracking-wider text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)] transition-colors"
                 >
-                  <link.icon className="w-4 h-4 text-neutral-400" />
-                  {link.label}
+                  <span className="flex items-center gap-2.5">
+                    <link.icon className="w-3.5 h-3.5" />
+                    {link.label}
+                  </span>
+                  <ArrowRight className="w-3 h-3" />
                 </Link>
               ))}
             </div>
           </Card>
 
-          {/* Upcoming Contests */}
           <Card>
-            <CardHeader>
-              <CardTitle>
-                <div className="flex items-center gap-2">
-                  <Trophy className="w-4 h-4 text-amber-500" />
-                  Contests Arena
-                </div>
-              </CardTitle>
-            </CardHeader>
-            <div className="p-3 bg-neutral-50 dark:bg-[#1a1a1a] rounded-xl border border-neutral-200/80 dark:border-[#2e2e2e]">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="w-2 h-2 rounded-full bg-neutral-400" />
-                <span className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 uppercase">Season 1 Preparation</span>
-              </div>
-              <h4 className="text-sm font-bold text-neutral-900 dark:text-[#eff1f6]">Next Clash Calendar</h4>
-              <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
-                Solve practice problems in the arena to prepare for upcoming rated clashes.
-              </p>
-              <div className="mt-3">
-                <Link href="/problems">
-                  <Button size="sm" variant="outline" className="w-full font-medium">
-                    Practice in Arena
-                  </Button>
-                </Link>
-              </div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+              Contests Arena
+            </p>
+            <h3 className="font-display text-base uppercase text-[var(--text)] mt-1">
+              Scenario Assessments
+            </h3>
+            <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
+              Live ticking countdowns with full-length engineering scenario problems.
+            </p>
+            <div className="mt-3">
+              <Link href="/contests">
+                <Button size="sm" variant="outline" className="w-full">
+                  View Contests
+                </Button>
+              </Link>
             </div>
           </Card>
         </div>
@@ -307,26 +284,23 @@ export function DashboardContent({ displayName }: DashboardContentProps) {
 }
 
 function StatCard({
-  icon,
   label,
   value,
   sublabel,
-  color,
 }: {
-  icon: React.ReactNode;
   label: string;
   value: string;
   sublabel: string;
-  color: string;
 }) {
   return (
-    <Card className="p-3.5">
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{label}</span>
-        {icon}
+    <div className="p-4">
+      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+        {label}
+      </p>
+      <div className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">
+        {value}
       </div>
-      <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">{value}</div>
-      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{sublabel}</p>
-    </Card>
+      <p className="font-mono text-[10px] text-[var(--text-subtle)] mt-0.5">{sublabel}</p>
+    </div>
   );
 }

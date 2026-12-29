@@ -2371,25 +2371,26 @@ export default function ContestsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6] tracking-tight">
-              Contests &amp; Online Assessments
+            <h1 className="font-display text-2xl text-[var(--text)] tracking-tight">
+              Contests &amp; Assessments
             </h1>
-            <Badge variant="outline" className="text-xs text-[var(--text-muted)] border-[var(--border-strong)]">
-              Proctored Mode
-            </Badge>
+            <span className="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--text-muted)]">
+              Proctored
+            </span>
           </div>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            Conduct company-standard Online Assessments with 100-point scoring, 2 visible + 10 hidden test cases, and anti-cheat tracking.
+          <p className="text-sm text-[var(--text-muted)] mt-1">
+            Scenario-wrapped assessments with live countdowns, hidden test cases, and integrity tracking.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
+            size="sm"
             onClick={() => syncArenaData(true)}
             loading={isSyncing}
-            className="text-xs font-semibold dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300"
-            icon={<RefreshCw className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+            className="text-xs font-semibold"
+            icon={<RefreshCw className="w-3.5 h-3.5" />}
           >
             Sync Tests
           </Button>
@@ -2397,14 +2398,17 @@ export default function ContestsPage() {
           <Link href="/groups">
             <Button
               variant="outline"
-              className="text-xs font-semibold dark:bg-[#202020] dark:border-[#383838] dark:text-neutral-300"
-              icon={<Users className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+              size="sm"
+              className="text-xs font-semibold"
+              icon={<Users className="w-3.5 h-3.5" />}
             >
-              Groups &amp; Circles
+              Groups
             </Button>
           </Link>
 
           <Button
+            variant="outline"
+            size="sm"
             onClick={() => {
               handleSelectPreset(OA_PRESETS[1]);
               const now = new Date();
@@ -2415,7 +2419,7 @@ export default function ContestsPage() {
               setBufferMinutes(10);
               setShowHostContestModal(true);
             }}
-            className="bg-[var(--text)] hover:opacity-90 text-[var(--bg)] font-semibold text-xs"
+            className="bg-[var(--text)] hover:opacity-90 text-[var(--bg)] border-[var(--text)] font-semibold text-xs"
             icon={<Plus className="w-3.5 h-3.5" />}
           >
             Create Assessment
@@ -2423,100 +2427,78 @@ export default function ContestsPage() {
         </div>
       </div>
 
-      {/* Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-semibold mb-1">
-            <Flame className="w-4 h-4 text-rose-500" /> Live Assessments
-          </div>
-          <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
-            {liveContests.length}
-          </div>
-          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Active now in arena</div>
-        </Card>
-
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-semibold mb-1">
-            <Calendar className="w-4 h-4 text-[var(--text-muted)]" /> Upcoming
-          </div>
-          <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
-            {upcomingContests.length}
-          </div>
-          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Scheduled rounds</div>
-        </Card>
-
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-semibold mb-1">
-            <Trophy className="w-4 h-4 text-emerald-600" /> Completed
-          </div>
-          <div className="text-2xl font-bold text-neutral-900 dark:text-[#eff1f6]">
-            {pastContests.length}
-          </div>
-          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Past assessments</div>
-        </Card>
-
-        <Card className="p-4 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-[#383838]">
-          <div className="flex items-center gap-2 text-neutral-500 dark:text-neutral-400 text-xs font-semibold mb-1">
-            <Shield className="w-4 h-4 text-indigo-500" /> Integrity Score
-          </div>
-          <div className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">
-            100%
-          </div>
-          <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">Zero cheat tolerance</div>
-        </Card>
+      {/* Metrics Row — 0px hairline grid, mono numbers */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
+        <div className="p-4">
+          <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Live</div>
+          <div className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">{liveContests.length}</div>
+        </div>
+        <div className="p-4">
+          <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Upcoming</div>
+          <div className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">{upcomingContests.length}</div>
+        </div>
+        <div className="p-4">
+          <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Completed</div>
+          <div className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">{pastContests.length}</div>
+        </div>
+        <div className="p-4">
+          <div className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Integrity</div>
+          <div className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">100%</div>
+        </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-neutral-200 dark:border-[#383838] pb-1">
+      <div className="flex items-center gap-1 border-b border-[var(--border)]">
         <button
           onClick={() => setActiveTab('live')}
-          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+          className={`px-4 py-2 font-mono text-[11px] uppercase tracking-wider transition-colors cursor-pointer border-b-2 ${
             activeTab === 'live'
-              ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
-              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+              ? 'border-[var(--text)] text-[var(--text)] font-bold'
+              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
           }`}
         >
-          Live Assessments ({liveContests.length})
+          Live ({liveContests.length})
         </button>
         <button
           onClick={() => setActiveTab('upcoming')}
-          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+          className={`px-4 py-2 font-mono text-[11px] uppercase tracking-wider transition-colors cursor-pointer border-b-2 ${
             activeTab === 'upcoming'
-              ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
-              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+              ? 'border-[var(--text)] text-[var(--text)] font-bold'
+              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
           }`}
         >
           Upcoming ({upcomingContests.length})
         </button>
         <button
           onClick={() => setActiveTab('ended')}
-          className={`px-4 py-2 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+          className={`px-4 py-2 font-mono text-[11px] uppercase tracking-wider transition-colors cursor-pointer border-b-2 ${
             activeTab === 'ended'
-              ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
-              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+              ? 'border-[var(--text)] text-[var(--text)] font-bold'
+              : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
           }`}
         >
-          Past Rounds ({pastContests.length})
+          Past ({pastContests.length})
         </button>
       </div>
 
       {/* Contests List */}
       <div className="space-y-4">
         {displayedContests.length === 0 ? (
-          <div className="text-center py-12 px-4 rounded-2xl border border-dashed border-neutral-300 dark:border-[#383838] bg-white dark:bg-[#202020]">
-            <Trophy className="w-10 h-10 text-neutral-400 mx-auto mb-3" />
-            <h3 className="font-bold text-neutral-800 dark:text-[#eff1f6] text-base">
+          <div className="text-center py-12 px-4 border border-dashed border-[var(--border-strong)] bg-[var(--surface)]">
+            <Trophy className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-3" />
+            <h3 className="font-display uppercase text-[var(--text)] text-base">
               {activeTab === 'live'
-                ? 'No Live Assessments Active Right Now'
+                ? 'No Live Assessments Active'
                 : activeTab === 'upcoming'
-                ? 'No Assessments Scheduled Yet'
+                ? 'No Assessments Scheduled'
                 : 'No Completed Assessments'}
             </h3>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm mx-auto">
+            <p className="text-xs text-[var(--text-muted)] mt-1 max-w-sm mx-auto">
               Launch an Online Assessment with 2 visible + 10 hidden test cases and strict 100-point scoring.
             </p>
             {activeTab === 'live' && (
               <Button
+                variant="outline"
                 onClick={() => {
                   handleSelectPreset(OA_PRESETS[1]);
                   const now = new Date();
@@ -2527,7 +2509,7 @@ export default function ContestsPage() {
                   setBufferMinutes(10);
                   setShowHostContestModal(true);
                 }}
-                className="mt-4 bg-[var(--text)] hover:opacity-90 text-[var(--bg)] text-xs font-semibold"
+                className="mt-4 bg-[var(--text)] hover:opacity-90 text-[var(--bg)] border-[var(--text)] text-xs font-semibold"
                 icon={<Plus className="w-3.5 h-3.5" />}
               >
                 Create Assessment

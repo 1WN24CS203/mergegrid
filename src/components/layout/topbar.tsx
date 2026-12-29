@@ -51,7 +51,7 @@ export function Topbar() {
       </button>
 
       {/* Page title */}
-      <h1 className="text-base font-semibold text-[var(--text)] truncate">{title}</h1>
+      <span className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text)] truncate">{title}</span>
 
       {/* Spacer */}
       <div className="flex-1" />
