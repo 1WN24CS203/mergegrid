@@ -150,17 +150,32 @@ export default function MicroCoursesPage() {
   const [courseScrollRatio, setCourseScrollRatio] = useState(0);
   const courseViewRef = useRef<HTMLDivElement | null>(null);
   const moduleRailRef = useRef<HTMLDivElement | null>(null);
+  const [difficultyFilter, setDifficultyFilter] = useState<'ALL' | 'Easy' | 'Medium' | 'Hard'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'SOLVED' | 'TODO'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [solvedIds, setSolvedIds] = useState<Set<string>>(new Set());
+  const [activeProblem, setActiveProblem] = useState<CourseProblem | null>(null);
+  const [activeGateCourse, setActiveGateCourse] = useState<GateTopicBank | null>(null);
+  const [activeGateSubTopic, setActiveGateSubTopic] = useState<GateSubTopic | null>(null);
+  const [showGateCourseVideo, setShowGateCourseVideo] = useState(false);
+  const [videoProgressMap, setVideoProgressMap] = useState<Record<string, TopicVideoWatchState>>(() =>
+    readAllTopicVideoProgress()
+  );
+  const [approvedSubmissions, setApprovedSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
+  const [mySubmissions, setMySubmissions] = useState<StoredMicroCourseSubmission[]>([]);
+  const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
+  const [activeCbtExam, setActiveCbtExam] = useState<GateCbtExam | null>(null);
 
   // Mixed-direction scroll (courses page ONLY): vertical scroll drives the 3px reading
   // progress bar AND advances the horizontal module card rail proportionally.
   useEffect(() => {
-    if (!selectedCourseSlug || activeProblem || activeGateCourse || activeCbtExam) {
-      setCourseScrollRatio(0);
+    const container = courseViewRef.current;
+    if (!selectedCourseSlug || activeProblem || activeGateCourse || activeCbtExam || !container) {
       return;
     }
 
-    const container = courseViewRef.current;
-    const scrollParent = container?.closest('main') || window;
+    const scrollParent = container.closest('main') || window;
 
     const handleScroll = () => {
       let scrollTop = 0;
@@ -184,30 +199,15 @@ export default function MicroCoursesPage() {
       }
     };
 
-    handleScroll();
+    const raf = requestAnimationFrame(handleScroll);
     scrollParent.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('resize', handleScroll);
     return () => {
+      cancelAnimationFrame(raf);
       scrollParent.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', handleScroll);
     };
   }, [selectedCourseSlug, activeProblem, activeGateCourse, activeCbtExam, selectedModuleId]);
-  const [difficultyFilter, setDifficultyFilter] = useState<'ALL' | 'Easy' | 'Medium' | 'Hard'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'SOLVED' | 'TODO'>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-
-  const [solvedIds, setSolvedIds] = useState<Set<string>>(new Set());
-  const [activeProblem, setActiveProblem] = useState<CourseProblem | null>(null);
-  const [activeGateCourse, setActiveGateCourse] = useState<GateTopicBank | null>(null);
-  const [activeGateSubTopic, setActiveGateSubTopic] = useState<GateSubTopic | null>(null);
-  const [showGateCourseVideo, setShowGateCourseVideo] = useState(false);
-  const [videoProgressMap, setVideoProgressMap] = useState<Record<string, TopicVideoWatchState>>(() =>
-    readAllTopicVideoProgress()
-  );
-  const [approvedSubmissions, setApprovedSubmissions] = useState<StoredMicroCourseSubmission[]>([]);
-  const [mySubmissions, setMySubmissions] = useState<StoredMicroCourseSubmission[]>([]);
-  const [isAddCourseModalOpen, setIsAddCourseModalOpen] = useState(false);
-  const [activeCbtExam, setActiveCbtExam] = useState<GateCbtExam | null>(null);
   const [activeCbtSpec, setActiveCbtSpec] = useState<
     | { kind: 'static'; exam: GateCbtExam }
     | { kind: 'topic'; course: GateTopicBank; limit?: number }
