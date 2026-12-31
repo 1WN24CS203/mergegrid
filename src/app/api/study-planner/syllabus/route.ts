@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { BMSCE_SEM5_CSE_PRESET, PlannerCourse } from '@/lib/study-planner-data';
+import { getSchemeCoursesForSemester } from '@/lib/study-planner-data';
 
 interface SyllabusLookupRequest {
   college?: string;
@@ -7,24 +7,8 @@ interface SyllabusLookupRequest {
   startYear?: number;
   endYear?: number;
   currentSem?: number;
+  creditPattern?: string;
 }
-
-const BMSCE_CSE_BY_SEM: Record<number, PlannerCourse[]> = {
-  3: [
-    { id: 'ds', code: '23CS3PCDSC', name: 'Data Structures & Applications', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Stacks, queues, linked lists, trees, graphs, hashing.', resources: [] },
-    { id: 'ddco', code: '23CS3PCDCO', name: 'Digital Design & Computer Organization', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Combinational/sequential circuits, ALU, pipelining.', resources: [] },
-    { id: 'os', code: '23CS3PCOPS', name: 'Operating Systems', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Processes, scheduling, synchronization, deadlocks, memory.', resources: [] },
-    { id: 'oops', code: '23CS3PCOOP', name: 'Object Oriented Programming with Java', credits: 3, ltp: '2-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Classes, inheritance, interfaces, exceptions, collections.', resources: [] },
-    { id: 'math3', code: '23MA3BSMAT', name: 'Discrete Mathematics & Statistics', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Logic, relations, graph theory, probability distributions.', resources: [] },
-  ],
-  4: [
-    { id: 'ada', code: '23CS4PCADA', name: 'Analysis & Design of Algorithms', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Divide & conquer, greedy, DP, backtracking, NP-completeness.', resources: [] },
-    { id: 'dbms', code: '23CS4PCDBM', name: 'Database Management Systems', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'ER modeling, relational algebra, SQL, normalization, transactions.', resources: [] },
-    { id: 'mc', code: '23CS4PCMIC', name: 'Microcontrollers & Embedded Systems', credits: 3, ltp: '2-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'ARM architecture, interrupts, timers, interfacing.', resources: [] },
-    { id: 'cp4', code: '23BS4AECPP', name: 'Competitive Programming Practice (C/C++)', credits: 1, ltp: '0-0-1', ciePattern: 'Lab (50) + SEE (50)', cie: 0, see: 45, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Pointers, structs, linked lists, OOP & STL drills.', resources: [] },
-  ],
-  5: BMSCE_SEM5_CSE_PRESET,
-};
 
 async function fetchOnlineSyllabusReferences(
   college: string,
@@ -85,33 +69,33 @@ export async function POST(req: Request) {
     );
   }
 
-  const isBmsce = /bms|bmsce/i.test(college);
-  const isCse = /\bcse\b|computer\s*science/i.test(department);
-
   const [onlineReferences] = await Promise.all([
     fetchOnlineSyllabusReferences(college, department, currentSem),
   ]);
 
-  if (isBmsce && isCse && BMSCE_CSE_BY_SEM[currentSem]) {
+  const schemeMatch = getSchemeCoursesForSemester(
+    college,
+    department,
+    currentSem,
+    body.creditPattern
+  );
+
+  if (schemeMatch.found) {
     return NextResponse.json({
       found: true,
-      sourceLabel: `Verified BMSCE ${department.toUpperCase()} Semester ${currentSem} Scheme`,
+      sourceLabel: schemeMatch.label,
       onlineReferences,
-      courses: BMSCE_CSE_BY_SEM[currentSem],
-      message:
-        'Review core subjects and toggle any electives, add missed courses, or remove extras before confirming.',
+      courses: schemeMatch.courses,
+      message: 'Review core subjects and electives below, or add/remove any course.',
     });
   }
 
-  // Honest generic template when college/sem isn't in verified registry and online API doesn't expose raw PDFs
   return NextResponse.json({
     found: false,
-    sourceLabel: onlineReferences.length > 0 ? 'Online Search References Found' : 'Custom Syllabus Entry',
+    sourceLabel: onlineReferences.length > 0 ? 'Online References Found' : 'No Matching Scheme',
     onlineReferences,
     courses: [],
     message:
-      onlineReferences.length > 0
-        ? `Found ${onlineReferences.length} online reference link(s) for ${college} ${department} Sem ${currentSem}. Add your exact courses/electives below and confirm.`
-        : `No structured pre-loaded scheme found for ${college} (${department}, Sem ${currentSem}). Add your semester courses & electives below and confirm.`,
+      'Auto-fetch did not find a structured course table for this college/semester. Copy your previous semester structure, pick a template, or add courses manually.',
   });
 }

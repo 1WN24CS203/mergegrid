@@ -6,10 +6,12 @@ import {
   Calendar,
   Check,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -26,14 +28,17 @@ import {
   computeCumulativeCgpa,
   computeRequiredCurrentSgpa,
   computeSemesterStats,
+  CURRICULUM_TEMPLATES,
   GeneratedPrepSession,
   generatePersonalizedPrepSchedule,
   getGradeForMarks,
+  getSchemeCoursesForSemester,
   optimizeSeeForTargetSgpa,
   parseGradeCardText,
   PastSemesterRecord,
   PersonalBlock,
   PlannerCourse,
+  PrepWeightingMode,
 } from '@/lib/study-planner-data';
 
 const DEFAULT_CONFIG: AcademicProfileConfig = {
@@ -43,51 +48,60 @@ const DEFAULT_CONFIG: AcademicProfileConfig = {
   endYear: 2028,
   currentSem: 5,
   targetCgpa: 9.0,
+  creditPattern: 'CIE (50) + SEE (50)',
   semStartDate: '',
   semEndDate: '',
 };
 
-interface SavedWorkflowState {
+type PlannerTab = 'syllabus' | 'calculator' | 'timetable' | 'grades' | 'advance';
+
+interface SavedPlannerPayload {
   config: AcademicProfileConfig;
-  activeStep: number;
-  unlockedStep: number;
-  syllabusConfirmed: boolean;
+  activeTab: PlannerTab;
   syllabusSourceLabel: string;
   onlineReferences: Array<{ title: string; url: string }>;
   courses: PlannerCourse[];
+  lastSemesterCourses: PlannerCourse[];
   classSlots: ClassSlot[];
   personalBlocks: PersonalBlock[];
   prepSchedule: GeneratedPrepSession[];
+  prepWeighting: PrepWeightingMode;
+  excludedDays: string[];
   pastSemesters: PastSemesterRecord[];
 }
 
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+const GREYED_PREVIEW_ROWS = [
+  { date: 'Day 1', slot: '07:00 – 08:30', code: 'CORE-4CR', name: 'Highest-Credit Core Course', note: '4 cr · Exam proximity' },
+  { date: 'Day 1', slot: '20:00 – 21:30', code: 'CIE-GAP', name: 'Lowest-CIE Subject Drill', note: '3 cr · Free evening slot' },
+  { date: 'Day 2', slot: '17:30 – 19:00', code: 'ELEC-3CR', name: 'Elective Revision Block', note: '3 cr · Outside class hours' },
+];
+
 export default function StudyPlannerPage() {
   const { toast } = useToast();
-  const [storageKey, setStorageKey] = useState('mergegrid_study_workflow_guest');
+  const [storageKey, setStorageKey] = useState('mergegrid_study_ungated_guest');
   const [hydrated, setHydrated] = useState(false);
 
   const [config, setConfig] = useState<AcademicProfileConfig>(DEFAULT_CONFIG);
-  const [activeStep, setActiveStep] = useState<number>(1);
-  const [unlockedStep, setUnlockedStep] = useState<number>(1);
+  const [activeTab, setActiveTab] = useState<PlannerTab>('syllabus');
 
-  // Step 1: Online Syllabus & Confirmation
+  // Courses & Syllabus state (standalone, no forced lock)
   const [fetchingSyllabus, setFetchingSyllabus] = useState(false);
-  const [syllabusConfirmed, setSyllabusConfirmed] = useState(false);
+  const [fetchReturnedEmpty, setFetchReturnedEmpty] = useState(false);
   const [syllabusSourceLabel, setSyllabusSourceLabel] = useState('');
   const [onlineReferences, setOnlineReferences] = useState<Array<{ title: string; url: string }>>([]);
   const [syllabusMessage, setSyllabusMessage] = useState<string | null>(null);
   const [courses, setCourses] = useState<PlannerCourse[]>([]);
-  const [newCourseForm, setNewCourseForm] = useState({
-    code: '',
-    name: '',
-    credits: '3',
-    isElective: false,
-  });
+  const [lastSemesterCourses, setLastSemesterCourses] = useState<PlannerCourse[]>([]);
+  const [newCourseForm, setNewCourseForm] = useState({ code: '', name: '', credits: '3', isElective: false });
 
-  // Step 3: Timetables & Personalized Schedule
+  // Timetables & Personalized Prep Schedule
   const [classSlots, setClassSlots] = useState<ClassSlot[]>([]);
   const [personalBlocks, setPersonalBlocks] = useState<PersonalBlock[]>([]);
   const [prepSchedule, setPrepSchedule] = useState<GeneratedPrepSession[]>([]);
+  const [prepWeighting, setPrepWeighting] = useState<PrepWeightingMode>('balanced');
+  const [excludedDays, setExcludedDays] = useState<string[]>([]);
   const [newClassForm, setNewClassForm] = useState<{
     day: ClassSlot['day'];
     startTime: string;
@@ -101,21 +115,21 @@ export default function StudyPlannerPage() {
     label: string;
   }>({ day: 'Daily', startTime: '19:00', endTime: '20:00', label: '' });
 
-  // Step 5: Previous Semesters Grade Cards + Quick All-Subject View
+  // Past Semesters & Grade Cards (standalone anytime)
   const [pastSemesters, setPastSemesters] = useState<PastSemesterRecord[]>([]);
   const [gradeEntrySem, setGradeEntrySem] = useState<number>(1);
   const [gradeCardText, setGradeCardText] = useState('');
   const [manualPastForm, setManualPastForm] = useState({ sgpa: '', credits: '20' });
   const [quickGradeFilterSem, setQuickGradeFilterSem] = useState<string>('ALL');
 
-  // Inline Focus Timer (Step 6 extra)
+  // Focus timer
   const [pomoSeconds, setPomoSeconds] = useState(25 * 60);
   const [pomoRunning, setPomoRunning] = useState(false);
 
   useEffect(() => {
     let active = true;
     async function init() {
-      let key = 'mergegrid_study_workflow_guest';
+      let key = 'mergegrid_study_ungated_guest';
       let profileCollege = '';
       try {
         const supabase = createClient();
@@ -123,7 +137,7 @@ export default function StudyPlannerPage() {
           data: { user },
         } = await supabase.auth.getUser();
         if (user?.id) {
-          key = `mergegrid_study_workflow_${user.id}`;
+          key = `mergegrid_study_ungated_${user.id}`;
           const { data: prof } = await supabase
             .from('profiles')
             .select('college')
@@ -140,7 +154,7 @@ export default function StudyPlannerPage() {
       try {
         const raw = localStorage.getItem(key);
         if (raw) {
-          const parsed = JSON.parse(raw) as Partial<SavedWorkflowState>;
+          const parsed = JSON.parse(raw) as Partial<SavedPlannerPayload>;
           if (parsed.config) {
             setConfig({
               ...DEFAULT_CONFIG,
@@ -150,21 +164,22 @@ export default function StudyPlannerPage() {
           } else if (profileCollege) {
             setConfig((p) => ({ ...p, college: profileCollege }));
           }
-          if (typeof parsed.activeStep === 'number') setActiveStep(parsed.activeStep);
-          if (typeof parsed.unlockedStep === 'number') setUnlockedStep(parsed.unlockedStep);
-          if (typeof parsed.syllabusConfirmed === 'boolean') setSyllabusConfirmed(parsed.syllabusConfirmed);
+          if (parsed.activeTab) setActiveTab(parsed.activeTab);
           if (typeof parsed.syllabusSourceLabel === 'string') setSyllabusSourceLabel(parsed.syllabusSourceLabel);
           if (Array.isArray(parsed.onlineReferences)) setOnlineReferences(parsed.onlineReferences);
           if (Array.isArray(parsed.courses)) setCourses(parsed.courses);
+          if (Array.isArray(parsed.lastSemesterCourses)) setLastSemesterCourses(parsed.lastSemesterCourses);
           if (Array.isArray(parsed.classSlots)) setClassSlots(parsed.classSlots);
           if (Array.isArray(parsed.personalBlocks)) setPersonalBlocks(parsed.personalBlocks);
           if (Array.isArray(parsed.prepSchedule)) setPrepSchedule(parsed.prepSchedule);
+          if (parsed.prepWeighting) setPrepWeighting(parsed.prepWeighting);
+          if (Array.isArray(parsed.excludedDays)) setExcludedDays(parsed.excludedDays);
           if (Array.isArray(parsed.pastSemesters)) setPastSemesters(parsed.pastSemesters);
         } else if (profileCollege) {
           setConfig((p) => ({ ...p, college: profileCollege }));
         }
       } catch {
-        // Ignore malformed storage
+        // Ignore malformed cache
       }
       setHydrated(true);
     }
@@ -177,17 +192,18 @@ export default function StudyPlannerPage() {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      const payload: SavedWorkflowState = {
+      const payload: SavedPlannerPayload = {
         config,
-        activeStep,
-        unlockedStep,
-        syllabusConfirmed,
+        activeTab,
         syllabusSourceLabel,
         onlineReferences,
         courses,
+        lastSemesterCourses,
         classSlots,
         personalBlocks,
         prepSchedule,
+        prepWeighting,
+        excludedDays,
         pastSemesters,
       };
       localStorage.setItem(storageKey, JSON.stringify(payload));
@@ -198,15 +214,16 @@ export default function StudyPlannerPage() {
     hydrated,
     storageKey,
     config,
-    activeStep,
-    unlockedStep,
-    syllabusConfirmed,
+    activeTab,
     syllabusSourceLabel,
     onlineReferences,
     courses,
+    lastSemesterCourses,
     classSlots,
     personalBlocks,
     prepSchedule,
+    prepWeighting,
+    excludedDays,
     pastSemesters,
   ]);
 
@@ -243,7 +260,16 @@ export default function StudyPlannerPage() {
     [config.targetCgpa, cgpaStats.prevWeightedPoints, cgpaStats.prevCredits, semStats.totalCredits]
   );
 
-  // Exact semester duration calculations
+  // ONLY the generated prep schedule is gated on having both courses and timetable/dates
+  const hasCoursesForSchedule = includedCourses.length > 0;
+  const hasTimetableForSchedule =
+    classSlots.length > 0 ||
+    personalBlocks.length > 0 ||
+    Boolean(config.semStartDate) ||
+    Boolean(config.semEndDate) ||
+    includedCourses.some((c) => Boolean(c.examDate));
+  const prepScheduleUnlocked = hasCoursesForSchedule && hasTimetableForSchedule;
+
   const semesterDuration = useMemo(() => {
     if (!config.semStartDate || !config.semEndDate) return null;
     const startMs = Date.parse(`${config.semStartDate}T00:00:00`);
@@ -252,11 +278,9 @@ export default function StudyPlannerPage() {
     const totalDays = Math.ceil((endMs - startMs) / 86400000);
     const nowMs = Date.now();
     const daysRemaining = Math.max(0, Math.ceil((endMs - nowMs) / 86400000));
-    const hasEnded = nowMs > endMs;
-    return { totalDays, daysRemaining, weeks: Math.ceil(totalDays / 7), hasEnded };
+    return { totalDays, daysRemaining, weeks: Math.ceil(totalDays / 7), hasEnded: nowMs > endMs };
   }, [config.semStartDate, config.semEndDate]);
 
-  // All-subject grade quick view across all past semesters + current simulated semester
   const allSubjectGrades = useMemo(() => {
     const rows: Array<{
       semester: number;
@@ -264,7 +288,6 @@ export default function StudyPlannerPage() {
       name: string;
       credits: number;
       grade: string;
-      gp: number;
       isCurrent: boolean;
     }> = [];
 
@@ -277,7 +300,6 @@ export default function StudyPlannerPage() {
             name: sub.name,
             credits: sub.credits,
             grade: sub.grade,
-            gp: sub.gp,
             isCurrent: false,
           });
         }
@@ -288,7 +310,6 @@ export default function StudyPlannerPage() {
           name: `Semester ${sem.semester} Aggregate`,
           credits: sem.credits,
           grade: sem.sgpa.toFixed(2),
-          gp: sem.sgpa,
           isCurrent: false,
         });
       }
@@ -302,7 +323,6 @@ export default function StudyPlannerPage() {
         name: c.name,
         credits: c.credits,
         grade: `${g.letter} (Sim)`,
-        gp: g.gp,
         isCurrent: true,
       });
     }
@@ -311,15 +331,15 @@ export default function StudyPlannerPage() {
     return rows.filter((r) => String(r.semester) === quickGradeFilterSem);
   }, [pastSemesters, includedCourses, config.currentSem, quickGradeFilterSem]);
 
-  // Step 1: Fetch syllabus from online API
   const handleFetchOnlineSyllabus = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!config.college.trim() || !config.department.trim()) {
-      toast({ type: 'error', title: 'Enter your college name and department first' });
+      toast({ type: 'error', title: 'Enter college name and department first' });
       return;
     }
 
     setFetchingSyllabus(true);
+    setFetchReturnedEmpty(false);
     setSyllabusMessage(null);
     try {
       const res = await fetch('/api/study-planner/syllabus', {
@@ -331,11 +351,13 @@ export default function StudyPlannerPage() {
           startYear: config.startYear,
           endYear: config.endYear,
           currentSem: config.currentSem,
+          creditPattern: config.creditPattern,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        toast({ type: 'error', title: 'Syllabus lookup failed', message: data?.error });
+        setFetchReturnedEmpty(true);
+        setSyllabusMessage(data?.error || 'Auto-fetch failed. Copy last semester or pick a template below.');
         return;
       }
 
@@ -345,25 +367,55 @@ export default function StudyPlannerPage() {
 
       if (Array.isArray(data.courses) && data.courses.length > 0) {
         setCourses(data.courses as PlannerCourse[]);
-        setSyllabusConfirmed(false);
-        setUnlockedStep(1);
+        setFetchReturnedEmpty(false);
         toast({
           type: 'success',
           title: `Loaded ${data.courses.length} courses for Sem ${config.currentSem}`,
-          message: 'Confirm electives and any missed/extra courses to unlock Step 2.',
         });
       } else {
-        toast({
-          type: 'info',
-          title: 'Add your courses below',
-          message: data.message || 'No pre-built scheme matched; add your courses and confirm.',
-        });
+        setFetchReturnedEmpty(true);
       }
     } catch {
-      toast({ type: 'error', title: 'Could not reach syllabus lookup endpoint' });
+      setFetchReturnedEmpty(true);
+      setSyllabusMessage('Network error during syllabus lookup. Copy last semester, pick a template, or add manually.');
     } finally {
       setFetchingSyllabus(false);
     }
+  };
+
+  const handleCopyLastSemester = () => {
+    if (lastSemesterCourses.length === 0) {
+      toast({ type: 'info', title: 'No previous semester course list stored yet' });
+      return;
+    }
+    const cloned = lastSemesterCourses.map((c, idx) => ({
+      ...c,
+      id: `copied-${config.currentSem}-${idx}-${Date.now()}`,
+      cie: 0,
+      see: c.credits <= 2 ? 45 : 40,
+      examDate: '',
+      attendedClasses: 0,
+      totalClasses: 0,
+      ciePattern: config.creditPattern || c.ciePattern,
+    }));
+    setCourses(cloned);
+    setFetchReturnedEmpty(false);
+    setSyllabusSourceLabel(`Copied from previous semester (${cloned.length} courses)`);
+    toast({ type: 'success', title: `Copied ${cloned.length} courses from last semester` });
+  };
+
+  const handleApplyTemplate = (templateId: string) => {
+    const tpl = CURRICULUM_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const cloned = tpl.courses.map((c, idx) => ({
+      ...c,
+      id: `${tpl.id}-${idx}-${Date.now()}`,
+      ciePattern: config.creditPattern || c.ciePattern,
+    }));
+    setCourses(cloned);
+    setFetchReturnedEmpty(false);
+    setSyllabusSourceLabel(`Template: ${tpl.label}`);
+    toast({ type: 'success', title: `Applied template: ${tpl.label}` });
   };
 
   const handleAddCustomCourse = (e: React.FormEvent) => {
@@ -376,142 +428,134 @@ export default function StudyPlannerPage() {
       name: newCourseForm.name.trim(),
       credits,
       ltp: `${credits}-0-0`,
-      ciePattern: 'CIE (50) + SEE (50)',
+      ciePattern: config.creditPattern || 'CIE (50) + SEE (50)',
       cie: 0,
-      see: 40,
+      see: credits <= 2 ? 45 : 40,
       isElective: newCourseForm.isElective,
       included: true,
       examDate: '',
       attendedClasses: 0,
       totalClasses: 0,
-      desc: newCourseForm.isElective ? 'Student-confirmed elective' : 'Student-added core course',
+      desc: newCourseForm.isElective ? 'Elective course' : 'Core course',
       resources: [],
     };
     setCourses((prev) => [...prev, item]);
     setNewCourseForm({ code: '', name: '', credits: '3', isElective: false });
-    setSyllabusConfirmed(false);
   };
 
-  const handleConfirmSyllabus = () => {
-    if (includedCourses.length === 0) {
-      toast({ type: 'error', title: 'Include at least one course before continuing' });
-      return;
-    }
-    setSyllabusConfirmed(true);
-    setUnlockedStep((u) => Math.max(u, 2));
-    setActiveStep(2);
-    toast({
-      type: 'success',
-      title: `Syllabus confirmed (${includedCourses.length} courses · ${semStats.totalCredits} credits)`,
-      message: 'Step 2 GPA Calculator is now unlocked.',
-    });
-  };
-
-  // Step 2 -> Unlock Step 3
-  const handleConfirmCalculator = () => {
-    setUnlockedStep((u) => Math.max(u, 3));
-    setActiveStep(3);
-  };
-
-  // Step 3: Personalized schedule + unlock Step 4
-  const handleGeneratePrepSchedule = () => {
-    const generated = generatePersonalizedPrepSchedule(
+  const handleRegenerateWeek = (weekIdx: number) => {
+    const freshWeek = generatePersonalizedPrepSchedule(
       courses,
       config.semStartDate,
       config.semEndDate,
       classSlots,
       personalBlocks,
-      7
+      { weighting: prepWeighting, excludedDays, weekIndex: weekIdx }
     );
-    setPrepSchedule(generated);
+    setPrepSchedule((prev) => {
+      const otherWeeks = prev.filter((s) => s.weekIndex !== weekIdx);
+      const completedKeys = new Set(
+        prev.filter((s) => s.weekIndex === weekIdx && s.done).map((s) => `${s.date}|${s.slot}`)
+      );
+      const mergedWeek = freshWeek.map((s) => ({
+        ...s,
+        done: completedKeys.has(`${s.date}|${s.slot}`),
+      }));
+      return [...otherWeeks, ...mergedWeek].sort((a, b) => a.date.localeCompare(b.date) || a.slot.localeCompare(b.slot));
+    });
     toast({
       type: 'success',
-      title: `Generated ${generated.length} personalized study blocks`,
-      message: 'Scheduled around your class & personal blocks, prioritizing upcoming exams and high-credit courses.',
+      title: `Regenerated Week ${weekIdx + 1} (${freshWeek.length} blocks)`,
+      message: `Weighting: ${prepWeighting}${excludedDays.length ? ` · Excluded: ${excludedDays.join(', ')}` : ''}`,
     });
   };
 
-  const handleConfirmTimetables = () => {
-    setUnlockedStep((u) => Math.max(u, 4));
-    setActiveStep(4);
-  };
-
-  // Step 4: Roll forward semester WITH explicit student permission
   const handleApproveAdvanceSemester = () => {
     const subjectsArchive = includedCourses.map((c) => {
       const g = getGradeForMarks(Math.min(100, c.cie + c.see));
-      return {
-        code: c.code,
-        name: c.name,
-        credits: c.credits,
-        grade: g.letter,
-        gp: g.gp,
-      };
+      return { code: c.code, name: c.name, credits: c.credits, grade: g.letter, gp: g.gp };
     });
 
-    const record: PastSemesterRecord = {
-      semester: config.currentSem,
-      sgpa: Number(semStats.sgpa.toFixed(2)),
-      credits: semStats.totalCredits,
-      completedAt: new Date().toISOString().slice(0, 10),
-      subjects: subjectsArchive,
-    };
-
-    setPastSemesters((prev) =>
-      [...prev.filter((p) => p.semester !== config.currentSem), record].sort(
-        (a, b) => a.semester - b.semester
-      )
-    );
+    if (includedCourses.length > 0) {
+      const record: PastSemesterRecord = {
+        semester: config.currentSem,
+        sgpa: Number(semStats.sgpa.toFixed(2)),
+        credits: semStats.totalCredits,
+        completedAt: new Date().toISOString().slice(0, 10),
+        subjects: subjectsArchive,
+      };
+      setPastSemesters((prev) =>
+        [...prev.filter((p) => p.semester !== config.currentSem), record].sort(
+          (a, b) => a.semester - b.semester
+        )
+      );
+      setLastSemesterCourses(courses);
+    }
 
     const nextSem = Math.min(totalSemesters, config.currentSem + 1);
+    const nextScheme = getSchemeCoursesForSemester(
+      config.college,
+      config.department,
+      nextSem,
+      config.creditPattern
+    );
+
     setConfig((prev) => ({
       ...prev,
       currentSem: nextSem,
       semStartDate: '',
       semEndDate: '',
     }));
-    setCourses([]);
-    setPrepSchedule([]);
-    setSyllabusConfirmed(false);
-    setUnlockedStep(1);
-    setActiveStep(1);
 
+    if (nextScheme.found) {
+      setCourses(nextScheme.courses);
+      setSyllabusSourceLabel(`Auto-prefilled: ${nextScheme.label}`);
+      setFetchReturnedEmpty(false);
+    } else if (courses.length > 0) {
+      // Carry forward credit/course pattern structure from same scheme rather than blanking out
+      setCourses(
+        courses.map((c, idx) => ({
+          ...c,
+          id: `sem${nextSem}-${idx}-${Date.now()}`,
+          cie: 0,
+          see: c.credits <= 2 ? 45 : 40,
+          examDate: '',
+          attendedClasses: 0,
+          totalClasses: 0,
+          ciePattern: config.creditPattern || c.ciePattern,
+        }))
+      );
+      setSyllabusSourceLabel(`Pre-filled from Sem ${config.currentSem} pattern (rename subjects as needed)`);
+    }
+
+    setPrepSchedule([]);
+    setActiveTab('calculator');
     toast({
       type: 'success',
-      title: `Semester ${record.semester} archived (${record.sgpa.toFixed(2)} SGPA)`,
-      message: `Advanced to Semester ${nextSem}. Fetch and confirm your Semester ${nextSem} syllabus in Step 1.`,
+      title: `Advanced to Semester ${nextSem}`,
+      message: nextScheme.found
+        ? `Pre-filled ${nextScheme.courses.length} courses from ${nextScheme.label} with your saved college/department/credit pattern.`
+        : 'Preserved your college, department, and credit pattern into the next semester.',
     });
   };
 
-  // Step 5: Grade card upload/parse + manual entry
   const handleParseGradeCard = () => {
     const parsed = parseGradeCardText(gradeCardText);
     if (parsed.subjects.length === 0) {
       toast({
         type: 'error',
         title: 'Could not parse grade card lines',
-        message: 'Use format: CODE, Subject Name, Credits, Grade (e.g. 23CS3PCDSC, Data Structures, 4, O)',
+        message: 'Format: CODE, Subject Name, Credits, Grade (or Marks)',
       });
       return;
     }
-
-    const record: PastSemesterRecord = {
-      semester: gradeEntrySem,
-      sgpa: parsed.sgpa,
-      credits: parsed.credits,
-      subjects: parsed.subjects,
-    };
-
     setPastSemesters((prev) =>
-      [...prev.filter((p) => p.semester !== gradeEntrySem), record].sort(
+      [...prev.filter((p) => p.semester !== gradeEntrySem), { semester: gradeEntrySem, sgpa: parsed.sgpa, credits: parsed.credits, subjects: parsed.subjects }].sort(
         (a, b) => a.semester - b.semester
       )
     );
     setGradeCardText('');
-    toast({
-      type: 'success',
-      title: `Imported Semester ${gradeEntrySem} (${parsed.subjects.length} subjects · ${parsed.sgpa.toFixed(2)} SGPA)`,
-    });
+    toast({ type: 'success', title: `Imported Sem ${gradeEntrySem} (${parsed.subjects.length} subjects · ${parsed.sgpa.toFixed(2)} SGPA)` });
   };
 
   const handleSaveManualPastSem = (e: React.FormEvent) => {
@@ -523,19 +567,14 @@ export default function StudyPlannerPage() {
         (a, b) => a.semester - b.semester
       )
     );
-    toast({ type: 'success', title: `Saved Semester ${gradeEntrySem} (${sgpa.toFixed(2)} SGPA)` });
+    toast({ type: 'success', title: `Saved Sem ${gradeEntrySem} (${sgpa.toFixed(2)} SGPA)` });
   };
 
   const handleExportRecord = () => {
-    const payload = {
-      config,
-      pastSemesters,
-      currentCourses: includedCourses,
-      currentSemesterStats: semStats,
-      cumulativeCgpa: cgpaStats,
-      exportedAt: new Date().toISOString(),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const blob = new Blob(
+      [JSON.stringify({ config, pastSemesters, currentCourses: includedCourses, currentSemesterStats: semStats, cumulativeCgpa: cgpaStats }, null, 2)],
+      { type: 'application/json' }
+    );
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -544,16 +583,19 @@ export default function StudyPlannerPage() {
     URL.revokeObjectURL(url);
   };
 
-  const coreSteps = [
-    { num: 1, title: 'Setup & Syllabus' },
-    { num: 2, title: 'GPA Calculator' },
-    { num: 3, title: 'Timetables & Prep' },
+  const navTabs: Array<{ id: PlannerTab; label: string; hint: string }> = [
+    { id: 'syllabus', label: 'Syllabus & Courses', hint: `${includedCourses.length} active` },
+    { id: 'calculator', label: 'GPA Calculator', hint: `${semStats.sgpa.toFixed(2)} SGPA` },
+    { id: 'timetable', label: 'Timetables & Prep', hint: prepScheduleUnlocked ? `${prepSchedule.length} blocks` : 'Prep gated' },
+    { id: 'grades', label: 'Grade Cards & CGPA', hint: `${pastSemesters.length} sems` },
+    { id: 'advance', label: 'Advance Semester', hint: `Sem ${config.currentSem}` },
   ];
 
-  const independentTools = [
-    { num: 5, title: 'Past Grades & CGPA', badge: 'Optional' },
-    { num: 4, title: 'Sem Update', badge: 'Independent' },
-  ];
+  const weekIndices = useMemo(() => {
+    const set = new Set(prepSchedule.map((s) => s.weekIndex));
+    if (set.size === 0) return [0];
+    return Array.from(set).sort((a, b) => a - b);
+  }, [prepSchedule]);
 
   return (
     <div className="space-y-6">
@@ -561,13 +603,13 @@ export default function StudyPlannerPage() {
       <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 border-b border-[var(--border)] pb-5">
         <div>
           <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--text-muted)] mb-1">
-            {config.college || 'Academic Setup'} · {config.department || 'Dept'} · {config.startYear}–{config.endYear} · Sem {config.currentSem}/{totalSemesters}
+            {config.college || 'Any College'} · {config.department || 'Dept'} · {config.startYear}–{config.endYear} · Sem {config.currentSem}/{totalSemesters} · {config.creditPattern}
           </p>
           <h1 className="font-display text-2xl sm:text-4xl text-[var(--text)]">
             Study &amp; CGPA Planner
           </h1>
           <p className="text-sm text-[var(--text-muted)] mt-1">
-            Locked step-by-step workflow: confirm syllabus, simulate grades, schedule around timetables, and monitor cumulative CGPA.
+            Every tool works standalone. Only the personalized prep schedule waits for both courses and timetable inputs.
           </p>
         </div>
 
@@ -598,93 +640,38 @@ export default function StudyPlannerPage() {
         </div>
       </div>
 
-      {/* Core Locked 3-Step Flow + Separate Optional Independent Tools */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        <nav
-          aria-label="Core locked study planner steps"
-          className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]"
-        >
-          {coreSteps.map((step) => {
-            const isLocked = step.num > Math.min(3, unlockedStep);
-            const isActive = activeStep === step.num;
-            const isDone = step.num < unlockedStep || (step.num === 1 && syllabusConfirmed);
-            return (
-              <button
-                key={step.num}
-                type="button"
-                disabled={isLocked}
-                onClick={() => {
-                  if (!isLocked) setActiveStep(step.num);
-                }}
-                className={`p-3 text-left transition-colors flex items-center justify-between gap-2 ${
-                  isLocked
-                    ? 'opacity-50 cursor-not-allowed bg-[var(--bg)]'
-                    : isActive
-                    ? 'bg-[var(--text)] text-[var(--bg)] cursor-pointer'
-                    : 'hover:bg-[var(--surface-muted)] cursor-pointer'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className={`font-mono text-[10px] uppercase tracking-wider ${isActive ? 'text-[var(--bg)]/80' : 'text-[var(--text-subtle)]'}`}>
-                    Locked · Step 0{step.num}
-                  </div>
-                  <div className="text-xs font-semibold truncate">{step.title}</div>
-                </div>
-                {isLocked ? (
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                ) : isDone ? (
-                  <Check className="w-3.5 h-3.5 shrink-0" />
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
-
-        <nav
-          aria-label="Optional independent tools"
-          className="lg:col-span-5 grid grid-cols-2 border border-[var(--border)] bg-[var(--surface)] divide-x divide-[var(--border)]"
-        >
-          {independentTools.map((tool) => {
-            const isActive = activeStep === tool.num;
-            return (
-              <button
-                key={tool.num}
-                type="button"
-                onClick={() => setActiveStep(tool.num)}
-                className={`p-3 text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
-                  isActive
-                    ? 'bg-[var(--text)] text-[var(--bg)]'
-                    : 'hover:bg-[var(--surface-muted)]'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className={`font-mono text-[10px] uppercase tracking-wider ${isActive ? 'text-[var(--bg)]/80' : 'text-[var(--text-subtle)]'}`}>
-                    {tool.badge}
-                  </div>
-                  <div className="text-xs font-semibold truncate">{tool.title}</div>
-                </div>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Standalone Workspace Tabs (Zero linear locks) */}
+      <nav aria-label="Study planner sections" className="grid grid-cols-2 sm:grid-cols-5 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
+        {navTabs.map((t) => {
+          const isActive = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`p-3 text-left transition-colors cursor-pointer ${
+                isActive ? 'bg-[var(--text)] text-[var(--bg)]' : 'hover:bg-[var(--surface-muted)]'
+              }`}
+            >
+              <div className={`font-mono text-[10px] uppercase tracking-wider ${isActive ? 'text-[var(--bg)]/80' : 'text-[var(--text-subtle)]'}`}>
+                {t.hint}
+              </div>
+              <div className="text-xs font-semibold truncate">{t.label}</div>
+            </button>
+          );
+        })}
+      </nav>
 
       {/* ============================================================
-          STEP 1: DETAILS + ONLINE SYLLABUS FETCH + CONFIRMATION
+          TAB 1: SYLLABUS & COURSES (STANDALONE)
       ============================================================ */}
-      {activeStep === 1 && (
+      {activeTab === 'syllabus' && (
         <div className="space-y-6">
           <Card className="p-5 border border-[var(--border)] bg-[var(--surface)] space-y-4">
-            <div>
-              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
-                Step 01 · Academic Profile &amp; Syllabus Lookup
-              </p>
-              <h2 className="font-display text-lg uppercase text-[var(--text)] mt-0.5">
-                Enter Academic Details
-              </h2>
-            </div>
-
-            <form onSubmit={handleFetchOnlineSyllabus} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <h2 className="font-display text-lg uppercase text-[var(--text)]">
+              Academic Scheme &amp; Syllabus Fetch
+            </h2>
+            <form onSubmit={handleFetchOnlineSyllabus} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
               <div className="lg:col-span-2">
                 <Input
                   label="College Name"
@@ -701,20 +688,22 @@ export default function StudyPlannerPage() {
                 onChange={(e) => setConfig((p) => ({ ...p, department: e.target.value }))}
                 required
               />
+              <Input
+                label="Credit Pattern"
+                placeholder="CIE (50) + SEE (50)"
+                value={config.creditPattern}
+                onChange={(e) => setConfig((p) => ({ ...p, creditPattern: e.target.value }))}
+              />
               <div className="grid grid-cols-2 gap-2">
                 <Input
-                  label="Start Year"
+                  label="Start Yr"
                   type="number"
-                  min={2018}
-                  max={2035}
                   value={config.startYear}
                   onChange={(e) => setConfig((p) => ({ ...p, startYear: Number(e.target.value) || 2024 }))}
                 />
                 <Input
-                  label="End Year"
+                  label="End Yr"
                   type="number"
-                  min={2020}
-                  max={2040}
                   value={config.endYear}
                   onChange={(e) => setConfig((p) => ({ ...p, endYear: Number(e.target.value) || 2028 }))}
                 />
@@ -723,42 +712,65 @@ export default function StudyPlannerPage() {
                 <label className="block text-sm font-medium text-[var(--text)] mb-1.5">Current Sem</label>
                 <select
                   value={config.currentSem}
-                  onChange={(e) => {
-                    setConfig((p) => ({ ...p, currentSem: Number(e.target.value) || 1 }));
-                    setSyllabusConfirmed(false);
-                  }}
+                  onChange={(e) => setConfig((p) => ({ ...p, currentSem: Number(e.target.value) || 1 }))}
                   className="w-full h-10 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-sm text-[var(--text)] font-mono"
                 >
                   {Array.from({ length: totalSemesters }, (_, i) => i + 1).map((s) => (
-                    <option key={s} value={s}>
-                      Semester {s}
-                    </option>
+                    <option key={s} value={s}>Sem {s}</option>
                   ))}
                 </select>
               </div>
-
-              <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-between gap-3 pt-2">
-                <div className="font-mono text-xs text-[var(--text-muted)]">
-                  {syllabusSourceLabel ? `Source: ${syllabusSourceLabel}` : 'Click Fetch Online Syllabus to load core subjects & electives.'}
-                </div>
+              <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-3 pt-2">
+                <span className="font-mono text-xs text-[var(--text-muted)]">
+                  {syllabusSourceLabel ? `Active source: ${syllabusSourceLabel}` : 'College, department, and credit pattern persist across semester advances.'}
+                </span>
                 <Button type="submit" variant="primary" loading={fetchingSyllabus} icon={<Search className="w-3.5 h-3.5" />}>
-                  {fetchingSyllabus ? 'Fetching Syllabus...' : 'Fetch Online Syllabus'}
+                  {fetchingSyllabus ? 'Fetching...' : 'Fetch Online Syllabus'}
                 </Button>
               </div>
             </form>
 
-            {syllabusMessage && (
-              <div className="p-3 border border-[var(--border)] bg-[var(--bg)] text-xs text-[var(--text-muted)] space-y-2">
-                <p>{syllabusMessage}</p>
+            {/* Fallback Recovery Bar: Copy Last Sem + Template Picker */}
+            {(fetchReturnedEmpty || courses.length === 0) && (
+              <div className="p-4 border border-[var(--border-strong)] bg-[var(--bg)] space-y-3">
+                <p className="text-xs text-[var(--text)] font-medium">
+                  {syllabusMessage || 'Quick-start your course list with one click before falling back to manual entry:'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {lastSemesterCourses.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleCopyLastSemester}
+                      className="bg-[var(--text)] text-[var(--bg)] border-[var(--text)]"
+                      icon={<Copy className="w-3.5 h-3.5" />}
+                    >
+                      Copy Last Semester&apos;s Course List ({lastSemesterCourses.length})
+                    </Button>
+                  )}
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (e.target.value) handleApplyTemplate(e.target.value);
+                    }}
+                    className="h-8 px-3 font-mono text-xs border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] rounded-[6px]"
+                  >
+                    <option value="">Pick a curriculum template…</option>
+                    {CURRICULUM_TEMPLATES.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>{tpl.label}</option>
+                    ))}
+                  </select>
+                </div>
                 {onlineReferences.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2 pt-1">
                     {onlineReferences.map((ref) => (
                       <a
                         key={ref.url}
                         href={ref.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-1 border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-muted)]"
+                        className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-1 border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
                       >
                         {ref.title} <ExternalLink className="w-3 h-3" />
                       </a>
@@ -769,17 +781,25 @@ export default function StudyPlannerPage() {
             )}
           </Card>
 
-          {/* Confirm Electives, Missing Courses, or Extras */}
+          {/* Courses list + manual add */}
           <Card className="p-5 border border-[var(--border)] bg-[var(--surface)] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display text-base uppercase text-[var(--text)]">
-                  Confirm Semester {config.currentSem} Courses &amp; Electives ({includedCourses.length} selected · {semStats.totalCredits} credits)
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Toggle electives, add any missed subject, or remove extras before unlocking the calculator.
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display text-base uppercase text-[var(--text)]">
+                Semester {config.currentSem} Courses ({includedCourses.length} included · {semStats.totalCredits} cr)
+              </h3>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) handleApplyTemplate(e.target.value);
+                  e.target.value = '';
+                }}
+                className="h-8 px-2.5 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)] rounded-[6px]"
+              >
+                <option value="">Switch / Load Template…</option>
+                {CURRICULUM_TEMPLATES.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>{tpl.label}</option>
+                ))}
+              </select>
             </div>
 
             {courses.length > 0 && (
@@ -790,12 +810,9 @@ export default function StudyPlannerPage() {
                       <input
                         type="checkbox"
                         checked={c.included}
-                        onChange={(e) => {
-                          setCourses((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, included: e.target.checked } : item))
-                          );
-                          setSyllabusConfirmed(false);
-                        }}
+                        onChange={(e) =>
+                          setCourses((prev) => prev.map((item, i) => (i === idx ? { ...item, included: e.target.checked } : item)))
+                        }
                         className="w-4 h-4 accent-[var(--text)]"
                       />
                       <div className="min-w-0">
@@ -808,19 +825,13 @@ export default function StudyPlannerPage() {
                             </span>
                           )}
                         </div>
-                        <div className="font-mono text-[11px] text-[var(--text-subtle)]">
-                          {c.credits} credits · {c.ciePattern}
-                        </div>
+                        <div className="font-mono text-[11px] text-[var(--text-subtle)]">{c.credits} cr · {c.ciePattern}</div>
                       </div>
                     </label>
                     <button
                       type="button"
-                      onClick={() => {
-                        setCourses((prev) => prev.filter((_, i) => i !== idx));
-                        setSyllabusConfirmed(false);
-                      }}
+                      onClick={() => setCourses((prev) => prev.filter((_, i) => i !== idx))}
                       className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] p-1 cursor-pointer"
-                      title="Remove extra course"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -829,306 +840,211 @@ export default function StudyPlannerPage() {
               </div>
             )}
 
-            {/* Add missed / extra course */}
             <form onSubmit={handleAddCustomCourse} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end pt-2 border-t border-[var(--border)]">
-              <Input
-                label="Missed Course Code"
-                placeholder="23CS5PE..."
-                value={newCourseForm.code}
-                onChange={(e) => setNewCourseForm((p) => ({ ...p, code: e.target.value }))}
-              />
+              <Input label="Course Code" placeholder="23CS5PE..." value={newCourseForm.code} onChange={(e) => setNewCourseForm((p) => ({ ...p, code: e.target.value }))} />
               <div className="sm:col-span-2">
-                <Input
-                  label="Course Title"
-                  placeholder="Cloud Computing (Elective)"
-                  value={newCourseForm.name}
-                  onChange={(e) => setNewCourseForm((p) => ({ ...p, name: e.target.value }))}
-                />
+                <Input label="Course Title" placeholder="Cloud Computing" value={newCourseForm.name} onChange={(e) => setNewCourseForm((p) => ({ ...p, name: e.target.value }))} />
               </div>
-              <Input
-                label="Credits"
-                type="number"
-                min={1}
-                max={10}
-                value={newCourseForm.credits}
-                onChange={(e) => setNewCourseForm((p) => ({ ...p, credits: e.target.value }))}
-              />
+              <Input label="Credits" type="number" min={1} max={10} value={newCourseForm.credits} onChange={(e) => setNewCourseForm((p) => ({ ...p, credits: e.target.value }))} />
               <div className="flex items-center gap-2">
                 <label className="flex items-center gap-1.5 text-xs font-mono text-[var(--text-muted)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={newCourseForm.isElective}
-                    onChange={(e) => setNewCourseForm((p) => ({ ...p, isElective: e.target.checked }))}
-                    className="accent-[var(--text)]"
-                  />
+                  <input type="checkbox" checked={newCourseForm.isElective} onChange={(e) => setNewCourseForm((p) => ({ ...p, isElective: e.target.checked }))} className="accent-[var(--text)]" />
                   Elective
                 </label>
-                <Button type="submit" variant="outline" size="sm" icon={<Plus className="w-3.5 h-3.5" />}>
-                  Add
-                </Button>
+                <Button type="submit" variant="outline" size="sm" icon={<Plus className="w-3.5 h-3.5" />}>Add</Button>
               </div>
             </form>
-
-            <div className="flex justify-end pt-2 border-t border-[var(--border)]">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleConfirmSyllabus}
-                disabled={includedCourses.length === 0}
-                className="bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-bold"
-                icon={<ArrowRight className="w-4 h-4" />}
-              >
-                Confirm Syllabus &amp; Unlock Step 2
-              </Button>
-            </div>
           </Card>
         </div>
       )}
 
       {/* ============================================================
-          STEP 2: DYNAMIC GPA CALCULATOR (FROM CONFIRMED SYLLABUS)
+          TAB 2: GPA CALCULATOR (STANDALONE — ZERO PRIOR LOCKS)
       ============================================================ */}
-      {activeStep === 2 && (
+      {activeTab === 'calculator' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
-            <div className="p-4">
-              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Sem {config.currentSem} Credits</p>
-              <p className="font-mono text-2xl font-bold text-[var(--text)] mt-1">{semStats.totalCredits}</p>
-            </div>
-            <div className="p-4">
-              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Simulated SGPA</p>
-              <p className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">{semStats.sgpa.toFixed(2)}</p>
-            </div>
-            <div className="p-4">
-              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Credit Points</p>
-              <p className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">
-                {semStats.totalCreditPoints} / {semStats.totalCredits * 10}
+          {includedCourses.length === 0 ? (
+            <Card className="p-6 border border-[var(--border)] bg-[var(--surface)] space-y-4">
+              <h2 className="font-display text-lg uppercase text-[var(--text)]">Standalone GPA Calculator</h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Load any curriculum template or add a course right here — no syllabus fetch required.
               </p>
-            </div>
-            <div className="p-4">
-              <label className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Target CGPA</label>
-              <input
-                type="number"
-                step="0.05"
-                min={4}
-                max={10}
-                value={config.targetCgpa}
-                onChange={(e) => setConfig((p) => ({ ...p, targetCgpa: Number(e.target.value) || 9 }))}
-                className="mt-1 w-24 font-mono text-xl font-bold bg-[var(--bg)] border border-[var(--border-strong)] px-2 py-0.5 text-[var(--text)]"
-              />
-            </div>
-          </div>
+              <div className="flex flex-wrap gap-2">
+                {CURRICULUM_TEMPLATES.map((tpl) => (
+                  <Button key={tpl.id} size="sm" variant="outline" onClick={() => handleApplyTemplate(tpl.id)}>
+                    {tpl.label}
+                  </Button>
+                ))}
+              </div>
+              <form onSubmit={handleAddCustomCourse} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-[var(--border)]">
+                <Input label="Code" placeholder="CS101" value={newCourseForm.code} onChange={(e) => setNewCourseForm((p) => ({ ...p, code: e.target.value }))} required />
+                <Input label="Course Name" placeholder="Algorithms" value={newCourseForm.name} onChange={(e) => setNewCourseForm((p) => ({ ...p, name: e.target.value }))} required />
+                <Input label="Credits" type="number" min={1} max={10} value={newCourseForm.credits} onChange={(e) => setNewCourseForm((p) => ({ ...p, credits: e.target.value }))} required />
+                <Button type="submit" variant="primary" size="md">Add Course</Button>
+              </form>
+            </Card>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
+                <div className="p-4">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Credits</p>
+                  <p className="font-mono text-2xl font-bold text-[var(--text)] mt-1">{semStats.totalCredits}</p>
+                </div>
+                <div className="p-4">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Sem {config.currentSem} SGPA</p>
+                  <p className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">{semStats.sgpa.toFixed(2)}</p>
+                </div>
+                <div className="p-4">
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Projected CGPA</p>
+                  <p className="font-mono text-2xl font-bold text-[var(--text)] mt-1 tabular-nums">
+                    {cgpaStats.combinedCredits > 0 ? cgpaStats.projectedCgpa.toFixed(2) : '—'}
+                  </p>
+                </div>
+                <div className="p-4">
+                  <label className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Target CGPA</label>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min={4}
+                    max={10}
+                    value={config.targetCgpa}
+                    onChange={(e) => setConfig((p) => ({ ...p, targetCgpa: Number(e.target.value) || 9 }))}
+                    className="mt-1 w-24 font-mono text-xl font-bold bg-[var(--bg)] border border-[var(--border-strong)] px-2 py-0.5 text-[var(--text)]"
+                  />
+                </div>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setCourses((prev) => prev.map((c) => ({ ...c, cie: 0 })))}
-              icon={<RotateCcw className="w-3.5 h-3.5" />}
-            >
-              Reset CIE
-            </Button>
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Single --accent CTA */}
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => {
-                  const target = requiredSgpa !== null ? Math.min(10, Math.max(semStats.sgpa, requiredSgpa)) : config.targetCgpa;
-                  setCourses(optimizeSeeForTargetSgpa(courses, target));
-                }}
-              >
-                Optimize SEE for Target
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleConfirmCalculator}
-                className="bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-bold"
-                icon={<ArrowRight className="w-3.5 h-3.5" />}
-              >
-                Unlock Step 3: Timetables
-              </Button>
-            </div>
-          </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button size="sm" variant="ghost" onClick={() => setCourses((prev) => prev.map((c) => ({ ...c, cie: 0 })))} icon={<RotateCcw className="w-3.5 h-3.5" />}>
+                  Reset CIE
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    const target = requiredSgpa !== null ? Math.min(10, Math.max(semStats.sgpa, requiredSgpa)) : config.targetCgpa;
+                    setCourses(optimizeSeeForTargetSgpa(courses, target));
+                  }}
+                >
+                  Optimize SEE for {config.targetCgpa.toFixed(2)} Target
+                </Button>
+              </div>
 
-          <Card padding="none" className="overflow-hidden border border-[var(--border)] bg-[var(--surface)]">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] table-fixed text-left text-xs border-collapse">
-                <thead className="bg-[var(--bg)] border-b border-[var(--border)] font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                  <tr>
-                    <th className="py-2.5 px-3">Confirmed Course</th>
-                    <th className="py-2.5 px-3 w-24 text-center">CIE (0–50)</th>
-                    <th className="py-2.5 px-3 w-48">SEE (0–50)</th>
-                    <th className="py-2.5 px-3 w-16 text-right">Total</th>
-                    <th className="py-2.5 px-3 w-24 text-center">Grade</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {includedCourses.map((c) => {
-                    const total = Math.min(100, c.cie + c.see);
-                    const g = getGradeForMarks(total);
-                    const pillCls =
-                      g.tier === 'high'
-                        ? 'bg-[var(--diff-easy-bg)] text-[var(--diff-easy)] border-[var(--diff-easy-border)]'
-                        : g.tier === 'mid'
-                        ? 'bg-[var(--diff-medium-bg)] text-[var(--diff-medium)] border-[var(--diff-medium-border)]'
-                        : 'bg-[var(--diff-hard-bg)] text-[var(--diff-hard)] border-[var(--diff-hard-border)]';
-                    return (
-                      <tr key={c.id} className="hover:bg-[var(--surface-muted)]/50">
-                        <td className="py-2.5 px-3">
-                          <div className="font-mono text-[10px] text-[var(--text-subtle)]">
-                            {c.code} · {c.credits} cr{c.isElective ? ' · Elective' : ''}
-                          </div>
-                          <div className="font-semibold text-sm text-[var(--text)] truncate">{c.name}</div>
-                        </td>
-                        <td className="py-2.5 px-3 text-center">
-                          <input
-                            type="number"
-                            min={0}
-                            max={50}
-                            value={c.cie}
-                            onChange={(e) => {
-                              const val = Math.min(50, Math.max(0, Number(e.target.value) || 0));
-                              setCourses((prev) => prev.map((x) => (x.id === c.id ? { ...x, cie: val } : x)));
-                            }}
-                            className="w-14 h-8 text-center font-mono font-bold border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)] rounded-[6px]"
-                          />
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="range"
-                              min={0}
-                              max={50}
-                              value={c.see}
-                              onChange={(e) => {
-                                const val = Math.min(50, Math.max(0, Number(e.target.value) || 0));
-                                setCourses((prev) => prev.map((x) => (x.id === c.id ? { ...x, see: val } : x)));
-                              }}
-                              className="flex-1 accent-[var(--text)] cursor-pointer"
-                            />
-                            <span className="font-mono font-bold w-6 text-right text-[var(--text)] tabular-nums">{c.see}</span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold text-[var(--text)] tabular-nums">{total}</td>
-                        <td className="py-2.5 px-3 text-center">
-                          <span className={`inline-block font-mono text-[11px] font-bold px-2 py-0.5 border ${pillCls}`}>
-                            {g.letter} ({g.gp})
-                          </span>
-                        </td>
+              <Card padding="none" className="overflow-hidden border border-[var(--border)] bg-[var(--surface)]">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] table-fixed text-left text-xs border-collapse">
+                    <thead className="bg-[var(--bg)] border-b border-[var(--border)] font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                      <tr>
+                        <th className="py-2.5 px-3">Course</th>
+                        <th className="py-2.5 px-3 w-24 text-center">CIE (0–50)</th>
+                        <th className="py-2.5 px-3 w-48">SEE (0–50)</th>
+                        <th className="py-2.5 px-3 w-16 text-right">Total</th>
+                        <th className="py-2.5 px-3 w-24 text-center">Grade</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Card>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)]">
+                      {includedCourses.map((c) => {
+                        const total = Math.min(100, c.cie + c.see);
+                        const g = getGradeForMarks(total);
+                        const pillCls =
+                          g.tier === 'high'
+                            ? 'bg-[var(--diff-easy-bg)] text-[var(--diff-easy)] border-[var(--diff-easy-border)]'
+                            : g.tier === 'mid'
+                            ? 'bg-[var(--diff-medium-bg)] text-[var(--diff-medium)] border-[var(--diff-medium-border)]'
+                            : 'bg-[var(--diff-hard-bg)] text-[var(--diff-hard)] border-[var(--diff-hard-border)]';
+                        return (
+                          <tr key={c.id} className="hover:bg-[var(--surface-muted)]/50">
+                            <td className="py-2.5 px-3">
+                              <div className="font-mono text-[10px] text-[var(--text-subtle)]">{c.code} · {c.credits} cr</div>
+                              <div className="font-semibold text-sm text-[var(--text)] truncate">{c.name}</div>
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <input
+                                type="number"
+                                min={0}
+                                max={50}
+                                value={c.cie}
+                                onChange={(e) => {
+                                  const val = Math.min(50, Math.max(0, Number(e.target.value) || 0));
+                                  setCourses((prev) => prev.map((x) => (x.id === c.id ? { ...x, cie: val } : x)));
+                                }}
+                                className="w-14 h-8 text-center font-mono font-bold border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)] rounded-[6px]"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={50}
+                                  value={c.see}
+                                  onChange={(e) => {
+                                    const val = Math.min(50, Math.max(0, Number(e.target.value) || 0));
+                                    setCourses((prev) => prev.map((x) => (x.id === c.id ? { ...x, see: val } : x)));
+                                  }}
+                                  className="flex-1 accent-[var(--text)] cursor-pointer"
+                                />
+                                <span className="font-mono font-bold w-6 text-right text-[var(--text)] tabular-nums">{c.see}</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-[var(--text)] tabular-nums">{total}</td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span className={`inline-block font-mono text-[11px] font-bold px-2 py-0.5 border ${pillCls}`}>
+                                {g.letter} ({g.gp})
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            </>
+          )}
         </div>
       )}
 
       {/* ============================================================
-          STEP 3: EXAM, CLASS & PERSONAL TIMETABLES + SCHEDULE GENERATOR
+          TAB 3: TIMETABLES (STANDALONE) + PREP SCHEDULE (ONLY THIS GATED)
       ============================================================ */}
-      {activeStep === 3 && (
+      {activeTab === 'timetable' && (
         <div className="space-y-6">
-          {/* Exact Semester Duration & Exam Dates */}
+          {/* Semester & Exam Dates (standalone) */}
           <Card className="p-5 border border-[var(--border)] bg-[var(--surface)] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
-                  Exact Semester Duration
-                </p>
-                <h2 className="font-display text-lg uppercase text-[var(--text)]">
-                  Semester &amp; Exam Dates
-                </h2>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg uppercase text-[var(--text)]">Semester &amp; Exam Dates</h2>
               {semesterDuration && (
                 <div className="font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 text-[var(--text)]">
                   <Calendar className="w-3.5 h-3.5 inline mr-1.5" />
-                  {semesterDuration.totalDays} days total ({semesterDuration.weeks} weeks) ·{' '}
-                  <strong>{semesterDuration.daysRemaining} days left</strong>
+                  {semesterDuration.totalDays}d total · <strong>{semesterDuration.daysRemaining}d left</strong>
                 </div>
               )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Input
-                label="Semester Start Date"
-                type="date"
-                value={config.semStartDate}
-                onChange={(e) => setConfig((p) => ({ ...p, semStartDate: e.target.value }))}
-              />
-              <Input
-                label="Last Exam / Semester End Date"
-                type="date"
-                value={config.semEndDate}
-                onChange={(e) => setConfig((p) => ({ ...p, semEndDate: e.target.value }))}
-              />
+              <Input label="Semester Start Date" type="date" value={config.semStartDate} onChange={(e) => setConfig((p) => ({ ...p, semStartDate: e.target.value }))} />
+              <Input label="Last Exam / Semester End Date" type="date" value={config.semEndDate} onChange={(e) => setConfig((p) => ({ ...p, semEndDate: e.target.value }))} />
             </div>
 
-            <div className="border-t border-[var(--border)] pt-3">
-              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                Per-Course Exam Dates &amp; Attendance Tracker (75% Minimum)
-              </p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {includedCourses.map((c) => {
-                  const pct = c.totalClasses > 0 ? Math.round((c.attendedClasses / c.totalClasses) * 100) : 100;
-                  return (
-                    <div key={c.id} className="p-2.5 border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="min-w-0">
-                        <span className="font-mono font-bold text-[var(--text)]">{c.code}</span>
-                        <span className="text-[var(--text-muted)] ml-1.5 truncate">{c.name}</span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <input
-                          type="date"
-                          value={c.examDate}
-                          aria-label={`${c.code} exam date`}
-                          onChange={(e) =>
-                            setCourses((prev) =>
-                              prev.map((x) => (x.id === c.id ? { ...x, examDate: e.target.value } : x))
-                            )
-                          }
-                          className="h-7 px-1.5 font-mono text-[11px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)]"
-                        />
-                        <input
-                          type="number"
-                          min={0}
-                          placeholder="Att"
-                          value={c.attendedClasses || ''}
-                          onChange={(e) =>
-                            setCourses((prev) =>
-                              prev.map((x) => (x.id === c.id ? { ...x, attendedClasses: Number(e.target.value) || 0 } : x))
-                            )
-                          }
-                          className="w-12 h-7 px-1 font-mono text-[11px] text-center border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)]"
-                        />
-                        <span className="font-mono text-[10px] text-[var(--text-subtle)]">/</span>
-                        <input
-                          type="number"
-                          min={0}
-                          placeholder="Tot"
-                          value={c.totalClasses || ''}
-                          onChange={(e) =>
-                            setCourses((prev) =>
-                              prev.map((x) => (x.id === c.id ? { ...x, totalClasses: Number(e.target.value) || 0 } : x))
-                            )
-                          }
-                          className="w-12 h-7 px-1 font-mono text-[11px] text-center border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)]"
-                        />
-                        <span className={`font-mono text-[10px] font-bold ${pct < 75 ? 'text-[var(--mg-fail)]' : 'text-[var(--text-muted)]'}`}>
-                          {pct}%
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
+            {includedCourses.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-[var(--border)]">
+                {includedCourses.map((c) => (
+                  <div key={c.id} className="p-2.5 border border-[var(--border)] bg-[var(--bg)] flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono font-bold text-[var(--text)] truncate">{c.code} · {c.name}</span>
+                    <input
+                      type="date"
+                      value={c.examDate}
+                      onChange={(e) => setCourses((prev) => prev.map((x) => (x.id === c.id ? { ...x, examDate: e.target.value } : x)))}
+                      className="h-7 px-1.5 font-mono text-[11px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)]"
+                    />
+                  </div>
+                ))}
               </div>
-            </div>
+            )}
           </Card>
 
-          {/* Class Timetable + Personal Timetable */}
+          {/* Class & Personal Timetables (standalone) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Card className="p-5 border border-[var(--border)] bg-[var(--surface)] space-y-3">
               <h3 className="font-display text-sm uppercase text-[var(--text)]">Class Timetable</h3>
@@ -1141,14 +1057,8 @@ export default function StudyPlannerPage() {
                 }}
                 className="grid grid-cols-4 gap-2 items-end"
               >
-                <select
-                  value={newClassForm.day}
-                  onChange={(e) => setNewClassForm((p) => ({ ...p, day: e.target.value as ClassSlot['day'] }))}
-                  className="h-9 px-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)]"
-                >
-                  {(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const).map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
+                <select value={newClassForm.day} onChange={(e) => setNewClassForm((p) => ({ ...p, day: e.target.value as ClassSlot['day'] }))} className="h-9 px-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)]">
+                  {(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const).map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
                 <Input type="time" value={newClassForm.startTime} onChange={(e) => setNewClassForm((p) => ({ ...p, startTime: e.target.value }))} />
                 <Input type="time" value={newClassForm.endTime} onChange={(e) => setNewClassForm((p) => ({ ...p, endTime: e.target.value }))} />
@@ -1157,16 +1067,14 @@ export default function StudyPlannerPage() {
                   <Button type="submit" size="sm" variant="outline">+</Button>
                 </div>
               </form>
-              <div className="divide-y divide-[var(--border)] border border-[var(--border)] max-h-48 overflow-y-auto">
+              <div className="divide-y divide-[var(--border)] border border-[var(--border)] max-h-40 overflow-y-auto">
                 {classSlots.length === 0 ? (
-                  <div className="p-3 text-xs font-mono text-[var(--text-subtle)]">No class blocks added yet.</div>
+                  <div className="p-3 text-xs font-mono text-[var(--text-subtle)]">No class slots added yet.</div>
                 ) : (
                   classSlots.map((cs) => (
                     <div key={cs.id} className="px-3 py-2 flex items-center justify-between text-xs font-mono bg-[var(--bg)]">
                       <span>{cs.day} · {cs.startTime}–{cs.endTime} · <strong>{cs.subjectCode}</strong></span>
-                      <button type="button" onClick={() => setClassSlots((p) => p.filter((x) => x.id !== cs.id))} className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] cursor-pointer">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <button type="button" onClick={() => setClassSlots((p) => p.filter((x) => x.id !== cs.id))} className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   ))
                 )}
@@ -1184,32 +1092,24 @@ export default function StudyPlannerPage() {
                 }}
                 className="grid grid-cols-4 gap-2 items-end"
               >
-                <select
-                  value={newPersonalForm.day}
-                  onChange={(e) => setNewPersonalForm((p) => ({ ...p, day: e.target.value as PersonalBlock['day'] }))}
-                  className="h-9 px-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)]"
-                >
-                  {(['Daily', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const).map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
+                <select value={newPersonalForm.day} onChange={(e) => setNewPersonalForm((p) => ({ ...p, day: e.target.value as PersonalBlock['day'] }))} className="h-9 px-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)]">
+                  {(['Daily', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const).map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
                 <Input type="time" value={newPersonalForm.startTime} onChange={(e) => setNewPersonalForm((p) => ({ ...p, startTime: e.target.value }))} />
                 <Input type="time" value={newPersonalForm.endTime} onChange={(e) => setNewPersonalForm((p) => ({ ...p, endTime: e.target.value }))} />
                 <div className="flex gap-1">
-                  <Input placeholder="Commute / Gym" value={newPersonalForm.label} onChange={(e) => setNewPersonalForm((p) => ({ ...p, label: e.target.value }))} />
+                  <Input placeholder="Commute" value={newPersonalForm.label} onChange={(e) => setNewPersonalForm((p) => ({ ...p, label: e.target.value }))} />
                   <Button type="submit" size="sm" variant="outline">+</Button>
                 </div>
               </form>
-              <div className="divide-y divide-[var(--border)] border border-[var(--border)] max-h-48 overflow-y-auto">
+              <div className="divide-y divide-[var(--border)] border border-[var(--border)] max-h-40 overflow-y-auto">
                 {personalBlocks.length === 0 ? (
                   <div className="p-3 text-xs font-mono text-[var(--text-subtle)]">No personal blocks added yet.</div>
                 ) : (
                   personalBlocks.map((pb) => (
                     <div key={pb.id} className="px-3 py-2 flex items-center justify-between text-xs font-mono bg-[var(--bg)]">
                       <span>{pb.day} · {pb.startTime}–{pb.endTime} · {pb.label}</span>
-                      <button type="button" onClick={() => setPersonalBlocks((p) => p.filter((x) => x.id !== pb.id))} className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] cursor-pointer">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <button type="button" onClick={() => setPersonalBlocks((p) => p.filter((x) => x.id !== pb.id))} className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   ))
                 )}
@@ -1217,46 +1117,164 @@ export default function StudyPlannerPage() {
             </Card>
           </div>
 
-          {/* Personalized Prep Schedule */}
+          {/* GENERATED PREP SCHEDULE — THE ONLY GATED PANEL (WITH GREYED PREVIEW WHEN LOCKED) */}
           <Card className="p-5 border border-[var(--border)] bg-[var(--surface)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-display text-base uppercase text-[var(--text)]">
+                <h3 className="font-display text-base uppercase text-[var(--text)] flex items-center gap-2">
+                  {!prepScheduleUnlocked && <Lock className="w-4 h-4 text-[var(--text-muted)]" />}
                   Personalized Study Schedule ({prepSchedule.length} blocks)
                 </h3>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Generated from your free slots outside Class &amp; Personal timetables, weighted by exam dates and credits.
+                  Requires both courses and at least one timetable block or exam date.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" onClick={handleGeneratePrepSchedule}>
-                  Generate Personalized Schedule
+              {prepScheduleUnlocked && (
+                <Button size="sm" variant="primary" onClick={() => handleRegenerateWeek(0)} icon={<RefreshCw className="w-3.5 h-3.5" />}>
+                  {prepSchedule.length === 0 ? 'Generate Week 1' : 'Regenerate Week 1'}
                 </Button>
-              </div>
+              )}
             </div>
 
-            {prepSchedule.length > 0 && (
-              <div className="border border-[var(--border)] divide-y divide-[var(--border)]">
-                {prepSchedule.map((item) => (
-                  <div key={item.id} className="p-3 bg-[var(--bg)] flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="font-mono text-[var(--text-muted)]">{item.date} ({item.dayName}) · {item.slot}</span>
-                      <span className="font-mono font-bold text-[var(--text)]">{item.subjectCode}</span>
-                      <span className="text-[var(--text)]">{item.subjectName}</span>
-                      <span className="font-mono text-[10px] text-[var(--text-subtle)]">{item.priorityNote}</span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        setPrepSchedule((prev) => prev.map((x) => (x.id === item.id ? { ...x, done: !x.done } : x)))
-                      }
-                      className={item.done ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] h-7 text-xs' : 'h-7 text-xs'}
-                    >
-                      {item.done ? 'Done' : 'Mark Done'}
+            {!prepScheduleUnlocked ? (
+              <div className="space-y-3">
+                <div className="p-3 border border-[var(--border-strong)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-mono text-[var(--text)]">
+                    Missing to unlock:{' '}
+                    {!hasCoursesForSchedule && <strong>1+ course</strong>}
+                    {!hasCoursesForSchedule && !hasTimetableForSchedule && ' and '}
+                    {!hasTimetableForSchedule && <strong>1+ timetable block or exam date</strong>}
+                  </span>
+                  {!hasCoursesForSchedule && (
+                    <Button size="sm" variant="outline" onClick={() => setActiveTab('syllabus')}>
+                      Add Courses
                     </Button>
+                  )}
+                </div>
+
+                {/* Greyed Preview of What's Inside */}
+                <div aria-hidden="true" className="opacity-45 pointer-events-none select-none border border-[var(--border)] divide-y divide-[var(--border)]">
+                  {GREYED_PREVIEW_ROWS.map((row, idx) => (
+                    <div key={idx} className="p-3 bg-[var(--bg)] flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-mono text-[var(--text-muted)]">{row.date} · {row.slot}</span>
+                        <span className="font-mono font-bold text-[var(--text)]">{row.code}</span>
+                        <span className="text-[var(--text)]">{row.name}</span>
+                        <span className="font-mono text-[10px] text-[var(--text-subtle)]">{row.note}</span>
+                      </div>
+                      <span className="font-mono text-[10px] px-2 py-0.5 border border-[var(--border)]">Mark Done</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* In-place Repair Controls: Weighting + Excluded Days + Single-Week Regenerate */}
+                <div className="p-3 border border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] uppercase text-[var(--text-muted)]">Weighting:</span>
+                    <select
+                      value={prepWeighting}
+                      onChange={(e) => setPrepWeighting(e.target.value as PrepWeightingMode)}
+                      className="h-8 px-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)]"
+                    >
+                      <option value="balanced">Balanced (Exam + Credits + CIE)</option>
+                      <option value="exam-first">Nearest Exam First</option>
+                      <option value="credit-heavy">Highest Credits First</option>
+                      <option value="cie-gap">Lowest CIE First</option>
+                    </select>
                   </div>
-                ))}
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-mono text-[10px] uppercase text-[var(--text-muted)] mr-1">Exclude:</span>
+                    {WEEKDAYS.map((day) => {
+                      const active = excludedDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() =>
+                            setExcludedDays((prev) =>
+                              prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+                            )
+                          }
+                          className={`px-2 py-1 font-mono text-[10px] border cursor-pointer ${
+                            active
+                              ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)]'
+                              : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)]'
+                          }`}
+                        >
+                          {day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {weekIndices.map((wIdx) => {
+                  const weekRows = prepSchedule.filter((s) => s.weekIndex === wIdx);
+                  return (
+                    <div key={wIdx} className="border border-[var(--border)]">
+                      <div className="px-3 py-2 bg-[var(--surface-muted)] border-b border-[var(--border)] flex items-center justify-between">
+                        <span className="font-mono text-xs font-bold uppercase text-[var(--text)]">
+                          Week {wIdx + 1} ({weekRows.length} blocks)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button size="sm" variant="outline" onClick={() => handleRegenerateWeek(wIdx)} className="h-7 text-xs" icon={<RefreshCw className="w-3 h-3" />}>
+                            Regenerate Week {wIdx + 1}
+                          </Button>
+                          {wIdx === weekIndices[weekIndices.length - 1] && (
+                            <Button size="sm" variant="outline" onClick={() => handleRegenerateWeek(wIdx + 1)} className="h-7 text-xs" icon={<Plus className="w-3 h-3" />}>
+                              Add Week {wIdx + 2}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="divide-y divide-[var(--border)]">
+                        {weekRows.map((item) => (
+                          <div key={item.id} className="p-3 bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <span className="font-mono text-[var(--text-muted)]">{item.date} ({item.dayName}) · {item.slot}</span>
+                              <select
+                                value={item.subjectCode}
+                                onChange={(e) => {
+                                  const nextCourse = includedCourses.find((c) => c.code === e.target.value);
+                                  if (!nextCourse) return;
+                                  setPrepSchedule((prev) =>
+                                    prev.map((s) =>
+                                      s.id === item.id
+                                        ? { ...s, subjectCode: nextCourse.code, subjectName: nextCourse.name }
+                                        : s
+                                    )
+                                  );
+                                }}
+                                className="h-7 px-1.5 font-mono text-xs font-bold border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)]"
+                              >
+                                {includedCourses.map((c) => (
+                                  <option key={c.id} value={c.code}>{c.code} · {c.name}</option>
+                                ))}
+                              </select>
+                              <span className="font-mono text-[10px] text-[var(--text-subtle)]">{item.priorityNote}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setPrepSchedule((prev) => prev.map((x) => (x.id === item.id ? { ...x, done: !x.done } : x)))}
+                                className={item.done ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] h-7 text-xs' : 'h-7 text-xs'}
+                              >
+                                {item.done ? 'Done' : 'Mark Done'}
+                              </Button>
+                              <button type="button" onClick={() => setPrepSchedule((prev) => prev.filter((x) => x.id !== item.id))} className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] p-1 cursor-pointer">
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </Card>
@@ -1264,66 +1282,9 @@ export default function StudyPlannerPage() {
       )}
 
       {/* ============================================================
-          STEP 4: AUTOMATIC SEMESTER ROLL-FORWARD (WITH PERMISSION)
+          TAB 4: GRADE CARDS & CGPA MONITOR (STANDALONE)
       ============================================================ */}
-      {activeStep === 4 && (
-        <Card className="p-6 border border-[var(--border)] bg-[var(--surface)] space-y-5 max-w-3xl">
-          <div>
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
-              Independent Tool · Semester Transition
-            </p>
-            <h2 className="font-display text-xl uppercase text-[var(--text)] mt-1">
-              Semester {config.currentSem} Completion &amp; Auto-Update
-            </h2>
-          </div>
-
-          <div className="p-4 border border-[var(--border)] bg-[var(--bg)] space-y-2 text-xs font-mono">
-            <div>
-              Status:{' '}
-              <strong>
-                {semesterDuration?.hasEnded
-                  ? `Semester ${config.currentSem} ended on ${config.semEndDate} — ready to advance.`
-                  : config.semEndDate
-                  ? `Semester ${config.currentSem} ends on ${config.semEndDate} (${semesterDuration?.daysRemaining ?? 0}d left).`
-                  : `No end date set yet. You can still archive and advance manually with your confirmation.`}
-              </strong>
-            </div>
-            <div>
-              Will archive: <strong>{includedCourses.length} subjects</strong> ·{' '}
-              <strong>{semStats.totalCredits} credits</strong> ·{' '}
-              <strong>{semStats.sgpa.toFixed(2)} SGPA</strong>
-            </div>
-          </div>
-
-          <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-            Nothing updates automatically without your explicit approval. Approving archives Semester {config.currentSem} into Step 5&apos;s Previous Semesters ledger and increments your active semester to Semester {Math.min(totalSemesters, config.currentSem + 1)}.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[var(--border)]">
-            <Button
-              variant="primary"
-              onClick={handleApproveAdvanceSemester}
-              icon={<Check className="w-4 h-4" />}
-            >
-              Approve &amp; Advance to Sem {Math.min(totalSemesters, config.currentSem + 1)}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setActiveStep(5);
-              }}
-              icon={<ArrowRight className="w-4 h-4" />}
-            >
-              Keep Sem {config.currentSem} &amp; Open Past Grades &amp; CGPA
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {/* ============================================================
-          STEP 5: PREVIOUS GRADE CARDS + ALL-SUBJECT QUICK VIEW + CGPA
-      ============================================================ */}
-      {activeStep === 5 && (
+      {activeTab === 'grades' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--border)] bg-[var(--surface)] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border)]">
             <div className="p-4">
@@ -1351,10 +1312,9 @@ export default function StudyPlannerPage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Grade Card Import / Upload */}
             <Card className="p-5 border border-[var(--border)] bg-[var(--surface)] space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-sm uppercase text-[var(--text)]">Import Grade Card (Sem 1–{Math.max(1, config.currentSem - 1)})</h3>
+                <h3 className="font-display text-sm uppercase text-[var(--text)]">Import Grade Card</h3>
                 <select
                   value={gradeEntrySem}
                   onChange={(e) => setGradeEntrySem(Number(e.target.value) || 1)}
@@ -1367,88 +1327,44 @@ export default function StudyPlannerPage() {
               </div>
               <textarea
                 rows={4}
-                placeholder={'Paste CSV/lines (CODE, Subject Name, Credits, Grade or Marks):\n23CS3PCDSC, Data Structures, 4, O\n23CS3PCOPS, Operating Systems, 3, A+'}
+                placeholder={'23CS3PCDSC, Data Structures, 4, O\n23CS3PCOPS, Operating Systems, 3, A+'}
                 value={gradeCardText}
                 onChange={(e) => setGradeCardText(e.target.value)}
                 className="w-full p-2.5 font-mono text-xs border border-[var(--border-strong)] rounded-[6px] bg-[var(--bg)] text-[var(--text)]"
               />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs font-mono border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 rounded-[6px] cursor-pointer hover:bg-[var(--surface-muted)]">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-mono border border-[var(--border-strong)] bg-[var(--bg)] px-3 py-1.5 rounded-[6px] cursor-pointer">
                   <Upload className="w-3.5 h-3.5" /> Upload .txt/.csv
-                  <input
-                    type="file"
-                    accept=".txt,.csv"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (f) setGradeCardText(await f.text());
-                    }}
-                  />
+                  <input type="file" accept=".txt,.csv" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setGradeCardText(await f.text()); }} />
                 </label>
-                <Button size="sm" variant="primary" onClick={handleParseGradeCard}>
-                  Parse &amp; Save Grade Card
-                </Button>
+                <Button size="sm" variant="primary" onClick={handleParseGradeCard}>Parse &amp; Save</Button>
               </div>
             </Card>
 
-            {/* Manual Semester Entry */}
             <Card className="p-5 border border-[var(--border)] bg-[var(--surface)] space-y-3">
               <h3 className="font-display text-sm uppercase text-[var(--text)]">Manual Semester Entry</h3>
               <form onSubmit={handleSaveManualPastSem} className="grid grid-cols-3 gap-2 items-end">
-                <Input
-                  label="SGPA (0–10)"
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  max={10}
-                  value={manualPastForm.sgpa}
-                  onChange={(e) => setManualPastForm((p) => ({ ...p, sgpa: e.target.value }))}
-                  required
-                />
-                <Input
-                  label="Credits"
-                  type="number"
-                  min={1}
-                  max={40}
-                  value={manualPastForm.credits}
-                  onChange={(e) => setManualPastForm((p) => ({ ...p, credits: e.target.value }))}
-                  required
-                />
+                <Input label="SGPA (0–10)" type="number" step="0.01" min={0} max={10} value={manualPastForm.sgpa} onChange={(e) => setManualPastForm((p) => ({ ...p, sgpa: e.target.value }))} required />
+                <Input label="Credits" type="number" min={1} max={40} value={manualPastForm.credits} onChange={(e) => setManualPastForm((p) => ({ ...p, credits: e.target.value }))} required />
                 <Button type="submit" variant="outline" size="md">Save Sem {gradeEntrySem}</Button>
               </form>
-
               <div className="divide-y divide-[var(--border)] border border-[var(--border)]">
-                {pastSemesters.length === 0 ? (
-                  <div className="p-3 text-xs font-mono text-[var(--text-subtle)]">No past semesters entered yet.</div>
-                ) : (
-                  pastSemesters.map((s) => (
-                    <div key={s.semester} className="px-3 py-2 flex items-center justify-between text-xs font-mono bg-[var(--bg)]">
-                      <span>Sem {s.semester} · {s.credits} cr · <strong>{s.sgpa.toFixed(2)} SGPA</strong></span>
-                      <button type="button" onClick={() => setPastSemesters((p) => p.filter((x) => x.semester !== s.semester))} className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] cursor-pointer">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))
-                )}
+                {pastSemesters.map((s) => (
+                  <div key={s.semester} className="px-3 py-2 flex items-center justify-between text-xs font-mono bg-[var(--bg)]">
+                    <span>Sem {s.semester} · {s.credits} cr · <strong>{s.sgpa.toFixed(2)} SGPA</strong></span>
+                    <button type="button" onClick={() => setPastSemesters((p) => p.filter((x) => x.semester !== s.semester))} className="text-[var(--text-subtle)] hover:text-[var(--mg-fail)] cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                  </div>
+                ))}
               </div>
             </Card>
           </div>
 
-          {/* Quick View of Grades in All Subjects Across All Semesters */}
           <Card padding="none" className="overflow-hidden border border-[var(--border)] bg-[var(--surface)]">
-            <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-muted)] flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display text-sm uppercase text-[var(--text)]">
-                All Subjects Grade Quick View ({allSubjectGrades.length})
-              </h3>
-              <select
-                value={quickGradeFilterSem}
-                onChange={(e) => setQuickGradeFilterSem(e.target.value)}
-                className="h-8 px-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)]"
-              >
+            <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-muted)] flex items-center justify-between">
+              <h3 className="font-display text-sm uppercase text-[var(--text)]">All Subjects Grade Quick View ({allSubjectGrades.length})</h3>
+              <select value={quickGradeFilterSem} onChange={(e) => setQuickGradeFilterSem(e.target.value)} className="h-8 px-2 font-mono text-xs border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text)]">
                 <option value="ALL">All Semesters</option>
-                {Array.from({ length: config.currentSem }, (_, i) => i + 1).map((s) => (
-                  <option key={s} value={String(s)}>Semester {s}</option>
-                ))}
+                {Array.from({ length: config.currentSem }, (_, i) => i + 1).map((s) => <option key={s} value={String(s)}>Sem {s}</option>)}
               </select>
             </div>
             <div className="overflow-x-auto">
@@ -1477,6 +1393,38 @@ export default function StudyPlannerPage() {
             </div>
           </Card>
         </div>
+      )}
+
+      {/* ============================================================
+          TAB 5: ADVANCE SEMESTER (PRESERVES SCHEME & PRE-FILLS NEXT SEM)
+      ============================================================ */}
+      {activeTab === 'advance' && (
+        <Card className="p-6 border border-[var(--border)] bg-[var(--surface)] space-y-4 max-w-3xl">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+              Semester Transition · Preserves College, Department &amp; Credit Pattern
+            </p>
+            <h2 className="font-display text-xl uppercase text-[var(--text)] mt-1">
+              Advance from Sem {config.currentSem} to Sem {Math.min(totalSemesters, config.currentSem + 1)}
+            </h2>
+          </div>
+
+          <div className="p-4 border border-[var(--border)] bg-[var(--bg)] space-y-1.5 text-xs font-mono">
+            <div>College / Dept: <strong>{config.college || 'Custom'} · {config.department}</strong></div>
+            <div>Credit Pattern Kept: <strong>{config.creditPattern}</strong></div>
+            <div>
+              Will Archive: <strong>{includedCourses.length} courses</strong> · <strong>{semStats.totalCredits} cr</strong> · <strong>{semStats.sgpa.toFixed(2)} SGPA</strong>
+            </div>
+          </div>
+
+          <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+            Advancing keeps your college, department, academic span, and credit pattern intact, archives Semester {config.currentSem} into Grade Cards &amp; CGPA, and automatically pre-fills Semester {Math.min(totalSemesters, config.currentSem + 1)} courses from your scheme (or carries over your course structure if custom) — landing directly in the GPA Calculator.
+          </p>
+
+          <Button variant="primary" onClick={handleApproveAdvanceSemester} icon={<Check className="w-4 h-4" />}>
+            Approve &amp; Advance to Sem {Math.min(totalSemesters, config.currentSem + 1)}
+          </Button>
+        </Card>
       )}
     </div>
   );

@@ -35,8 +35,8 @@ export interface PastSemesterRecord {
 export interface ClassSlot {
   id: string;
   day: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
-  startTime: string; // HH:MM
-  endTime: string;   // HH:MM
+  startTime: string;
+  endTime: string;
   subjectCode: string;
 }
 
@@ -48,9 +48,12 @@ export interface PersonalBlock {
   label: string;
 }
 
+export type PrepWeightingMode = 'balanced' | 'exam-first' | 'credit-heavy' | 'cie-gap';
+
 export interface GeneratedPrepSession {
   id: string;
-  date: string; // YYYY-MM-DD
+  weekIndex: number; // 0 = Week 1, 1 = Week 2, ...
+  date: string;
   dayName: string;
   slot: string;
   subjectCode: string;
@@ -66,8 +69,9 @@ export interface AcademicProfileConfig {
   endYear: number;
   currentSem: number;
   targetCgpa: number;
-  semStartDate: string; // YYYY-MM-DD
-  semEndDate: string;   // YYYY-MM-DD (Last exam date)
+  creditPattern: string; // Persisted across semesters (e.g. 'CIE 50 + SEE 50')
+  semStartDate: string;
+  semEndDate: string;
 }
 
 export interface GradeInfo {
@@ -190,13 +194,6 @@ export function optimizeSeeForTargetSgpa(
   return draft;
 }
 
-/**
- * Parses pasted/uploaded grade card CSV or plain text lines into PastSubjectGrade[] + SGPA/credits.
- * Supports formats like:
- *   23CS5PCAIN, Artificial Intelligence, 4, O
- *   23CS5PCAIN | Artificial Intelligence | 4 | A+
- *   23CS5PCAIN Artificial Intelligence 4 88
- */
 export function parseGradeCardText(rawText: string): {
   subjects: PastSubjectGrade[];
   sgpa: number;
@@ -244,37 +241,54 @@ export function parseGradeCardText(rawText: string): {
   return { subjects, sgpa, credits: totalCredits };
 }
 
-/**
- * Generates a personalized study schedule from exact semester dates,
- * free hours after class + personal timetables, exam dates, and credit/CIE priority.
- */
+export interface ScheduleGenerationOptions {
+  weighting?: PrepWeightingMode;
+  excludedDays?: string[]; // e.g. ['Sun']
+  weekIndex?: number;      // 0 = Week 1, 1 = Week 2, etc.
+}
+
 export function generatePersonalizedPrepSchedule(
   courses: PlannerCourse[],
   semStartDate: string,
   semEndDate: string,
   classSlots: ClassSlot[],
   personalBlocks: PersonalBlock[],
-  daysToGenerate = 7
+  options: ScheduleGenerationOptions = {}
 ): GeneratedPrepSession[] {
   const activeCourses = courses.filter((c) => c.included);
   if (activeCourses.length === 0) return [];
 
-  const today = new Date();
-  const start = semStartDate ? new Date(`${semStartDate}T00:00:00`) : today;
-  const effectiveStart = start > today ? start : today;
-  const end = semEndDate ? new Date(`${semEndDate}T23:59:59`) : new Date(effectiveStart.getTime() + 14 * 86400000);
-  const totalDays = Math.max(1, Math.min(daysToGenerate, Math.ceil((end.getTime() - effectiveStart.getTime()) / 86400000) + 1));
+  const weighting = options.weighting ?? 'balanced';
+  const excludedSet = new Set(options.excludedDays ?? []);
+  const weekIndex = Math.max(0, options.weekIndex ?? 0);
 
-  // Rank courses by nearest exam date, credit weight, and lowest CIE
+  const today = new Date();
+  const baseStart = semStartDate ? new Date(`${semStartDate}T00:00:00`) : today;
+  const effectiveAnchor = baseStart > today ? baseStart : today;
+  const weekStart = new Date(effectiveAnchor.getTime() + weekIndex * 7 * 86400000);
+  const end = semEndDate
+    ? new Date(`${semEndDate}T23:59:59`)
+    : new Date(weekStart.getTime() + 13 * 86400000);
+
+  // Rank courses based on user-selected weighting mode
   const ranked = [...activeCourses].sort((a, b) => {
-    if (a.examDate && b.examDate && a.examDate !== b.examDate) {
-      return a.examDate.localeCompare(b.examDate);
+    if (weighting === 'exam-first') {
+      if (a.examDate && b.examDate && a.examDate !== b.examDate) return a.examDate.localeCompare(b.examDate);
+      if (a.examDate && !b.examDate) return -1;
+      if (!a.examDate && b.examDate) return 1;
+      return b.credits - a.credits;
     }
-    if (a.examDate && !b.examDate) return -1;
-    if (!a.examDate && b.examDate) return 1;
-    const scoreA = a.credits * 12 - a.cie;
-    const scoreB = b.credits * 12 - b.cie;
-    return scoreB - scoreA;
+    if (weighting === 'credit-heavy') {
+      if (b.credits !== a.credits) return b.credits - a.credits;
+      return a.cie - b.cie;
+    }
+    if (weighting === 'cie-gap') {
+      if (a.cie !== b.cie) return a.cie - b.cie;
+      return b.credits - a.credits;
+    }
+    // balanced
+    if (a.examDate && b.examDate && a.examDate !== b.examDate) return a.examDate.localeCompare(b.examDate);
+    return b.credits * 12 - b.cie - (a.credits * 12 - a.cie);
   });
 
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -288,13 +302,15 @@ export function generatePersonalizedPrepSchedule(
     aStart < bEnd && bStart < aEnd;
 
   const schedule: GeneratedPrepSession[] = [];
-  let courseCursor = 0;
+  let courseCursor = weekIndex * 3;
 
-  for (let d = 0; d < totalDays; d++) {
-    const dt = new Date(effectiveStart.getTime() + d * 86400000);
-    const iso = dt.toISOString().slice(0, 10);
+  for (let d = 0; d < 7; d++) {
+    const dt = new Date(weekStart.getTime() + d * 86400000);
+    if (semEndDate && dt > end) break;
     const dayShort = dayNames[dt.getDay()];
+    if (excludedSet.has(dayShort)) continue;
 
+    const iso = dt.toISOString().slice(0, 10);
     const busyClasses = classSlots.filter((cs) => cs.day === dayShort);
     const busyPersonal = personalBlocks.filter(
       (pb) => pb.day === 'Daily' || pb.day === dayShort
@@ -312,7 +328,8 @@ export function generatePersonalizedPrepSchedule(
       const course = ranked[courseCursor % ranked.length];
       courseCursor++;
       schedule.push({
-        id: `prep-${iso}-${win.start}-${course.code}`,
+        id: `prep-w${weekIndex}-${iso}-${win.start}-${course.code}`,
+        weekIndex,
         date: iso,
         dayName: dayShort,
         slot: win.label,
@@ -503,3 +520,80 @@ export const BMSCE_SEM5_CSE_PRESET: PlannerCourse[] = [
     resources: [],
   },
 ];
+
+export const BMSCE_CSE_SCHEME: Record<number, PlannerCourse[]> = {
+  3: [
+    { id: 'ds', code: '23CS3PCDSC', name: 'Data Structures & Applications', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Stacks, queues, linked lists, trees, graphs, hashing.', resources: [] },
+    { id: 'ddco', code: '23CS3PCDCO', name: 'Digital Design & Computer Organization', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Combinational/sequential circuits, ALU, pipelining.', resources: [] },
+    { id: 'os', code: '23CS3PCOPS', name: 'Operating Systems', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Processes, scheduling, synchronization, deadlocks, memory.', resources: [] },
+    { id: 'oops', code: '23CS3PCOOP', name: 'Object Oriented Programming with Java', credits: 3, ltp: '2-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Classes, inheritance, interfaces, exceptions, collections.', resources: [] },
+    { id: 'math3', code: '23MA3BSMAT', name: 'Discrete Mathematics & Statistics', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Logic, relations, graph theory, probability distributions.', resources: [] },
+  ],
+  4: [
+    { id: 'ada', code: '23CS4PCADA', name: 'Analysis & Design of Algorithms', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Divide & conquer, greedy, DP, backtracking, NP-completeness.', resources: [] },
+    { id: 'dbms', code: '23CS4PCDBM', name: 'Database Management Systems', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'ER modeling, relational algebra, SQL, normalization, transactions.', resources: [] },
+    { id: 'mc', code: '23CS4PCMIC', name: 'Microcontrollers & Embedded Systems', credits: 3, ltp: '2-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'ARM architecture, interrupts, timers, interfacing.', resources: [] },
+    { id: 'cp4', code: '23BS4AECPP', name: 'Competitive Programming Practice (C/C++)', credits: 1, ltp: '0-0-1', ciePattern: 'Lab (50) + SEE (50)', cie: 0, see: 45, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Pointers, structs, linked lists, OOP & STL drills.', resources: [] },
+  ],
+  5: BMSCE_SEM5_CSE_PRESET,
+  6: [
+    { id: 'ml6', code: '23CS6PCMLG', name: 'Machine Learning', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Supervised/unsupervised learning, SVMs, neural networks, evaluation.', resources: [] },
+    { id: 'se6', code: '23CS6PCSEG', name: 'Software Engineering & Testing', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'SDLC, agile, testing strategies, CI/CD, metrics.', resources: [] },
+    { id: 'cc6', code: '23CS6PECLC', name: 'Cloud Computing (Program Elective)', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: true, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Virtualization, containers, distributed storage, serverless.', resources: [] },
+    { id: 'mp6', code: '23CS6PWMIP', name: 'Major Project Phase I', credits: 2, ltp: '0-0-2', ciePattern: 'Reviews (50) + Viva (50)', cie: 0, see: 45, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: 'Problem formulation, literature survey, architecture prototype.', resources: [] },
+  ],
+};
+
+export const GENERIC_20CR_TEMPLATE: PlannerCourse[] = [
+  { id: 'gen-1', code: 'CORE-101', name: 'Core Subject I', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: '4-credit core theory + lab course.', resources: [] },
+  { id: 'gen-2', code: 'CORE-102', name: 'Core Subject II', credits: 4, ltp: '3-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: '4-credit core theory + lab course.', resources: [] },
+  { id: 'gen-3', code: 'CORE-103', name: 'Core Subject III', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: '3-credit core theory course.', resources: [] },
+  { id: 'gen-4', code: 'CORE-104', name: 'Core Subject IV', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: '3-credit core theory course.', resources: [] },
+  { id: 'gen-5', code: 'ELEC-105', name: 'Program Elective', credits: 3, ltp: '3-0-0', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 40, isElective: true, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: '3-credit department elective.', resources: [] },
+  { id: 'gen-6', code: 'LAB-106', name: 'Integrated Lab / Mini Project', credits: 2, ltp: '0-0-2', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 45, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: '2-credit practical / project evaluation.', resources: [] },
+  { id: 'gen-7', code: 'AEC-107', name: 'Ability Enhancement / Seminar', credits: 1, ltp: '0-0-1', ciePattern: 'CIE (50) + SEE (50)', cie: 0, see: 45, isElective: false, included: true, examDate: '', attendedClasses: 0, totalClasses: 0, desc: '1-credit skill / enhancement lab.', resources: [] },
+];
+
+export const CURRICULUM_TEMPLATES: Array<{
+  id: string;
+  label: string;
+  courses: PlannerCourse[];
+}> = [
+  { id: 'bmsce-cse-3', label: 'BMSCE CSE · Sem 3 (17 cr)', courses: BMSCE_CSE_SCHEME[3] },
+  { id: 'bmsce-cse-4', label: 'BMSCE CSE · Sem 4 (12 cr)', courses: BMSCE_CSE_SCHEME[4] },
+  { id: 'bmsce-cse-5', label: 'BMSCE CSE · Sem 5 (22 cr)', courses: BMSCE_CSE_SCHEME[5] },
+  { id: 'bmsce-cse-6', label: 'BMSCE CSE · Sem 6 (12 cr)', courses: BMSCE_CSE_SCHEME[6] },
+  { id: 'generic-20', label: 'Generic Engineering · 20 cr', courses: GENERIC_20CR_TEMPLATE },
+];
+
+export function getSchemeCoursesForSemester(
+  college: string,
+  department: string,
+  sem: number,
+  creditPattern?: string
+): { found: boolean; label: string; courses: PlannerCourse[] } {
+  const isBmsce = /bms|bmsce/i.test(college);
+  const isCse = /\bcse\b|computer\s*science/i.test(department);
+
+  if (isBmsce && isCse && BMSCE_CSE_SCHEME[sem]) {
+    return {
+      found: true,
+      label: `BMSCE ${department.toUpperCase()} Semester ${sem} Scheme`,
+      courses: BMSCE_CSE_SCHEME[sem].map((c) => ({
+        ...c,
+        ciePattern: creditPattern || c.ciePattern,
+        cie: 0,
+        see: c.credits <= 2 ? 45 : 40,
+        examDate: '',
+        attendedClasses: 0,
+        totalClasses: 0,
+      })),
+    };
+  }
+
+  return {
+    found: false,
+    label: 'No exact pre-loaded scheme for this semester',
+    courses: [],
+  };
+}
